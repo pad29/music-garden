@@ -247,14 +247,13 @@ function paintCol(col,stale){
     // a vine lights up for as long as it actually rings — and bloom() still fires ONCE, at the head, so a
     // four-column vine drops one flower where four seeds would drop four. That contrast IS the lesson.
     for(const r of onRows){ const n=gridNote[r]&&gridNote[r][col];
-      if(n && n.durationTicks>TICKS_PER_COL){ const st=vinesEl&&vinesEl.querySelector('.stem[data-id="'+n.id+'"]');
-        if(st){ st.classList.add("ringing");
-          // §2c's rule is that the stem lights for exactly as long as it RINGS. At a slow tempo a whole note
-          // outlasts a short recording — a guitar's median is 1.67s against a 6s note at 40 BPM — and the stem
-          // used to keep glowing over silence. It stops when the sound does now, whichever comes first.
-          const notated=n.durationTicks*anchorSPT*1000;
-          setTimeout(()=>st.classList.remove("ringing"),
-            Math.min(notated, ringCeiling(instrEl.value, n.pitch)*1000)); } } }
+      if(n && n.durationTicks>TICKS_PER_COL && stemOf(n.id)){
+        // §2c's rule is that the stem lights for exactly as long as it RINGS. At a slow tempo a whole note
+        // outlasts a short recording — a guitar's median is 1.67s against a 6s note at 40 BPM — and the stem
+        // used to keep glowing over silence. It stops when the sound does now, whichever comes first.
+        // ringVine (js/grid.js) keeps the glow by note id, so a redraw while it sounds keeps it (TUN-143).
+        const notated=n.durationTicks*anchorSPT*1000;
+        ringVine(n.id, Math.min(notated, ringCeiling(instrEl.value, n.pitch)*1000)); } }
     if(onRows.length===1) bloom(cells[onRows[0]][col], noteFlower(onRows[0]));
     else if(onRows.length>=2) bloom(cells[onRows[0]][col], "💐");
     if(onRows.length) compReact();

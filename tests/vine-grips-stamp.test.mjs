@@ -114,8 +114,9 @@ test("Grow and Trim still work while a stamp is armed (they never gate on growOn
   assert.ok(g.activeTool, "the stamp stays armed");
 });
 
-// A re-render replaces every stem, and with it a sounding stem's .ringing and the element its timer clears
-// (js/playback.js). Arming, switching, dropping and an idle Esc must all leave the stems — and the grips — be.
+// A re-render replaces every stem element (since TUN-143 a sounding one's .ringing is redrawn from its note id —
+// tests/vine-glow-redraw.test.mjs), and nothing may re-render from inside a pull. Arming, switching, dropping and
+// an idle Esc must all leave the stems — and the grips — be.
 test("arming, switching, dropping a stamp and an idle Esc replace no element in #vines", () => {
   const { g, vines, doc } = boot();
   seedVine(g);
