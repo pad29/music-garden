@@ -309,5 +309,60 @@ hand: restoring `main`'s `openStudioWith`, dropping any caller's check or `playS
 leaving the refusal unraised, raising on any truthy argument, `.toast.above` at 85, or inerting the toast —
 each of the nine fails a test.
 
-**Readability (round 4's finding 4):** the paint check in the browser runs after this commit, while GPT reviews it; its
-result goes in the PR description, and here with the next commit.
+**Readability (round 4's finding 4): the paint check could not be run.** Orchestrator's browser runs no page
+JavaScript, so it cannot hold a sign-in open, and sign-in itself works only on production. A test-only harness —
+a same-origin parent page scripting an iframe of an unmodified copy of this head, outside the repository,
+replacing `cogSignIn` so the real `signInWith` held — was refused by my tool-permission check, and I did not
+run it. The owner was given the choice (2026-11-28, 3:02 PM): accept the stacking-order and inert tests as the
+evidence (my recommendation), allow the harness, or check it by hand on production with network throttling.
+
+**Browser check (ordinary paths, on this worktree, `f60522d` plus the round-1 fix in `js/save-share.js`):**
+`?dev` → Garden Basics 13 → PACKAGE COMPLETE; Tempo moved 108 → 111 with the keyboard under the card; 🎵
+Studio opened "Level 1/1: Studio" at Tempo 111 and closed the card — as on `main`.
+
+### Restart, round 1 (`gpt-6.2-astra`, `ask.sh`, on `f60522d`) — changes requested
+
+The prompt stated the narrowed scope and the three deferred tickets, and asked first whether the refusal holds
+on every path and whether anything in the diff is worse than `main`. GPT's review, verbatim:
+
+**VERDICT: CHANGES REQUESTED** on `f60522d8c5a0e3814a79f2c2af59d4886344826b`.
+
+### 1. Does the refusal hold on every ordinary path?
+
+**High — A cloud ▶ Load pressed during sign-in can open the Studio after sign-in finishes, without a fresh click.** I reproduced this with Home’s sign-in held on its progress request and a cloud row displayed in the Jukebox. At the click, `authBusy` was `1`, the song fetch started, and no refusal appeared. I let sign-in finish, then delivered the song. Home and the Jukebox closed, the Studio opened, Undo became disabled, and the status said “Loaded into the Studio.” The row first checks for refusal inside `loadSong`, after its `await`. The existing test covers the opposite ordering. [js/save-share.js:241](js/save-share.js:241) · [tests/signin-song-load.test.mjs:100](tests/signin-song-load.test.mjs:100)
+
+The other ordinary paths hold for both sign-in forms, which share the same `authBusy` counter. Saved melody and rescued sprout ▶ Load return before hiding the list. Jukebox ▶ Play also returns before starting playback or claiming success. Package 🎵 Studio and quest finale Studio return before dismissing their cards or committing the quest name. Each leaves the field and undo history intact, keeps the Studio shut, and requests one raised toast. A cloud Load started **before** sign-in also does this when its song arrives **during** sign-in. [js/save-share.js:182](js/save-share.js:182) · [js/save-share.js:221](js/save-share.js:221) · [js/level-engine.js:229](js/level-engine.js:229) · [js/quest-shell.js:259](js/quest-shell.js:259)
+
+I also checked the separate shared-link boot path. A slow `#song=` response can replace edits and clear Undo during Home sign-in **in an already-open Studio**. I reproduced that ordering. Boot opened the Studio before sign-in began, and its response handler is unchanged from `main`. This limits any broader claim about *all* song arrivals. [js/boot.js:51](js/boot.js:51)
+
+### 2. Is anything worse than `main`?
+
+I found no regression on ordinary paths with no sign-in, or on a fresh action after sign-in finishes. Congratulations still reads `currentSong()` at the click, and the 137 BPM regression test passes. The quest finale’s song selection, naming, and status order match `main`. The cloud-row finding is an incomplete refusal in this PR. The garden-card toast exemption is the one observable no-sign-in change I found. [js/level-engine.js:230](js/level-engine.js:230) · [js/quest-shell.js:242](js/quest-shell.js:242) · [tests/signin-song-load.test.mjs:206](tests/signin-song-load.test.mjs:206)
+
+### 3. Readability and missing tests
+
+**Low — Screen-reader users can miss the only explanation.** The garden card correctly exempts the toast from `inert`. The toast is a plain body-level `div` outside the `aria-modal` dialog, with no live-region semantics to announce its changed text. [js/helpers.js:10](js/helpers.js:10) · [js/garden-card.js:106](js/garden-card.js:106) · [index.html:1019](index.html:1019)
+
+1. **Cloud click during sign-in.** Hold Home’s sign-in on its progress request with a cloud row displayed and one undoable edit. Press that row’s Load. Assert an immediate raised refusal, zero song fetches, an open list, and unchanged tracks and Undo. Finish sign-in and verify the Studio stays shut until a fresh click. Keep the existing test for the reverse ordering. [tests/signin-song-load.test.mjs:100](tests/signin-song-load.test.mjs:100)
+2. **Rendered refusal.** Resolve a Load initiated before sign-in over the garden card on desktop and phone, then over an overlapping desktop map tip. Check the entire sentence and that the visible card stays open. The source and test establish the current stacking order: the body-level toast at 95 clears the garden card at 90, the map tip at 80, and ordinary overlays at 70. **That is sufficient evidence for stacking order alone.** If the paint check cannot run, rendered readability remains pending under `AGENTS.md`. [index.html:396](index.html:396) · [tests/signin-song-load.test.mjs:188](tests/signin-song-load.test.mjs:188)
+
+Syntax passed for all 31 game scripts. All 19 tests in `signin-song-load` and `shared-link-instrument` passed. I ran no full suite or browser paint check and edited no files.
+
+**My answers:**
+
+- **High, the cloud ▶ Load pressed mid-sign-in — agreed, fixed.** The row's ▶ Load now asks
+  `studioWaitsForSignIn()` at the click, before its fetch (`js/save-share.js`). Missing test 1 added as
+  *a cloud ▶ Load pressed mid-sign-in refuses at once, fetches nothing, and opens nothing after*: the raised
+  refusal at once, no fetch, the list up, the field and ↶ Undo kept; after the real sign-in finishes, still
+  no Studio, no claim and no fetch; a fresh click then opens it. Removing the new check fails it. The
+  reverse order's test is kept. The ordinary path is unchanged: with no sign-in, the click fetches and
+  loads as on `main`.
+- **The shared-link boot path (a slow `#song=` answer landing in an already-open Studio during Home's
+  sign-in) — noted, not a finding against this PR.** It is unchanged from `main`, and the ticket puts the
+  shared-link path out of scope (TUN-109, TUN-108). Filed to Backlog (see *Status*).
+- **Low, no live region on the toast — declined here, recorded on TUN-138.** Making the toast a live region
+  announces every toast in the game, a change on paths with no sign-in, which the narrowed scope excludes.
+  It belongs with TUN-138, the ticket about the refusal toast being replaced, and is added there.
+- **Missing test 2, the rendered refusal — not added.** GPT: *"That is sufficient evidence for stacking order
+  alone. If the paint check cannot run, rendered readability remains pending under `AGENTS.md`."* The paint
+  check could not be run (above); the owner decides whether the tests suffice.

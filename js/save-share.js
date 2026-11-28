@@ -238,7 +238,9 @@ async function openMelodies(){ const a=getSaves(); mlist.innerHTML="";
     if(!cloud.length) mlist.appendChild(mhint("Nothing here yet — share a big song to store it in the cloud."));
     cloud.forEach(it=>{ const row=document.createElement("div"); row.className="mrow";
       const nm=document.createElement("span"); nm.className="mname"; nm.textContent=(it.title||"Untitled")+" ☁️"; row.appendChild(nm);
-      row.appendChild(mkBtn("▶ Load",async()=>{ const res=await cloudSongGet(it.id);   // null: no such song; false: the cloud is resting
+      // Refused at the click too: a fetch begun mid-sign-in could land after it, with no fresh click (TUN-135 review).
+      row.appendChild(mkBtn("▶ Load",async()=>{ if(studioWaitsForSignIn()) return;
+        const res=await cloudSongGet(it.id);   // null: no such song; false: the cloud is resting
         if(res&&res.song){ if(res.song.meta) res.song.meta.cloudId=it.id; loadSong(res.song); } else toast(res===null ? "⚠️ Couldn't load that song." : CLOUD_RESTING.song); }));
       row.appendChild(mkBtn("🔗",()=>copyLink(cloudLink(it.id))));
       row.appendChild(mkBtn("🗑",async()=>{ if(await cloudSongDelete(it.id)) openMelodies(); else toast(CLOUD_RESTING.song); }));

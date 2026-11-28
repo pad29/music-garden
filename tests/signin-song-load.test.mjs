@@ -127,6 +127,34 @@ test("TUN-135 review: a cloud song whose fetch returns mid-sign-in lands nowhere
   assert.deepEqual(melody(g.currentSong()), melody(song), "with the cloud song");
 });
 
+// GPT's PR review on #198 (High): the other order. A cloud ▶ Load pressed WHILE the sign-in is out must refuse at
+// the click and fetch nothing: a fetch begun then could return after the sign-in and open the Studio unasked.
+test("TUN-135 review: a cloud ▶ Load pressed mid-sign-in refuses at once, fetches nothing, and opens nothing after", async t => {
+  const { g, els, w } = game(t);
+  const rows = []; g.mkBtn = (label, fn) => { rows.push({ label, fn }); return {}; };
+  g.userPool = { getCurrentUser: () => ({ signOut() {} }) };   // signedIn(): the cloud rows are listed
+  g.cloudSongList = async () => [{ id: "c1", title: "Cloud tune" }];
+  const fetched = []; g.cloudSongGet = id => { fetched.push(id); return Promise.resolve({ id, song: g.famousToSong("mary") }); };
+  await g.openMelodies();
+  const load = rows.filter(r => r.label === "▶ Load").at(-1);
+  assert.ok(load, "fixture: the cloud row has a ▶ Load");
+
+  const letGo = signingIn(g, {}), before = snapshot(g, w);
+  await load.fn();
+  untouched(g, before, "the cloud Load pressed mid-sign-in");
+  assert.deepEqual(fetched, [], "no song is fetched");
+  assert.equal(els.moverlay.style.display, "flex", "the list stays up");
+  await letGo();
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(g.isStudioScope(), false, "nothing opens once the sign-in is over");
+  assert.ok(!w.statuses.some(s => /Loaded into the Studio/.test(s)), "and nothing claims it was loaded");
+  assert.deepEqual(fetched, [], "still nothing fetched");
+
+  await load.fn();   // a fresh click after the sign-in: as on main
+  assert.deepEqual(fetched, ["c1"]);
+  assert.equal(g.isStudioScope(), true, "a fresh Load opens the Studio");
+});
+
 // GPT's PR review: openHome() from the ☰ menu leaves the congratulations card displayed under Home, and Tab
 // reaches its Studio button while Home's sign-in is out.
 test("TUN-135: a finale's 🎵 Studio during Home's sign-in keeps its card, then carries the song", async t => {
