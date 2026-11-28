@@ -213,3 +213,41 @@ no leaf on either seed; Esc → class cleared, both leaves back; no console erro
 - The fixture's divs now also keep pointer capture as a browser does: lost when the element leaves the DOM.
 
 26/26 in both grip files; 134/134 with the related suites.
+
+## PR review, round 4 — GPT (gpt-6.2-astra, `ask.sh fresh read-only`), on `264847f`
+
+Verbatim:
+
+> ## Required changes
+>
+> 1. **Low — Make the fixture’s `className` and `classList` reflect the same value.** A stamp transition that assigns `stem.className = "stem"` would clear `.ringing` in a browser. In the fixture, `"ringing"` survives in a separate `Set`, so the new test passes through arm, drop, and expiry. Have both properties read and write the same class tokens. [tests/helpers/vine-grips-fixtures.mjs:59](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/helpers/vine-grips-fixtures.mjs:59)
+>
+> The production capture check is correct for mouse, touch, and pen. The handler calls `setPointerCapture(e.pointerId)` before assigning `pull`, in the same synchronous handler. `hasPointerCapture` sees successful capture immediately, even before `gotpointercapture` fires. A chip therefore cannot arm while the tracked grip retains capture for that pointer. The browser clears capture after dispatching `pointerup` or `pointercancel`. If the query is unavailable or throws, the attachment fallback conservatively refuses the chip while the grip remains attached. [js/editing.js:17](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/editing.js:17) · [js/editing.js:248](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/editing.js:248) · [W3C capture query](https://www.w3.org/TR/pointerevents3/#extensions-to-the-element-interface) · [W3C implicit release](https://www.w3.org/TR/pointerevents3/#implicit-release-of-pointer-capture)
+>
+> ## Tests I find missing
+>
+> 1. **Use a pointer ID other than `1` across capture and loss.** With ID `7`, press the rendered chip before the first move and verify refusal. Release capture for `7` with the grip attached, press the chip again, and verify both notes land in column 9 in one `stamp` transaction. Every current grip event uses ID `1`, so `hasPointerCapture(1)` passes while allowing a chip to arm during a captured touch or pen drag with another ID. The current post-loss assertion also counts the transaction label without checking either note. [tests/helpers/vine-grips-fixtures.mjs:142](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/helpers/vine-grips-fixtures.mjs:142) · [tests/vine-grips-stamp.test.mjs:227](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/vine-grips-stamp.test.mjs:227)
+> 2. **Exercise arm and drop during active playback.** The new test calls `paintCol` with `playing` false and `anchorSPT` still zero. Its trapped callback therefore models a zero-delay highlight. A setter that calls `renderVines()` only when `playing` passes this test and cuts off the highlight during playback. Exercise both transitions with `playing` true and a positive note duration, then verify the original timer clears the displayed stem. [tests/vine-grips-stamp.test.mjs:239](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/vine-grips-stamp.test.mjs:239) · [js/playback.js:255](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/playback.js:255)
+> 3. **Exercise the attachment fallback.** Set `grip.hasPointerCapture` to `undefined` before activating the chip. Verify refusal while the held grip is attached and successful arming after a rebuild detaches it. Returning `false` in the catch would pass the current suite and allow arming during a held drag on that fallback path. [js/editing.js:249](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/editing.js:249)
+>
+> This was a static review. I executed no PR code and changed no files. The five-pixel edge hit test remains the owner’s playtest step 4.
+>
+> CHANGES REQUESTED
+
+### Outcome
+
+Not approved, and not patched in PR #199: four rounds was the cap the owner set. The owner playtested (all five
+steps passed) and merged #199 on 2026-11-28 (main `2efc67a`). GPT's round-4 items went into a test-only follow-up PR,
+agreed with the owner, with no GPT round of its own (the coordinator's choice: it implements GPT's own list):
+
+- **Low — fixed:** the fixture's `className` and `classList` share one token set, as in a browser. A setter that resets
+  a stem's `className` in place now fails both `.ringing` tests (checked); on the old fixture it passed.
+- **Test 1 — added:** pointer id 7 across capture and loss — refused before the first move while 7 holds the grip,
+  arms once 7's capture is gone, and both notes of the pair land in column 9 in one `stamp`. A guard asking
+  `hasPointerCapture(1)` fails it (checked).
+- **Test 2 — added:** the glow during active playback — `playing` on and `anchorSPT` set as `play()` leaves them, so
+  the ring's timer has a real, positive duration; arming and dropping keep the same stem, still `.ringing`; the
+  original timer clears it. A setter that re-renders only while playing fails it (checked).
+- **Test 3 — added:** the `hasPointerCapture` fallback — with the method missing, a held, attached grip still refuses
+  the chip; once an undo's rebuild detaches it, the chip arms. A catch returning `false` fails it (checked).
+- The 5px hit test stays the owner's playtest (step 4, passed).
