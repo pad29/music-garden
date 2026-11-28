@@ -678,3 +678,14 @@ Built as revised, with design round 2's answers. Departures, each deliberate:
 **Tests against main's script:** the cause test (*with a mkdir that exits 0 on an existing directory…*)
 fails on `origin/main`'s script where the bug is — the late session got the lock: `actual: 0, expected:
 75` — and passes on this one (Git Bash, checked).
+
+## Owner's decisions
+
+- **D5 — the cut-over (2026-11-28, through the coordinator, 3:5x PM): option B, the strict drain.**
+  The owner merges the new lock last, only while no GPT job is running and no session holds or waits
+  on the old lock; after the merge, every live worker merges `origin/main` before its next GPT call.
+  The coordinator enforces it at merge time. (Options were: A, merge as is and tell workers to merge
+  `main`; B, strict drain; C, a new lock path — not recommended.) This answers design round 2's
+  finding 1 operationally; the script is unchanged by it.
+- **Design round 2's finding 2 (High, a delayed duplicate release across the session's next job),
+  which I declined:** shown to the owner, not decided; the PR review's verdict on it goes to the owner.
