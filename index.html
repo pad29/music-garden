@@ -393,7 +393,7 @@
   .chip.pop{ animation:pop .5s ease-out; }
   @keyframes pop{ 0%{ transform:scale(0) rotate(-15deg);} 70%{ transform:scale(1.25);} 100%{ transform:scale(1);} }
 
-  .toast{ position:fixed; left:50%; top:22%; transform:translate(-50%,-20px); z-index:60;
+  .toast{ position:fixed; left:50%; top:22%; transform:translate(-50%,-20px); z-index:75;   /* above .overlay (70): a share from the Jukebox must be read (TUN-111) */
     background:var(--gold); color:var(--soil); font-weight:700; padding:16px 26px; border-radius:14px;
     box-shadow:0 12px 34px rgba(62,58,57,.30); opacity:0; pointer-events:none; transition:opacity .25s, transform .25s;
     font-size:1.1rem; text-align:center; font-family:var(--font-display); font-weight:500;}

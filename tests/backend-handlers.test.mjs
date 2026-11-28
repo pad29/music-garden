@@ -293,6 +293,8 @@ test("sharing a song the API refuses says it is too big, or that the cloud is fu
   api.rows.delete([...api.rows.keys()][0]);   // the player deletes one: the same song now shares
   await g.shareSong(fits);
   assert.ok(copied.at(-1).includes("#song="), "a cloud link once there is room");
+  await new Promise(r => setImmediate(r));   // copyLink's clipboard write settles, then says so
+  assert.strictEqual(toasts.at(-1), "🔗 Link copied — paste it to a friend!");
 });
 
 test("PUT /songs replaces a song: base64 body, stored as text, title kept when omitted", async () => {

@@ -133,8 +133,9 @@ const signedIn = () => !!(userPool && userPool.getCurrentUser());
 // The stored song ({ id, … }); "too big" when the API refuses it for its size (413), "full" when the account
 // already holds its most songs (409) — the cloud answered both, so neither says it is resting (TUN-111); null
 // when the cloud could not be asked or answered anything else.
-async function cloudSongCreate(song,title,visibility){ const done=cloudCall(); const t=await freshToken(); if(!t){ done(false); return null; }
-  try{ const r=await fetch(AUTH.apiUrl+"/songs",{method:"POST",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},
+async function cloudSongCreate(song,title,visibility){ const done=cloudCall();
+  try{ const t=await freshToken(); if(!t){ done(false); return null; }   // inside the try: a lookup that throws is the cloud not reached
+    const r=await fetch(AUTH.apiUrl+"/songs",{method:"POST",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},
     body:JSON.stringify({song,title,visibility:visibility||"unlisted"})});
     if(r.status===413){ done(true); return "too big"; }
     if(r.status===409){ done(true); return "full"; }

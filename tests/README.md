@@ -150,7 +150,9 @@ busy and idle.
 is told the cloud is resting — on a `#song=` link at boot, in Melodies' list, ▶ Load and 🗑, and when
 sharing a big song — and that only the API's own `{"error":"not found"}` says a song may be deleted;
 and that a share the API refuses as too big (`413`) or from a full account (`409`) says so instead, keeps
-no link, and leaves `cloudResting` alone (TUN-111). It
+no link, and counts as the cloud answering (`cloudResting` false after it, whatever it was before); that a
+sign-in lookup that throws mid-share is the cloud not reached; and that a toast sits above the Jukebox
+overlay, which stays open while one of its rows shares (TUN-111). It
 also maps Cognito's sign-up trigger failures (through the garden card's `createGarden` since TUN-93) to the calm refusal, and the day's limit (TUN-88, the token
 `daily-signup-limit` on a trigger failure) to "the garden is full" — no sign-in, the guest's progress
 untouched — also through the vendored Cognito library itself, run in a context of its own that shares the game's `localStorage` (the guest's saved progress checked unchanged), with only its HTTP answer synthetic — and what the library sends: the card's name and words, no attributes — (`__type`, namespaced, `code`, and a header-only error that loses the token and gets the generic line). `backend-cloud-switch.test.mjs` drives

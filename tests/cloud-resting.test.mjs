@@ -187,6 +187,28 @@ test("TUN-111: sharing a big song says it is too big, or the cloud is full, or r
   } finally { g.copyLink = realCopy; }
 });
 
+test("TUN-111: a sign-in lookup that throws while sharing is the cloud not reached, not a share stuck at 'Saving'", async () => {
+  const signedIn = g.userPool, sent = [];
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann", getSession: () => { throw new Error("storage unavailable"); } }) };
+  const copied = []; const realCopy = g.copyLink; g.copyLink = url => copied.push(url);
+  try {
+    answerWith(url => { sent.push(url); return reply(200, { id: "s1" }); });
+    assert.equal(await g.cloudSongCreate(SONG(), "Hi", "unlisted"), null);
+    assert.equal(g.cloudResting, true);
+    const s = SONG(); s.tracks[0].notes = Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 }));
+    toasts.length = 0; await g.shareSong(s);
+    assert.deepEqual(toasts, ["☁️ Saving to the cloud…", SHARE_RESTING_LINE]);
+    assert.deepEqual([copied, sent, s.meta.cloudId], [[], [], undefined], "no request, no link, nothing kept");
+  } finally { g.userPool = signedIn; g.copyLink = realCopy; }
+});
+
+// The Jukebox stays open while one of its rows shares: the toast must sit above it, or the refusal is unread.
+test("TUN-111: a toast shows above the Jukebox overlay", () => {
+  const css = readFileSync(join(ROOT, "index.html"), "utf8");
+  const z = sel => Number(new RegExp(`\\n\\s*\\${sel}\\{[^}]*z-index:(\\d+)`).exec(css)[1]);
+  assert.ok(z(".toast") > z(".overlay"), `toast ${z(".toast")} over overlay ${z(".overlay")}`);
+});
+
 // ---------- making an account while sign-ups are switched off ----------
 // Since TUN-93 an account is made from the garden card (js/garden-card.js createGarden), never from a typed form.
 const card = () => g.gardenAttempt("brave-otter-42", ["acorn", "map", "tulip", "wren"]);

@@ -507,8 +507,9 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   cloud garden back in its place." The next page load or sign-in tries again; a success replaces this
   device's progress with the cloud copy, as every load does.
 - Sharing a big song: "☁️ The cloud is resting just now — try sharing this song again later." A
-  `413` or `409` from `POST /songs` is the cloud answering, so it has its own line instead and leaves the
-  panel alone (TUN-111): "🌱 This song is too big to share, even from the cloud — try a shorter one."
+  `413` or `409` from `POST /songs` is the cloud answering, so it has its own line instead and counts as
+  an answer under the rule above — it never sets the panel to resting, and clears it like any success
+  (TUN-111): "🌱 This song is too big to share, even from the cloud — try a shorter one."
   and "☁️ Your cloud is full — delete a song under ☁️ In the cloud in the 🎵 Jukebox to make room." Loading
   or deleting one from Melodies: "☁️ The cloud is resting just now — try again later." A Melodies list
   that cannot be loaded says the cloud is resting and the songs are safe; only a list that loads empty
