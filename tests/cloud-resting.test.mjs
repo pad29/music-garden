@@ -84,7 +84,8 @@ const mlist = el("div");
 const g = loadGame({ fresh: true, elements: { mlist }, setup: w => { w.__answer = () => { throw new Error("no answer set"); };
   w.fetch = async (url, opts = {}) => w.__answer(String(url), opts.method || "GET"); } });
 Object.defineProperty(g.__document, "createElement", { value: tag => el(String(tag).toLowerCase()), configurable: true });
-g.toast = t => toasts.push(String(t));
+const raised = [];   // TUN-111: whether each toast was raised above the overlays (toast(msg, true))
+g.toast = (t, above) => { toasts.push(String(t)); raised.push(above === true); };
 g.copyLink = () => {};
 g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann",
   getSession: cb => cb(null, { isValid: () => true, getIdToken: () => ({ payload: { "cognito:username": "ann" }, getJwtToken: () => "t" }) }) }) };
@@ -171,7 +172,7 @@ test("TUN-111: sharing a big song says it is too big, or the cloud is full, or r
   try {
     for (const [what, [answer, , line]] of Object.entries(SHARE_ANSWERS)) {
       const s = big(); answerWith(() => answer());
-      toasts.length = 0; copied.length = 0;
+      toasts.length = 0; raised.length = 0; copied.length = 0;
       await g.shareSong(s);
       if (line === null) {
         assert.deepEqual(copied, [g.cloudLink("s1")], what);
@@ -179,6 +180,7 @@ test("TUN-111: sharing a big song says it is too big, or the cloud is full, or r
         assert.deepEqual(toasts, ["☁️ Saving to the cloud…"], `${what}: no refusal line`);
       } else {
         assert.deepEqual(toasts, ["☁️ Saving to the cloud…", line], what);
+        assert.deepEqual(raised, [false, true], `${what}: the outcome is raised above the Jukebox, which stays open while its row shares`);
         assert.deepEqual(copied, [], `${what}: no link`);
         assert.equal(s.meta.cloudId, undefined, `${what}: nothing kept, so the next press asks the cloud again`);
         assert.doesNotMatch(line, /\d{3}|⚠️/, `${what}: no status code, no warning sign`);
@@ -196,17 +198,19 @@ test("TUN-111: a sign-in lookup that throws while sharing is the cloud not reach
     assert.equal(await g.cloudSongCreate(SONG(), "Hi", "unlisted"), null);
     assert.equal(g.cloudResting, true);
     const s = SONG(); s.tracks[0].notes = Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 }));
-    toasts.length = 0; await g.shareSong(s);
+    toasts.length = 0; raised.length = 0; await g.shareSong(s);
     assert.deepEqual(toasts, ["☁️ Saving to the cloud…", SHARE_RESTING_LINE]);
+    assert.deepEqual(raised, [false, true]);
     assert.deepEqual([copied, sent, s.meta.cloudId], [[], [], undefined], "no request, no link, nothing kept");
   } finally { g.userPool = signedIn; g.copyLink = realCopy; }
 });
 
 // The Jukebox stays open while one of its rows shares: the toast must sit above it, or the refusal is unread.
-test("TUN-111: a toast shows above the Jukebox overlay", () => {
+test("TUN-111: a raised toast shows above the Jukebox overlay; an ordinary one stays below", () => {
   const css = readFileSync(join(ROOT, "index.html"), "utf8");
   const z = sel => Number(new RegExp(`\\n\\s*\\${sel}\\{[^}]*z-index:(\\d+)`).exec(css)[1]);
-  assert.ok(z(".toast") > z(".overlay"), `toast ${z(".toast")} over overlay ${z(".overlay")}`);
+  assert.ok(z(".toast.above") > z(".overlay"), "the share outcome over the Jukebox (TUN-135's .toast.above)");
+  assert.ok(z(".toast") < z(".overlay"), "every other toast where it was");
 });
 
 // ---------- making an account while sign-ups are switched off ----------

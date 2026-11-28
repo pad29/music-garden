@@ -173,7 +173,9 @@ async function shareSong(s){
   toast("☁️ Saving to the cloud…");
   const res=await cloudSongCreate(s, s.meta&&s.meta.title, "unlisted");
   if(res&&res.id){ if(s.meta) s.meta.cloudId=res.id; copyLink(cloudLink(res.id)); }
-  else toast(SHARE_REFUSED[res] || CLOUD_RESTING.share);   // else busy, or switched off at the month's budget (TUN-87): the same calm line
+  // else busy, or switched off at the month's budget (TUN-87): the same calm line. Raised: a Jukebox row shares
+  // with the Jukebox still open, and this line is the one the player must read (TUN-111).
+  else toast(SHARE_REFUSED[res] || CLOUD_RESTING.share, true);
 }
 shareBtn.onclick=()=>shareSong(currentSong());
 function getSaves(){ return Store.get("saves",[]).filter(x=>x&&x.v===3); }   // clean break: ignore any v2 saves

@@ -151,7 +151,7 @@ is told the cloud is resting — on a `#song=` link at boot, in Melodies' list, 
 sharing a big song — and that only the API's own `{"error":"not found"}` says a song may be deleted;
 and that a share the API refuses as too big (`413`) or from a full account (`409`) says so instead, keeps
 no link, and counts as the cloud answering (`cloudResting` false after it, whatever it was before); that a
-sign-in lookup that throws mid-share is the cloud not reached; and that a toast sits above the Jukebox
+sign-in lookup that throws mid-share is the cloud not reached; and that the share's outcome is raised above the Jukebox
 overlay, which stays open while one of its rows shares (TUN-111). It
 also maps Cognito's sign-up trigger failures (through the garden card's `createGarden` since TUN-93) to the calm refusal, and the day's limit (TUN-88, the token
 `daily-signup-limit` on a trigger failure) to "the garden is full" — no sign-in, the guest's progress
