@@ -169,6 +169,16 @@ function swingTicks(col){
 const MAX_VINE=8;                                            // a whole note — and the ceiling every sampled voice can actually deliver
 const holdOf=(r,c)=>{ const n=gridNote[r]&&gridNote[r][c];
   return (n && n.durationTicks>TICKS_PER_COL) ? n.durationTicks*anchorSPT : 0; };
+// The vines a column's booking sounds, each with how long its stem may glow: §2c's rule is that the stem lights for
+// exactly as long as it RINGS. At a slow tempo a whole note outlasts a short recording — a guitar's median is 1.67s
+// against a 6s note at 40 BPM — so it stops when the sound does, whichever comes first. Taken at BOOKING, with the
+// sound (TUN-143): a Scoop move or a tempo change between booking and paint must not light a note that was never
+// booked, nor time a glow by a tempo it was not played at. Same rows, same hold as bookColumn's playRow(…, holdOf).
+const bookedRings=col=>{ const out=[];
+  for(let r=0;r<ROWS;r++){ const n=grid[r][col] && gridNote[r][col];
+    if(n && n.durationTicks>TICKS_PER_COL)
+      out.push({ id:n.id, ms:Math.min(holdOf(r,col)*1000, ringCeiling(instrEl.value, n.pitch)*1000) }); }
+  return out; };
 // Cancellation with no node ledger: voiceBus/jamBus/drumBus/reverb are module-level lets that EVERY audio
 // factory reads at call time, so borrowing them for the length of one booking routes that whole column —
 // samples, reverb send, jam, drums — through four gains we can zero on Stop. No factory is touched.
@@ -214,7 +224,8 @@ function pump(){
     bookColumn(bookCol,bookTick);
     completionDispatch({ type:"book", sessionId:activeCompletionSessionId(), col:bookCol });
     paintQ.push({col:bookCol, at:tick2time(bookTick),         // UNSWUNG — today's picture, unchanged…
-                 sounds:tick2time(bookTick+swingTicks(bookCol))});   // …and when its sound starts (a vine's ring, TUN-143)
+                 sounds:tick2time(bookTick+swingTicks(bookCol)),     // …and when its sound starts, and which vines it
+                 rings:bookedRings(bookCol)});                       // rang for how long (a vine's glow, TUN-143)
     bookTick+=TICKS_PER_COL; bookCol++; }
   completionDispatch({ type:"clock", now:ct });   // audible time — and before the stop() below, which cancels
   paintDue(ct);
@@ -234,9 +245,10 @@ function paintDue(ct){
   while(paintQ.length && paintQ[0].at<=ct+0.02){ const p=paintQ.shift();
     if(paintQ.length && paintQ[0].at<=ct-0.12) stale=true;    // back from a hidden tab: coalesce the backlog
     last=p; }
-  if(last) paintCol(last.col, stale, last.sounds);
+  if(last) paintCol(last.col, stale, last);
 }
-function paintCol(col,stale,sounds){
+// `booked` is the paint-queue entry ({sounds, rings}); a paint with none (a direct call) reads the column as it is now.
+function paintCol(col,stale,booked){
   if(col>=COLS || !cells[0] || col>=cells[0].length) return;  // a queued paint can outlive a rebuildField (song load,
   for(const el of litEls) el.classList.remove("col-playing"); // palette swap) — the old tick() was atomic against that
   litEls.length=0;
@@ -247,14 +259,8 @@ function paintCol(col,stale,sounds){
   if(!stale){
     // a vine lights up for as long as it actually rings — and bloom() still fires ONCE, at the head, so a
     // four-column vine drops one flower where four seeds would drop four. That contrast IS the lesson.
-    for(const r of onRows){ const n=gridNote[r]&&gridNote[r][col];
-      if(n && n.durationTicks>TICKS_PER_COL && stemOf(n.id)){
-        // §2c's rule is that the stem lights for exactly as long as it RINGS. At a slow tempo a whole note
-        // outlasts a short recording — a guitar's median is 1.67s against a 6s note at 40 BPM — and the stem
-        // used to keep glowing over silence. It stops when the sound does now, whichever comes first.
-        // ringVine (js/grid.js) keeps the glow by note id, so a redraw while it sounds keeps it (TUN-143).
-        const notated=n.durationTicks*anchorSPT*1000;
-        ringVine(n.id, Math.min(notated, ringCeiling(instrEl.value, n.pitch)*1000), sounds); } }
+    // ringVine (js/grid.js) keeps the glow by note id, so a redraw while it sounds keeps it (TUN-143).
+    for(const v of booked ? booked.rings : bookedRings(col)) ringVine(v.id, v.ms, booked && booked.sounds);
     if(onRows.length===1) bloom(cells[onRows[0]][col], noteFlower(onRows[0]));
     else if(onRows.length>=2) bloom(cells[onRows[0]][col], "💐");
     if(onRows.length) compReact();

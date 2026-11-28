@@ -92,3 +92,54 @@ forgotten; last ring wins (the old token); the first ring to end darkens; Stop k
 threshold off; the pull's stem dark; a ring that never ends; `paintDue` dropping the attack time; the attack time
 unswung; Stop ending every ring (sounding ones included). The two pass-through mutations survived until the
 `pump()` test was added.
+
+## PR review — round 2 (`gpt-6.2-astra`, head `60095ce`, delta `379079d..60095ce`)
+
+**Verdict: CHANGES REQUESTED.** GPT: "All three round‑1 findings are fixed. Two booking-to-paint cases can still
+make a redraw preserve the wrong glow."
+
+<details><summary>GPT's findings and missing tests, verbatim</summary>
+
+1. **Medium — Undo can restore a glowing vine whose attack was never booked.** Let `pump()` book an empty column. Before it paints, use the Scoop to move a held vine horizontally into that column. `paintCol()` reads the edited grid and gives the moved vine the empty column's attack timestamp. Undo the move just after that timestamp. Stop retains the ring as already sounding, and Undo redraws the vine lit at its original position. The horizontal move plays no preview, and the booked column contained no note. The queue needs the IDs of the held notes actually booked for that column. [js/playback.js:216] · [js/playback.js:251] · [js/tray.js:72]
+
+2. **Medium — A tempo change after booking but before paint gives the copied glow the wrong expiry.** Book an eight-step music-box vine at 120 BPM, then lower the tempo to 60 before paint. The booked hold is two seconds. `retime()` updates `anchorSPT`, so `paintCol()` installs a four-second ring timer. An unrelated plant after the sound ends redraws the vine lit for the remainder. The timing mismatch predates this delta, but the PR now carries it across redraws. Capturing the existing `min(notated, ringCeiling)` duration beside the booked note ID preserves the intended timeout. A retime *after* paint is safe because both the timestamp and timer are already fixed. [js/playback.js:188] · [js/playback.js:256] · [js/playback.js:301]
+
+Missing tests:
+
+1. Book an empty column through `pump()`, move a held vine horizontally into it before `paintDue()`, and undo just after the booked time. Check that the moved stem stays dark at paint and the restored stem stays dark after Undo.
+2. Book the eight-step vine at 120 BPM, retime to 60 before paint, and redraw after paint. Verify the displayed stem stays lit until the original 2,000 ms timer fires, clears then, and stays dark on another redraw.
+3. Give one note ID two overlapping rings, one already sounding and one painted ahead of its attack. Stop in that gap and redraw. Fire the canceled ring's callback first and verify the displayed stem stays lit until the sounding ring's original callback clears it. The current tests exercise overlap and cancellation separately, so deleting the whole ID when any one ring is canceled would pass both. [tests/vine-glow-redraw.test.mjs:105] · [tests/vine-glow-redraw.test.mjs:140]
+
+GPT also: "The existing tests meet the standing displayed-stem requirement and cover all four round‑1 cases. I found no mutation-while-iterating defect. Stop and `begin()` use the same strict `>` cutoff and clock reading for gains and rings. `pump()` is the sole production paint-queue writer, count-in creates no vine paints of its own, and stale paints skip ring creation. This was a static review."
+
+</details>
+
+**My answers**
+
+1. **Agreed — fixed as GPT proposed.** `bookedRings(col)` (`js/playback.js`, beside `holdOf`) lists the vines a
+   column's booking sounds — the same rows and hold as `bookColumn`'s `playRow(…, holdOf)` — each with its glow ms;
+   `pump()` puts it on the paint-queue entry beside `sounds`, and `paintCol(col, stale, booked)` lights exactly those
+   ids. A paint with no booking (a direct `paintCol` call, as TUN-137's tests make) reads the column as it is now,
+   through the same helper.
+2. **Agreed — fixed by the same change:** the ms is `min(holdOf×1000, ringCeiling×1000)` taken at booking, so a
+   `retime()` before the paint does not re-time the glow.
+   **One consequence, stated plainly:** paintCol no longer requires the stem to be displayed before it records a ring
+   (the old `stemOf(n.id)` guard). A booked vine dug up between booking and paint now records its ring, so an undo
+   while it still sounds restores it lit — which is what it is doing. GPT did not ask for this, so it goes to a
+   round-3 re-review.
+
+Missing tests — **all three added**: (1) `bookAhead()` books empty column 3 through the real `pump()`, the real
+Scoop `trayMove(0,3)` moves the vine into it, `paintDue()` paints it — dark — and an undo just after the attack time
+restores it dark; (2) booked at the current tempo, then the tempo slider halved and the real `Transport.retime()`
+before `paintDue()`: the ring's timer is the booked hold (and none at the new tempo's), lit through a plant, dark
+when it fires and on another redraw (a 3-step vine at 108 BPM rather than GPT's 8 steps at 120 — the same case);
+(3) one note with a sounding ring and an unsounded one: ■ Stop, redraw, the cancelled ring's callback first → still
+lit, the sounding ring's → dark.
+
+**Mutation audit, round 2 (Claude):** the 11 earlier mutations re-run, plus three — the paint reading the grid
+instead of the booking; rings losing their attack time; `paintDue` dropping the booking. All caught. A fourth —
+timing the glow by the live `secPerTick()` inside `bookedRings` — survives because it is equivalent: at booking
+`secPerTick()` equals the frozen `anchorSPT`; the paint-reads-the-grid mutation is the one that would expose it.
+
+**Round 3 re-review: yes.** Round 2 found only Mediums, but dropping the `stemOf` guard changes behaviour beyond what
+GPT asked, and the owner's delegation for 2026-11-28 sends such a fix back to GPT.

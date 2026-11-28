@@ -27,14 +27,15 @@ function clockAt(g, now) {
   const real = g.actx;
   g.actx = new Proxy({ currentTime: now }, { get: (o, p) => (p in o ? o[p] : real[p]) });
 }
-// The playhead paints column 0 now; its attack sounds at audio time `sounds`. Returns the ring's own timer (the one
-// whose ms is the vine's duration) apart from every other timer paintCol set.
+// Column 0 is booked and painted now, its attack sounding at audio time `sounds` — the paint-queue entry pump() makes
+// ({sounds, rings}, the rings taken by the game's own bookedRings). Returns the ring's own timer (the one whose ms is
+// the vine's duration) apart from every other timer paintCol set.
 function paint(g, n, sounds) {
   const ms = Math.min(n.durationTicks * g.anchorSPT * 1000, g.ringCeiling(g.instrEl.value, n.pitch) * 1000);
   assert.ok(ms > 0 && Number.isFinite(ms), "a positive, finite ring");
   const stop = trapTimers();
   let timers;
-  try { g.paintCol(0, false, sounds); } finally { timers = stop(); }
+  try { g.paintCol(0, false, { sounds, rings: g.bookedRings(0) }); } finally { timers = stop(); }
   const ring = timers.filter((x) => x.ms === ms);
   assert.strictEqual(ring.length, 1, "paintCol set exactly one timer for the ring's own duration");
   return { ms, ring: ring[0], others: timers.filter((x) => x !== ring[0]) };
@@ -231,4 +232,82 @@ test("a vine dug up while it rings: a replacement grown in its place starts dark
   assert.strictEqual(stemOfNote(vines, m).classList.contains("ringing"), false, "its own timer does");
   g.renderVines();
   assert.strictEqual(stems(vines).some((k) => k.classList.contains("ringing")), false, "nothing is lit");
+});
+
+// GPT round 2, test 3: overlap and cancellation together. One note, two live rings — one already sounding, one painted
+// ahead of its attack. ■ Stop drops only the unsounded one; the sounding ring keeps the glow until its own timer.
+test("one vine, a sounding ring and an unsounded one: ■ Stop ends only the unsounded ring", () => {
+  const t = soundVine(NOW - 0.05), { g, vines, n, ring } = t;
+  const ahead = paint(g, n, NOW + 0.08);
+  g.stop();
+  g.renderVines();
+  assert.strictEqual(rings(stemOfNote(vines, n)), true, "the sounding ring still lights it after ■ Stop and a redraw");
+  ahead.ring.fn();                                         // the cancelled ring's callback comes due first
+  assert.strictEqual(rings(stemOfNote(vines, n)), true, "a cancelled ring's late timer does not end the sounding one");
+  g.renderVines();
+  assert.strictEqual(rings(stemOfNote(vines, n)), true, "…through another redraw");
+  ring.fn();
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "the sounding ring's own timer ends it");
+  g.renderVines();
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "for good");
+});
+
+// Book column `col` through the real pump() with the clock 60ms before its attack — booked (the lookahead is 120ms)
+// but not yet painted (paintDue paints 20ms ahead). Returns the attack's audio time.
+function bookAhead(g, col) {
+  const at = NOW + col * g.TICKS_PER_COL * g.anchorSPT;
+  g.actx.currentTime = at - 0.06;
+  g.actx.state = "running";
+  Object.assign(g, { playing: true, anchorTime: NOW, anchorTick: 0, bookTick: col * g.TICKS_PER_COL, bookCol: col, endTime: Infinity });
+  const stop = trapTimers();
+  try { g.pump(); } finally { stop(); }
+  assert.ok(g.colGains.some((e) => Math.abs(e.when - at) < 1e-9), `pump booked column ${col}`);
+  assert.ok(g.paintQ.some((p) => p.col === col), `…and has not painted it yet`);
+  return at;
+}
+
+// GPT round 2, finding 1 and test 1: the paint must light the vines the booking SOUNDED, not whatever the column
+// holds when it is painted. A vine moved by the Scoop into an empty, already-booked column plays nothing there.
+test("a vine moved by the Scoop into a booked empty column before its paint stays dark — and after an undo", () => {
+  const t = soundVine(NOW - 1), { g, vines, n, ring } = t;   // (an old ring of the vine, long over)
+  ring.fn();
+  const at = bookAhead(g, 3);                              // column 3 is empty: its booking sounds no vine
+  g.enterTray();
+  g.traySel.push(n.id);
+  g.trayMove(0, 3);                                        // 🧺 the vine, moved three columns right — into column 3
+  assert.strictEqual(g.noteCol(noteById(g, n.id)), 3, "the vine now starts in column 3");
+  g.actx.currentTime = at + 0.01;
+  const stop = trapTimers();
+  try { g.paintDue(at + 0.01); } finally { stop(); }      // the playhead reaches column 3
+  assert.strictEqual(g.paintQ.length, 0, "column 3 was painted");
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "the moved vine is dark: it was never booked");
+  g.exitTray();
+  g.undoEdit();                                            // undo the move, just after column 3's attack time
+  assert.strictEqual(g.noteCol(noteById(g, n.id)), 0, "the vine is back in column 0");
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "and the restored vine is dark");
+});
+
+// GPT round 2, finding 2 and test 2: a tempo change between booking and paint must not re-time the glow. The booked
+// sound keeps the tempo it was booked at; retime() re-anchors only what is not booked yet.
+test("a tempo change between booking and paint: the glow lasts as long as the BOOKED sound, through a redraw", () => {
+  const t = soundVine(NOW - 1), { g, vines, n, ring } = t;
+  ring.fn();
+  const booked = n.durationTicks * g.anchorSPT * 1000;    // the vine's hold at the tempo it is booked at
+  bookAhead(g, 0);
+  const tempo = g.__document.getElementById("tempo");
+  tempo.value = Math.round(+tempo.value / 2);              // half the tempo, before the paint
+  g.Transport.retime();
+  assert.ok(g.anchorSPT > (1.9 * booked) / (n.durationTicks * 1000), "retime() doubled the tick length");
+  const stop = trapTimers();
+  let timers;
+  try { g.paintDue(NOW); } finally { timers = stop(); }
+  const ringT = timers.filter((x) => Math.abs(x.ms - booked) < 1e-6);
+  assert.strictEqual(ringT.length, 1, "the ring's timer is the BOOKED hold, not the new tempo's");
+  assert.ok(!timers.some((x) => Math.abs(x.ms - 2 * booked) < 1e-3), "and no timer at the new tempo's length");
+  g.setCell(g.ROWS - 3, 8, true);                          // a redraw while it sounds
+  assert.strictEqual(rings(stemOfNote(vines, n)), true, "lit through the redraw");
+  ringT[0].fn();
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "dark when the booked sound ends");
+  g.renderVines();
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "and on another redraw");
 });
