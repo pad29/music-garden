@@ -53,7 +53,8 @@ is passed through `loadGame`'s `elements`, and a per-test `fetch` answers only t
 The file also checks each refusal by its reason (`why`), each closed list against the client it
 describes, and that the largest real progress fits `MAX_PROGRESS_BYTES` with 10% to spare.
 `backend-handlers.test.mjs` drives the real handlers against an in-memory table. It covers the
-client's real `cloudSongCreate` body through `POST`, `GET` and back into the Studio, fixed error
+client's real `cloudSongCreate` body through `POST`, `GET` and back into the Studio, the real
+`shareSong` told too big or full by the real handler (TUN-111), fixed error
 messages and no write on every refusal, byte caps before parsing (base64 and multibyte), the paged
 song count, the conditional `PUT`, and reads of old rows. The handlers' log lines are captured
 there, not printed.
@@ -147,7 +148,9 @@ busy and idle.
 **The cloud resting (TUN-87).** `cloud-resting.test.mjs` answers every way a switched-off or busy API can
 (429, 503, API Gateway's own 404, 403, a thrown fetch, bodies that are not the song) and checks the player
 is told the cloud is resting — on a `#song=` link at boot, in Melodies' list, ▶ Load and 🗑, and when
-sharing a big song — and that only the API's own `{"error":"not found"}` says a song may be deleted. It
+sharing a big song — and that only the API's own `{"error":"not found"}` says a song may be deleted;
+and that a share the API refuses as too big (`413`) or from a full account (`409`) says so instead, keeps
+no link, and leaves `cloudResting` alone (TUN-111). It
 also maps Cognito's sign-up trigger failures (through the garden card's `createGarden` since TUN-93) to the calm refusal, and the day's limit (TUN-88, the token
 `daily-signup-limit` on a trigger failure) to "the garden is full" — no sign-in, the guest's progress
 untouched — also through the vendored Cognito library itself, run in a context of its own that shares the game's `localStorage` (the guest's saved progress checked unchanged), with only its HTTP answer synthetic — and what the library sends: the card's name and words, no attributes — (`__type`, namespaced, `code`, and a header-only error that loses the token and gets the generic line). `backend-cloud-switch.test.mjs` drives

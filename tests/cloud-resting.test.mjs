@@ -139,6 +139,54 @@ test("sharing a big song the cloud cannot take says it is resting", async () => 
   }
 });
 
+// TUN-111: the API refuses a song over its size cap with 413 and a new song from a full account with 409
+// (backend/src/songs-api.mjs). Both are the cloud answering: each gets its own line, and neither is "resting".
+const TOO_BIG_LINE = "🌱 This song is too big to share, even from the cloud — try a shorter one.";
+const FULL_LINE = "☁️ Your cloud is full — delete a song under ☁️ In the cloud in the 🎵 Jukebox to make room.";
+const SHARE_RESTING_LINE = "☁️ The cloud is resting just now — try sharing this song again later.";
+const SHARE_ANSWERS = {
+  "200 with an id": [() => reply(200, { id: "s1" }), { id: "s1" }, null, false],
+  "413 too large": [() => reply(413, { error: "too large" }), "too big", TOO_BIG_LINE, false],
+  "409 song limit reached": [() => reply(409, { error: "song limit reached" }), "full", FULL_LINE, false],
+  "429": [() => reply(429, { message: "Too Many Requests" }), null, SHARE_RESTING_LINE, true],
+  "a thrown fetch": [() => { throw new TypeError("Failed to fetch"); }, null, SHARE_RESTING_LINE, true],
+};
+test("TUN-111: cloudSongCreate tells too big, full and not reached apart, and only not reached is resting", async () => {
+  for (const [what, [answer, want, , resting]] of Object.entries(SHARE_ANSWERS)) {
+    for (const before of [false, true]) {   // whatever the last call said, this answer decides
+      answerWith(before ? () => { throw new TypeError("Failed to fetch"); } : () => reply(200, { id: "x" }));
+      await g.cloudSongCreate(SONG(), "Hi", "unlisted");
+      assert.equal(g.cloudResting, before, `${what}: set-up`);
+      answerWith(() => answer());
+      assert.deepEqual(await g.cloudSongCreate(SONG(), "Hi", "unlisted"), want, what);
+      assert.equal(g.cloudResting, resting, `${what}, after ${before ? "a failure" : "a success"}`);
+    }
+  }
+});
+
+test("TUN-111: sharing a big song says it is too big, or the cloud is full, or resting — and a refusal keeps no link", async () => {
+  const big = () => { const s = SONG(); s.tracks[0].notes = Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 })); return s; };
+  assert.ok(g.encodeSong(big()).length > g.SHARE_MAX, "too big for a link, so it goes to the cloud");
+  const copied = []; const realCopy = g.copyLink; g.copyLink = url => copied.push(url);
+  try {
+    for (const [what, [answer, , line]] of Object.entries(SHARE_ANSWERS)) {
+      const s = big(); answerWith(() => answer());
+      toasts.length = 0; copied.length = 0;
+      await g.shareSong(s);
+      if (line === null) {
+        assert.deepEqual(copied, [g.cloudLink("s1")], what);
+        assert.equal(s.meta.cloudId, "s1", what);
+        assert.deepEqual(toasts, ["☁️ Saving to the cloud…"], `${what}: no refusal line`);
+      } else {
+        assert.deepEqual(toasts, ["☁️ Saving to the cloud…", line], what);
+        assert.deepEqual(copied, [], `${what}: no link`);
+        assert.equal(s.meta.cloudId, undefined, `${what}: nothing kept, so the next press asks the cloud again`);
+        assert.doesNotMatch(line, /\d{3}|⚠️/, `${what}: no status code, no warning sign`);
+      }
+    }
+  } finally { g.copyLink = realCopy; }
+});
+
 // ---------- making an account while sign-ups are switched off ----------
 // Since TUN-93 an account is made from the garden card (js/garden-card.js createGarden), never from a typed form.
 const card = () => g.gardenAttempt("brave-otter-42", ["acorn", "map", "tulip", "wren"]);

@@ -130,9 +130,15 @@ let _pushT; function scheduleCloud(){ if(!cloudOn||cloudSync!=="ready") return; 
   if(_authSaysSaved && _authShowsSignedIn) renderAuth(); }   // newer progress is pending: "saved to cloud" no longer holds (TUN-87)
 // ---- Cloud songs (SAVE-SHARE.md P3): store/share creations in DynamoDB via the /songs API ----
 const signedIn = () => !!(userPool && userPool.getCurrentUser());
+// The stored song ({ id, … }); "too big" when the API refuses it for its size (413), "full" when the account
+// already holds its most songs (409) — the cloud answered both, so neither says it is resting (TUN-111); null
+// when the cloud could not be asked or answered anything else.
 async function cloudSongCreate(song,title,visibility){ const done=cloudCall(); const t=await freshToken(); if(!t){ done(false); return null; }
   try{ const r=await fetch(AUTH.apiUrl+"/songs",{method:"POST",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},
-    body:JSON.stringify({song,title,visibility:visibility||"unlisted"})}); const res=r.ok?await r.json():null;
+    body:JSON.stringify({song,title,visibility:visibility||"unlisted"})});
+    if(r.status===413){ done(true); return "too big"; }
+    if(r.status===409){ done(true); return "full"; }
+    const res=r.ok?await r.json():null;
     const ok=isObj(res) && !!res.id; done(ok); return ok ? res : null; }catch(e){ done(false); return null; } }
 // The API's own "no such song": a 404 whose body is {"error":"not found"} (backend/src/songs-api.mjs). A
 // switched-off API answers 404 too, with API Gateway's body, so the status alone proves nothing (TUN-87).

@@ -263,6 +263,38 @@ test("a saved song from before TUN-84, shared from My Melodies, is stored as it 
   }
 });
 
+// TUN-111: the real handler answers the real client's share, and the player reads what happened.
+test("sharing a song the API refuses says it is too big, or that the cloud is full — never that it is resting", async () => {
+  const { g, copied } = clientGame();
+  const toasts = []; g.toast = t => toasts.push(String(t));
+  const api = songsApi();
+  g.__window.fetch = async (url, opts = {}) => {   // the client's own request, answered by the real handler
+    const r = await api.call(ev(opts.method || "GET", { body: opts.body }));
+    return { ok: r.statusCode < 300, status: r.statusCode, json: async () => json(r) };
+  };
+  // ~1,000 notes: well past the 16 KB stored-song cap, and so past a link too.
+  const big = { v: 3, meta: { title: "Long one", created: 1, updated: 1 }, palette: "pentatonic", time: { cols: 400, tempo: 108, groove: 0 },
+    tracks: [{ kind: "melody", voice: "musicbox", notes: Array.from({ length: 1000 }, (_, i) => ({ p: 60 + (i % 3) * 2, c: Math.floor(i / 3), len: 1 })) },
+             { kind: "drums", hits: [] }] };
+  assert.ok(g.encodeSong(big).length > g.SHARE_MAX);
+  await g.shareSong(big);
+  assert.strictEqual(toasts.at(-1), "🌱 This song is too big to share, even from the cloud — try a shorter one.");
+  assert.strictEqual(api.rows.size, 0, "nothing stored");
+  assert.strictEqual(g.cloudResting, false, "the cloud answered");
+
+  for (let i = 0; i < MAX_PER_USER; i++) await api.call(ev("POST", { body: JSON.stringify({ song: aSong(), title: "t" + i }) }));
+  const fits = clone(big); fits.tracks[0].notes = fits.tracks[0].notes.slice(0, 300);   // under the cap, over a link
+  assert.ok(g.encodeSong(fits).length > g.SHARE_MAX);
+  await g.shareSong(fits);
+  assert.strictEqual(toasts.at(-1), "☁️ Your cloud is full — delete a song under ☁️ In the cloud in the 🎵 Jukebox to make room.");
+  assert.strictEqual(api.rows.size, MAX_PER_USER);
+  assert.strictEqual(g.cloudResting, false);
+
+  api.rows.delete([...api.rows.keys()][0]);   // the player deletes one: the same song now shares
+  await g.shareSong(fits);
+  assert.ok(copied.at(-1).includes("#song="), "a cloud link once there is room");
+});
+
 test("PUT /songs replaces a song: base64 body, stored as text, title kept when omitted", async () => {
   const api = songsApi();
   const id = json(await api.call(ev("POST", { body: JSON.stringify({ song: aSong(), title: "Keep me" }) }))).id;
