@@ -610,3 +610,22 @@ audit re-runs each integration case against an in-memory fault (18 of them, reus
 and requires a behavioural assertion failure, not a crash. Deliberately NOT here: any frozen checksum of the
 tunes themselves. The owner corrects them against his scores, and a hash would fail every legitimate
 correction without saying what changed — content is reviewed in `git diff`, not by a test.
+
+## Share-limit and slow-link mutation audit (TUN-8)
+
+```bash
+node tests/share-limit-slow-link-mutations.mjs
+```
+
+`share-limit-slow-link.test.mjs` closes two gaps the meter slice left. A **metered song at `SHARE_MAX`**: a 3/4
+song with a pickup whose link is exactly 1,800 characters (found by the test's own encoder of the documented
+format, not by `packSong`) shares through the real 🔗 Share button as a `#s=` link, and a fresh game booted
+on that link opens the Studio with the meter, the origin and every note; the same song one byte longer
+(1,802 — base64url has no 1,801) tells a signed-out player to sign in, and sends a signed-in player's song to
+the cloud with its meter. A **slow `#song=` answer**, held open by a per-test `fetch`: it does not land in a
+level the player walked into, nor in a Studio they walked back to, and — the control — does land when the
+player waits. The audit re-runs each against 8 in-memory faults (slot 8 dropped or its origin lost, `<` for
+`<=`, `unpackSong` ignoring slot 8, the token check or the whole guard removed, `renderLevel` not bumping the
+token, the token read before the Studio opens) and requires an assertion failure, not a crash. Not audited:
+removing only the `isStudioScope()` half of the guard survives, since every level entry these tests drive
+also bumps the token. A `#song=` answer arriving during a sign-in is TUN-141's.

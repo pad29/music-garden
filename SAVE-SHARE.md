@@ -101,6 +101,11 @@ load-bearing (`EDITOR-DESIGN.md` §17):
 - **Absence reads as unmetered.** Decoding a missing slot 8 as an explicit 4/4 would give every song
   written before bars existed a set of barlines it was never composed against.
 
+Slot 8's bytes count against `SHARE_MAX` like any other: a metered song whose unmetered twin would fit a
+link can be the one that needs the cloud. `tests/share-limit-slow-link.test.mjs` (TUN-8) shares a 3/4 song
+with a pickup at exactly 1,800 characters — a `#s=` link that reopens with its meter and origin — and the
+same song one byte longer, which takes the too-big path (base64url never makes a 1,801-character link).
+
 **Slot 4, the groove, is an INDEX into `GROOVES`,** so that array is append-only for the same reason: index
 2 has to stay Doo-wop in every link ever shared. Grooves added since carry a `meter` tag saying which
 presets they can play. A song whose saved groove cannot play its saved meter **migrates on load** rather

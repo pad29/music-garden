@@ -1,0 +1,65 @@
+// Optional proof audit for TUN-8: node tests/share-limit-slow-link-mutations.mjs
+// Re-runs each test in tests/share-limit-slow-link.test.mjs against an in-memory fault, through the quest audit's
+// hook (tests/helpers/questsetup-mutation-hook.mjs), and requires an assertion failure — not a crash. Never changes
+// index.html, a script file or the harness on disk.
+import assert from "node:assert";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { gameScripts, applyPatches, countAcross, checkSyntax } from "./helpers/game-scripts.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const { scripts } = gameScripts();
+const SHARE = "TUN-8: a metered song exactly at SHARE_MAX shares as a link that reopens with its meter and pickup; one byte more takes the too-big path";
+const SLOW = "TUN-8: a slow #song= answer never lands in a level the player walked into, nor in a Studio they walked back to";
+const faults = [
+  // packSong drops slot 8: every link is unmetered, and the song past the limit fits again
+  [SHARE, "if(s.time.meter) a.push([s.time.meter, s.time.origin||0]);", "/* slot 8 dropped */"],
+  // packSong keeps the meter but loses the pickup
+  [SHARE, "a.push([s.time.meter, s.time.origin||0]);", "a.push([s.time.meter, 0]);"],
+  // the limit made exclusive: a song exactly at SHARE_MAX is sent to sign in
+  [SHARE, "if(enc.length<=SHARE_MAX){", "if(enc.length<SHARE_MAX){"],
+  // unpackSong ignores slot 8: the friend's Studio opens bar-less
+  [SHARE, "if(Array.isArray(meter) && meter[0]){ time.meter=meter[0]; time.origin=meter[1]; }", "/* slot 8 ignored */"],
+  // the token check removed: only the scope check is left, and the Studio walked back to is the Studio
+  [SLOW, "if(tok!==songLoadToken || !isStudioScope()) return;", "if(!isStudioScope()) return;"],
+  // both checks removed: the song lands in the level
+  [SLOW, "if(tok!==songLoadToken || !isStudioScope()) return;", "/* no guard */"],
+  // renderLevel no longer bumps the token: walking away and back leaves it as the link took it
+  [SLOW, "songLoadToken++;", "/* no bump */"],
+  // the token read before the Studio opens: the link's own Studio entry cancels it, so no song ever lands
+  [SLOW, "openSharedStudio(); const tok=songLoadToken;", "const tok=songLoadToken; openSharedStudio();"],
+];
+function run(name, patches = []) {
+  let candidate = scripts;
+  for (const [from, to] of patches) {
+    assert.strictEqual(countAcross(candidate, from), 1, "unique mutation anchor: " + from);
+    candidate = applyPatches(candidate, [[from, to]]);
+  }
+  checkSyntax(candidate);
+  const pattern = "^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
+  const result = spawnSync(process.execPath, ["--import", "./tests/helpers/questsetup-mutation-hook.mjs",
+    "--test", "--test-reporter=tap", "--test-name-pattern=" + pattern,
+    "tests/share-limit-slow-link.test.mjs"], {
+    cwd: root, encoding: "utf8", timeout: 30000,
+    env: { ...process.env, QUEST_SETUP_MUTATIONS: JSON.stringify(patches) },
+  });
+  assert.ifError(result.error);
+  assert.strictEqual(result.signal, null);
+  return result;
+}
+const tap = name => name.replace(/#/g, "\\#");   // TAP escapes a # in a test name
+const green = new Set();
+for (const [name, from, to] of faults) {
+  if (!green.has(name)) {
+    const base = run(name);
+    assert.strictEqual(base.status, 0, base.stdout + base.stderr);
+    assert.ok(base.stdout.includes("ok 1 - " + tap(name)), "the exact baseline test must run: " + name);
+    green.add(name);
+  }
+  const bad = run(name, [[from, to]]);
+  assert.notStrictEqual(bad.status, 0, "surviving fault: " + from + " → " + to);
+  assert.ok(bad.stdout.includes("not ok 1 - " + tap(name)), bad.stdout + bad.stderr);
+  assert.ok(bad.stdout.includes("ERR_ASSERTION"), "a crash is not a behavioral assertion: " + bad.stdout + bad.stderr);
+  console.log("Caught: " + from + " → " + to);
+}
+console.log(`Caught ${faults.length} faults across ${green.size} green tests. No source files mutated.`);
