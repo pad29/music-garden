@@ -5,146 +5,13 @@
 // renderVines() leaves them out while trayMode is on; enterTray() (through trayPaint) and exitTray() both
 // re-render after flipping trayMode, so ✕ Done brings them back. Stems, and a picked stem's .tsel, stay.
 //
-// The harness's stubs swallow writes, so the game loads with a RECORDING #vines layer, a real body
-// classList and a createElement that keeps className / dataset / style. Everything that runs below is the
-// game's own code: openStudio(), enterTray(), exitTray(), renderVines() and the #vines pointer handlers.
+// The fake DOM and boot are tests/helpers/vine-grips-fixtures.mjs (shared with TUN-137's vine-grips-stamp.test.mjs).
+// Everything that runs below is the game's own code: openStudio(), enterTray(), exitTray(), renderVines() and the
+// #vines pointer handlers.
 
 import { test } from "node:test";
 import assert from "node:assert";
-import { loadGame } from "./harness.mjs";
-
-// A no-op that survives any use the game makes of an element it was given (like the harness's stub).
-function noop() {
-  return new Proxy(function () {}, {
-    get(t, prop) {
-      if (prop === "length") return 0;
-      if (prop === Symbol.iterator) return function* () {};
-      if (prop === Symbol.toPrimitive) return () => 0;
-      if (prop === "then") return undefined;
-      if (prop === "value" || prop === "textContent" || prop === "innerHTML" || prop === "id") return "";
-      return noop();
-    },
-    set: () => true,
-    apply: () => noop(),
-    construct: () => noop(),
-  });
-}
-
-function listenerBag() {
-  const listeners = new Map();
-  return {
-    addEventListener(type, fn) {
-      const list = listeners.get(type) || [];
-      if (!list.includes(fn)) list.push(fn);
-      listeners.set(type, list);
-    },
-    removeEventListener(type, fn) {
-      listeners.set(type, (listeners.get(type) || []).filter((f) => f !== fn));
-    },
-    emit(type, event = {}) {
-      for (const fn of [...(listeners.get(type) || [])]) fn(event);
-    },
-  };
-}
-
-function classList() {
-  const s = new Set();
-  return {
-    add: (...c) => c.forEach((x) => s.add(x)),
-    remove: (...c) => c.forEach((x) => s.delete(x)),
-    toggle(c, force) { const on = force === undefined ? !s.has(c) : !!force; if (on) s.add(c); else s.delete(c); return on; },
-    contains: (c) => s.has(c),
-  };
-}
-
-// A div that keeps what renderVines and the pull write (className, dataset, style), answers closest() for
-// the pointerdown hit test, and no-ops the rest — createElement also builds the grid's cells.
-function makeDiv() {
-  const o = { className: "", dataset: {}, style: {}, parentNode: null };
-  const el = new Proxy(o, {
-    get: (t, p) => (p in t ? t[p] : p === "closest" ? (sel) => (sel === ".grip" && t.className.split(" ").includes("grip") ? el : null) : noop()),
-    set: (t, p, v) => { t[p] = v; return true; },
-  });
-  return el;
-}
-
-// The #vines layer: innerHTML="" empties it, appendChild records, querySelector finds a stem by id.
-function makeVines() {
-  let kids = [];
-  const v = {
-    ...listenerBag(),
-    get children() { return kids; },
-    set innerHTML(x) { if (x === "") { kids.forEach((k) => { k.parentNode = null; }); kids = []; } },
-    get innerHTML() { return ""; },
-    appendChild(k) { k.parentNode = v; kids.push(k); return k; },
-    querySelector(sel) {
-      const m = sel.match(/^\.stem\[data-id="(\d+)"\]$/);
-      return m ? kids.find((k) => k.className.split(" ").includes("stem") && String(k.dataset.id) === m[1]) || null : null;
-    },
-  };
-  return v;
-}
-
-// An element that keeps every write (onclick, textContent) and no-ops the rest.
-function keep(own = {}) {
-  return new Proxy(own, { get: (o, p) => (p in o ? o[p] : noop()), set: (o, p, v) => { o[p] = v; return true; } });
-}
-
-// Records each OUTERMOST tx label — the journal's own rule (setCell nests its own), as pair-integration does.
-function txLog(g) {
-  const labels = [], realTx = g.tx;
-  let depth = 0;
-  g.tx = (label, fn) => {
-    if (depth === 0) labels.push(label);
-    depth++;
-    try { return realTx(label, fn); } finally { depth--; }
-  };
-  return labels;
-}
-
-function boot() {
-  const vines = makeVines();
-  const doc = listenerBag();          // the one keydown ladder (js/playback.js) registers on document
-  const growBtn = keep(), trimBtn = keep();
-  const body = new Proxy({ classList: classList(), style: {} }, { get: (o, p) => (p in o ? o[p] : noop()), set: () => true });
-  const g = loadGame({
-    fresh: true,
-    elements: {
-      vines,
-      trayBtn: keep(),            // the stubs would swallow these onclicks, and the tests press them
-      growBtn, trimBtn,
-      // A real, unzoomed 1000×600 field at the viewport's origin, so the pull's field coordinates are plain arithmetic.
-      grid: new Proxy({ offsetWidth: 1000, getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 }) },
-        { get: (o, p) => (p in o ? o[p] : noop()), set: () => true }),
-    },
-    setup: (w) => {
-      Object.defineProperty(w.document, "body", { value: body });
-      Object.defineProperty(w.document, "createElement", { value: () => makeDiv() });
-      Object.defineProperty(w.document, "addEventListener", { value: doc.addEventListener });
-      Object.defineProperty(w.document, "removeEventListener", { value: doc.removeEventListener });
-    },
-  });
-  g.openStudio();
-  return { g, vines, body, doc, growBtn, trimBtn };
-}
-
-const esc = (doc) => doc.emit("keydown", { key: "Escape", target: { tagName: "DIV" }, preventDefault() {} });
-const noteById = (g, id) => g.melTrack().notes.find((q) => q.id === id);   // undo swaps the doc's note objects
-const gripPtr = (grip, x) => ({ target: grip, pointerId: 1, clientX: x, clientY: 20, preventDefault() {}, stopPropagation() {} });
-
-const grips = (vines) => vines.children.filter((k) => k.className === "grip");
-const stems = (vines) => vines.children.filter((k) => k.className.split(" ").includes("stem"));
-
-// Two seeds on the bottom row, the first one a 3-step vine; drawn the way the game draws after an edit.
-function seedVine(g) {
-  g.modelSetCell(g.ROWS - 1, 0, true);
-  g.modelSetCell(g.ROWS - 2, 5, true);
-  const n = g.melTrack().notes.find((q) => g.noteCol(q) === 0);
-  n.durationTicks = 3 * g.TICKS_PER_COL;
-  g.reproject();
-  g.renderVines();
-  return n;
-}
+import { boot, esc, noteById, gripPtr, grips, stems, seedVine, txLog } from "./helpers/vine-grips-fixtures.mjs";
 
 test("the Studio grows vines, and draws a grip on every seed while the Scoop is idle", () => {
   const { g, vines, body } = boot();
@@ -201,16 +68,18 @@ test("Esc walks the ladder: the first drops the pick with no grip, the next leav
   assert.strictEqual(grips(vines).length, 2, "and the grips are back");
 });
 
-// The rule is !trayMode, not growOn(): a stamp is outside this ticket (reviews/TUN-16-hide-vine-grips.md).
-// TUN-137 hides the grips under a stamp too; when it lands, this test's last assertion flips with it.
-test("arming a stamp while scooping leaves the Scoop, and the grips follow trayMode, not the stamp", () => {
-  const { g, vines } = boot();
+// TUN-16 left the stamp out (reviews/TUN-16-hide-vine-grips.md) and this test pinned grips under a stamp; TUN-137
+// hides them there with body.stamping (CSS), so leaving the Scoop FOR a stamp redraws the grips, hidden.
+test("arming a stamp while scooping leaves the Scoop, and the grips stay hidden under the stamp", () => {
+  const { g, vines, body } = boot();
   seedVine(g);
   g.enterTray();
   g.toggleStamp({ offs: [0, 4], midis: [60, 64] });
   assert.ok(g.activeTool, "the stamp is armed");
   assert.strictEqual(g.trayMode, false, "and arming it left the Scoop");
-  assert.strictEqual(grips(vines).length, 2, "the grips are drawn again: the rule is !trayMode alone");
+  assert.strictEqual(grips(vines).length, 2, "the Scoop's exit redraws the grips (the rule is !trayMode)…");
+  assert.strictEqual(body.classList.contains("stamping"), true, "…and body.stamping hides them (TUN-137)");
+  assert.strictEqual(stems(vines).length, 1, "the stem is still drawn");
 });
 
 test("✕ Done brings every grip back", () => {

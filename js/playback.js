@@ -370,7 +370,7 @@ grooveEl.onchange=()=>{ grooveIdx=+grooveEl.value; applyGrooveTempo(); questComm
   if(jamMode) setStatus(`🎸 Groove: <b>${GROOVES[grooveIdx].name}</b> — keep jamming! 🎶`); };
 craftBtn.onclick=()=>{
   initAudio(); actx.resume();
-  if(activeTool){ activeTool=null; renderBag(); }                 // drop any picked tool first
+  if(activeTool) setActiveTool(null);                             // drop any picked tool first (and bring the grips back)
   if(trayMode && traySel.length){ fusePick(); return; }           // Fuse crafts the Scoop pick
   fuseField();                                                    // no pick: a lone 2–3-seed stack fuses in ONE press; an ambiguous field arms Scoop with a hint
 };
@@ -453,7 +453,7 @@ document.addEventListener("keydown",e=>{
     if(trayDrag){ trayCancelGesture(); return; }                                                  // 2. cancel the gesture, keep the pick
     if(trayMode && traySel.length){ traySel=[]; trayPaint(); setStatus("Pick emptied 🧺 — drag a new box, or press ✕ Done."); return; }  // 3. drop the pick
     if(trayMode){ exitTray(); setStatus("Plant seeds 🌱, or 🔨 Fuse to craft."); return; }        // 4. leave the tray
-    activeTool=null; renderBag();                                                                 // 5. drop an armed stamp tool
+    setActiveTool(null);                                                                          // 5. drop an armed stamp tool (the grips come back)
     setStatus("Plant seeds 🌱, or 🔨 Fuse to craft."); return; }
   if(overlayUp()) return;                                    // shortcuts sleep while a card/menu is up
   if((e.ctrlKey||e.metaKey) && (e.key==="z"||e.key==="Z")){ e.shiftKey?redoEdit():undoEdit(); e.preventDefault(); return; }

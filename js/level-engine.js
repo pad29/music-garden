@@ -50,7 +50,7 @@ function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/
   clearFamousTimers(); pendingFamous=null;   // cancel any in-flight famous-tune flashes / pending reveal (the grid is about to be rebuilt)
   if(playing) stop();
   jamMode=false; jamBtn.classList.remove("on"); jamStartedPlayback=false;
-  activeTool=null; exitTray();
+  setActiveTool(null); exitTray();
   // §17's quarantine: a Studio meter must NEVER reach a level. Clearing the MODEL is not enough — the
   // barlines, the bar chips, the 36px rail and the drum pads' tint are all DRAWN state, and nothing else
   // on this path redraws them. Measured leaking into `stepping-stones` straight from a 4/4 Studio: the
@@ -226,7 +226,8 @@ function dismissCongrats(goHome){ congratsoverlay.style.display="none";
 document.getElementById("congratsHome").onclick=()=>dismissCongrats(true);
 document.getElementById("congratsStay").onclick=()=>dismissCongrats(false);
 // carry this finale's creation straight into the Studio (widest unlocked palette)
-document.getElementById("congratsStudio").onclick=()=>{ const s=currentSong();
+document.getElementById("congratsStudio").onclick=()=>{ if(studioWaitsForSignIn()) return;   // the card stays (TUN-135)
+  const s=currentSong();
   congratsoverlay.style.display="none"; pendingEvolve=false; openStudioWith(s); };
 congratsoverlay.onclick=e=>{ if(e.target===congratsoverlay) dismissCongrats(false); };
 
