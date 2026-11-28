@@ -158,6 +158,11 @@ function copyLink(url){ if(navigator.clipboard&&navigator.clipboard.writeText)
 const baseUrl  = () => location.href.split("#")[0].split("?")[0];   // drop ?dev / #dev from shared links
 const inlineLink= enc => baseUrl()+"#s="+enc;
 const cloudLink = id  => baseUrl()+"#song="+encodeURIComponent(id);
+// What a share says when the cloud answers but will not keep the song (cloudSongCreate, TUN-111).
+const SHARE_REFUSED={
+  "too big":"🌱 This song is too big to share, even from the cloud — try a shorter one.",
+  full:"☁️ Your cloud is full — delete a song under ☁️ In the cloud in the 🎵 Jukebox to make room.",
+};
 // Share a song: small songs get an instant inline #s= link (no account). Big songs need the cloud (sign-in).
 // A song already pushed to the cloud (meta.cloudId) reuses its stable link.
 async function shareSong(s){
@@ -168,7 +173,9 @@ async function shareSong(s){
   toast("☁️ Saving to the cloud…");
   const res=await cloudSongCreate(s, s.meta&&s.meta.title, "unlisted");
   if(res&&res.id){ if(s.meta) s.meta.cloudId=res.id; copyLink(cloudLink(res.id)); }
-  else toast(CLOUD_RESTING.share);   // busy, or switched off at the month's budget (TUN-87): the same calm line
+  // else busy, or switched off at the month's budget (TUN-87): the same calm line. Raised: a Jukebox row shares
+  // with the Jukebox still open, and this line is the one the player must read (TUN-111).
+  else toast(SHARE_REFUSED[res] || CLOUD_RESTING.share, true);
 }
 shareBtn.onclick=()=>shareSong(currentSong());
 function getSaves(){ return Store.get("saves",[]).filter(x=>x&&x.v===3); }   // clean break: ignore any v2 saves

@@ -84,7 +84,8 @@ const mlist = el("div");
 const g = loadGame({ fresh: true, elements: { mlist }, setup: w => { w.__answer = () => { throw new Error("no answer set"); };
   w.fetch = async (url, opts = {}) => w.__answer(String(url), opts.method || "GET"); } });
 Object.defineProperty(g.__document, "createElement", { value: tag => el(String(tag).toLowerCase()), configurable: true });
-g.toast = t => toasts.push(String(t));
+const raised = [];   // TUN-111: whether each toast was raised above the overlays (toast(msg, true))
+g.toast = (t, above) => { toasts.push(String(t)); raised.push(above === true); };
 g.copyLink = () => {};
 g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann",
   getSession: cb => cb(null, { isValid: () => true, getIdToken: () => ({ payload: { "cognito:username": "ann" }, getJwtToken: () => "t" }) }) }) };
@@ -137,6 +138,79 @@ test("sharing a big song the cloud cannot take says it is resting", async () => 
     toasts.length = 0; await g.shareSong(big);
     assert.equal(toasts.at(-1), "☁️ The cloud is resting just now — try sharing this song again later.", what);
   }
+});
+
+// TUN-111: the API refuses a song over its size cap with 413 and a new song from a full account with 409
+// (backend/src/songs-api.mjs). Both are the cloud answering: each gets its own line, and neither is "resting".
+const TOO_BIG_LINE = "🌱 This song is too big to share, even from the cloud — try a shorter one.";
+const FULL_LINE = "☁️ Your cloud is full — delete a song under ☁️ In the cloud in the 🎵 Jukebox to make room.";
+const SHARE_RESTING_LINE = "☁️ The cloud is resting just now — try sharing this song again later.";
+const SHARE_ANSWERS = {
+  "200 with an id": [() => reply(200, { id: "s1" }), { id: "s1" }, null, false],
+  "413 too large": [() => reply(413, { error: "too large" }), "too big", TOO_BIG_LINE, false],
+  "409 song limit reached": [() => reply(409, { error: "song limit reached" }), "full", FULL_LINE, false],
+  "429": [() => reply(429, { message: "Too Many Requests" }), null, SHARE_RESTING_LINE, true],
+  "a thrown fetch": [() => { throw new TypeError("Failed to fetch"); }, null, SHARE_RESTING_LINE, true],
+};
+test("TUN-111: cloudSongCreate tells too big, full and not reached apart, and only not reached is resting", async () => {
+  for (const [what, [answer, want, , resting]] of Object.entries(SHARE_ANSWERS)) {
+    for (const before of [false, true]) {   // whatever the last call said, this answer decides
+      answerWith(before ? () => { throw new TypeError("Failed to fetch"); } : () => reply(200, { id: "x" }));
+      await g.cloudSongCreate(SONG(), "Hi", "unlisted");
+      assert.equal(g.cloudResting, before, `${what}: set-up`);
+      answerWith(() => answer());
+      assert.deepEqual(await g.cloudSongCreate(SONG(), "Hi", "unlisted"), want, what);
+      assert.equal(g.cloudResting, resting, `${what}, after ${before ? "a failure" : "a success"}`);
+    }
+  }
+});
+
+test("TUN-111: sharing a big song says it is too big, or the cloud is full, or resting — and a refusal keeps no link", async () => {
+  const big = () => { const s = SONG(); s.tracks[0].notes = Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 })); return s; };
+  assert.ok(g.encodeSong(big()).length > g.SHARE_MAX, "too big for a link, so it goes to the cloud");
+  const copied = []; const realCopy = g.copyLink; g.copyLink = url => copied.push(url);
+  try {
+    for (const [what, [answer, , line]] of Object.entries(SHARE_ANSWERS)) {
+      const s = big(); answerWith(() => answer());
+      toasts.length = 0; raised.length = 0; copied.length = 0;
+      await g.shareSong(s);
+      if (line === null) {
+        assert.deepEqual(copied, [g.cloudLink("s1")], what);
+        assert.equal(s.meta.cloudId, "s1", what);
+        assert.deepEqual(toasts, ["☁️ Saving to the cloud…"], `${what}: no refusal line`);
+      } else {
+        assert.deepEqual(toasts, ["☁️ Saving to the cloud…", line], what);
+        assert.deepEqual(raised, [false, true], `${what}: the outcome is raised above the Jukebox, which stays open while its row shares`);
+        assert.deepEqual(copied, [], `${what}: no link`);
+        assert.equal(s.meta.cloudId, undefined, `${what}: nothing kept, so the next press asks the cloud again`);
+        assert.doesNotMatch(line, /\d{3}|⚠️/, `${what}: no status code, no warning sign`);
+      }
+    }
+  } finally { g.copyLink = realCopy; }
+});
+
+test("TUN-111: a sign-in lookup that throws while sharing is the cloud not reached, not a share stuck at 'Saving'", async () => {
+  const signedIn = g.userPool, sent = [];
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann", getSession: () => { throw new Error("storage unavailable"); } }) };
+  const copied = []; const realCopy = g.copyLink; g.copyLink = url => copied.push(url);
+  try {
+    answerWith(url => { sent.push(url); return reply(200, { id: "s1" }); });
+    assert.equal(await g.cloudSongCreate(SONG(), "Hi", "unlisted"), null);
+    assert.equal(g.cloudResting, true);
+    const s = SONG(); s.tracks[0].notes = Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 }));
+    toasts.length = 0; raised.length = 0; await g.shareSong(s);
+    assert.deepEqual(toasts, ["☁️ Saving to the cloud…", SHARE_RESTING_LINE]);
+    assert.deepEqual(raised, [false, true]);
+    assert.deepEqual([copied, sent, s.meta.cloudId], [[], [], undefined], "no request, no link, nothing kept");
+  } finally { g.userPool = signedIn; g.copyLink = realCopy; }
+});
+
+// The Jukebox stays open while one of its rows shares: the toast must sit above it, or the refusal is unread.
+test("TUN-111: a raised toast shows above the Jukebox overlay; an ordinary one stays below", () => {
+  const css = readFileSync(join(ROOT, "index.html"), "utf8");
+  const z = sel => Number(new RegExp(`\\n\\s*\\${sel}\\{[^}]*z-index:(\\d+)`).exec(css)[1]);
+  assert.ok(z(".toast.above") > z(".overlay"), "the share outcome over the Jukebox (TUN-135's .toast.above)");
+  assert.ok(z(".toast") < z(".overlay"), "every other toast where it was");
 });
 
 // ---------- making an account while sign-ups are switched off ----------
