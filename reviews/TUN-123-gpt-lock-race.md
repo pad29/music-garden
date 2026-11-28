@@ -794,3 +794,55 @@ Changes requested
 caller contract." The header contract stays.
 
 All three new tests fail on `235868e`'s script and pass on this one (Git Bash, checked).
+
+## PR review, round 2 on #205 (`gpt-6.2-astra`, `ask.sh` fresh read-only) — head `24a469d`
+
+The GPT lock taken with origin/main's script (4:35 PM), released after (4:37); exit 0. The prompt carried round 1, what changed, and the delta `235868e..24a469d`. Verdict: **Changes requested** (1 High, 3 Medium); round 1's four findings: fixed.
+
+<details><summary>GPT's review, verbatim</summary>
+
+I reviewed `235868eb8724b09a8392aeffb81713dff92051b8` through `24a469dc8995675715499895efcfadaf8abe8dbd`, including the full lock script at the new head. The guarded release fixes the A-to-B handoff race. The printed recovery command still depends on which shell runs it.
+
+| Round‑1 finding | Disposition |
+|---|---|
+| High — hand-clear can delete B’s claim | **Fixed for the reported interleaving.** When the command reaches the same lock, release as A takes A’s guard, sees B, and refuses. The handoff test now executes the command, checks B’s exact bytes, and requires C to receive 75. |
+| Medium — Node stderr can turn success into failure | **Fixed.** `lockop` parses stdout alone and requires a zero Node exit status. The diagnostic test checks both operations, both AO renames, and the public lock state. |
+| Medium — trailing slash breaks acquire and legacy release | **Fixed for lock filenames.** Normalization happens before the guard and private paths are derived. The test covers contention through the slash-free spelling and release of a legacy directory. |
+| Low — stress test can miss a failed release | **Fixed.** Each round checks exit 0, the `released` message, and absence of the public path before advancing. |
+
+**Required changes and missing tests**
+
+1. **High — Bind the printed command to the lock that produced it.** `GPT_LOCK_DIR=/tmp/alternate/lock` can be set for just the `status` invocation. Pasting its named-holder command in the very same shell then releases against the default lock. If both paths contain a claim for A, the command reports `released`, removes the unrelated claim, and leaves the inspected lock in place. The current recovery tests inherit `sb.env`, which masks this. Print the absolute, shell-quoted lock path as an explicit `GPT_LOCK_DIR` assignment on the named-holder command. Use the absolute path for anonymous recovery too. **Test:** Put A claims at two paths inside one sandbox. Obtain the line for the first using a relative override, then run it from another directory with the second path in the environment. Require only the first claim to disappear and the second to remain byte-identical. [Recovery command at the reviewed head](https://github.com/pad29/music-garden/blob/24a469dc8995675715499895efcfadaf8abe8dbd/.claude/gpt/gpt-lock.sh#L165-L173)
+
+2. **Medium — Resolve the script path for a bare-filename invocation.** From `.claude/gpt`, `bash gpt-lock.sh status` leaves `self` as `gpt-lock.sh` on Linux. The `*/*` branch is skipped. Pasting the line from the repository root can fail or invoke another file with that name. `shq` handles shell quoting once the intended path is known. Resolve the actual script to an absolute path for this invocation too, and make directory resolution independent of `CDPATH`. **Test:** Invoke a sandbox copy as `bash gpt-lock.sh status` from a directory whose name contains a space, an apostrophe, and a literal `$`. Execute the printed line from another directory on Git Bash and Linux and require the stale sandbox claim to be released. [Script path resolution](https://github.com/pad29/music-garden/blob/24a469dc8995675715499895efcfadaf8abe8dbd/.claude/gpt/gpt-lock.sh#L39-L45)
+
+3. **Medium — Give a recoverable instruction for a legacy holder that `release` rejects.** A legacy `owner` line beginning with `A` and followed by a valid timestamp passes `claimRe`. `status` therefore prints `AO_SESSION_ID=A … release`, but the script rejects `A` before reading the lock. Every retry leaves the stale directory in place. Keep the lowercase admission rule and route an unreleasable holder to the coordinated-drain recovery instructions. **Test:** Seed that legacy directory, verify the diagnostic identifies the recorded holder and requires a drain, then prove the printed recovery works inside the sandbox. [Session validation and claim parsing](https://github.com/pad29/music-garden/blob/24a469dc8995675715499895efcfadaf8abe8dbd/.claude/gpt/gpt-lock.sh#L49-L67)
+
+4. **Medium — Reject a filesystem root as a lock path.** The slash loop correctly preserves `/`. The problem comes afterward. On Linux, `status` can read `/` as a legacy directory with no `owner` and print `rm -rf '/'`. A Git Bash drive root can likewise produce a recursive removal instruction for `/c`. Draining GPT sessions does nothing to make a drive root disposable. Reject root paths before lock I/O or recovery output. **Test:** Exercise the path validation for `/`, repeated root slashes, and a Windows drive root using isolated path-validation cases. Require an error and no removal instruction, without running a lock operation on a real root. [Path setup](https://github.com/pad29/music-garden/blob/24a469dc8995675715499895efcfadaf8abe8dbd/.claude/gpt/gpt-lock.sh#L39-L45) · [Anonymous recovery](https://github.com/pad29/music-garden/blob/24a469dc8995675715499895efcfadaf8abe8dbd/.claude/gpt/gpt-lock.sh#L165-L173)
+
+This was a static review. I made no edits, ran no lock commands or tests, and did not independently verify the current-head stress run or CI result. The documented caller contract for delayed duplicate releases remains acceptable.
+
+Changes requested
+
+</details>
+
+### My answers to PR review round 2
+
+1. **High — bind the printed line to its lock. Agreed; fixed:** the lock path is made absolute (a
+   relative `GPT_LOCK_DIR` is taken from the current directory) and printed into the line:
+   `GPT_LOCK_DIR='<lock>' AO_SESSION_ID=<holder> bash '<script>' release`. Test: two locks claimed by
+   the same holder; the line printed for the first (relative override) is run from another directory
+   with the second in the environment — only the first is cleared, the second byte-identical.
+2. **Medium — a bare-name invocation prints a relative script path. Agreed; fixed:** the script's
+   directory is always resolved (`CDPATH` cleared). Test: a copy run as `bash gpt-lock.sh status`, with
+   `CDPATH=/`, from a directory named `it's $HOME dir`; its line, run from elsewhere, releases.
+3. **Medium — a legacy holder the script refuses gets an unusable line. Agreed; fixed:** a claim whose
+   holder is not a valid session ID gets the drain line (`no session can release as <holder>; once no
+   session is running a gpt-lock command or a GPT job, clear it: rm -rf '<lock>'`). Test: an old-format
+   claim by `Music-Garden-3`; its line clears it.
+4. **Medium — a filesystem root as the lock path. Agreed; fixed:** `/` (and repeated slashes) and a Git
+   Bash drive root (`/c`, so `C:\`) are refused before any lock I/O. Test: `/`, `///`, `/c`, `/c/`, and on
+   Windows `C:\`, `C:/`, for status, acquire and release — exit 1, no `rm -rf` printed.
+
+All four new tests fail on `24a469d`'s script and pass on this one (Git Bash, checked; running them on
+the old script created nothing at `/` or `C:\`, checked).

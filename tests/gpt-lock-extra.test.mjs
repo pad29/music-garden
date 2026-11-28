@@ -187,7 +187,7 @@ for (const [cmd, status, prefix] of [["status", 0, "held by"], ["acquire", 75, "
     assert.ok(r.out.includes("`ao review ls a`"), r.out);
     assert.match(read(sb.lock), /^b /);
     const bytes = read(sb.lock);
-    const line = r.out.split("\n").find(l => /^  AO_SESSION_ID=a bash '.*' release$/.test(l));
+    const line = r.out.split("\n").find(l => /^  GPT_LOCK_DIR='.*' AO_SESSION_ID=a bash '.*' release$/.test(l));
     assert.ok(line, "the clear line releases as a: " + r.out);
     const cleared = spawnSync(bash, ["--noprofile", "--norc", "-c", 'export PATH="$PWD/bin:$PATH" STATE="$PWD"; ' + line.trim()],
       { cwd: sb.dir, env: { ...sb.env, AO_SESSION_ID: "" }, encoding: "utf8" });

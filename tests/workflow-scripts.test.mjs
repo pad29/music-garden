@@ -212,7 +212,7 @@ test("gpt-lock: release gives it back, renames restore, and only the holder may 
 // A lock left by a session that died holding it, as its acquire wrote it.
 const deadLock = (sb, holder) => writeFileSync(lockFile(sb), `${holder} 2026-11-11T00:00:00Z\n`);
 // The hand-clear line: a release as the named holder, or (no holder named) removing the lock outright.
-const clearCommand = out => (out.match(/^ {2}(AO_SESSION_ID=[a-z0-9._-]+ bash '.*' release|rm -rf '.*')$/m) || [])[1];
+const clearCommand = out => (out.match(/^ {2}(GPT_LOCK_DIR='.*' AO_SESSION_ID=[a-z0-9._-]+ bash '.*' release|rm -rf '.*')$/m) || [])[1];
 // Run a printed hand-clear line as the owner would, with the fakes first on PATH.
 const runClear = (sb, cmd) => spawnSync(bash, ["-c", PRELUDE + cmd], { env: sb.env, encoding: "utf8" });
 
@@ -225,7 +225,7 @@ test("gpt-lock: a dead holder's lock is never broken automatically; busy, status
     deadLock(sb, "music-garden-3");
     const busy = lock(sb, "music-garden-6", "acquire");
     assert.strictEqual(busy.code, 75, busy.out);
-    assert.match(busy.out, /^busy: held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone from `ao session ls` and `ao review ls music-garden-3` shows no run still going, clear it:\n  AO_SESSION_ID=music-garden-3 bash '.*gpt-lock\.sh' release$/);
+    assert.match(busy.out, /^busy: held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone from `ao session ls` and `ao review ls music-garden-3` shows no run still going, clear it:\n  GPT_LOCK_DIR='.*' AO_SESSION_ID=music-garden-3 bash '.*gpt-lock\.sh' release$/);
     const status = lock(sb, "music-garden-6", "status");
     assert.match(status.out, /^held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone/);
     assert.strictEqual(clearCommand(status.out), clearCommand(busy.out));
@@ -573,7 +573,7 @@ test("gpt-lock: a hand-clear line printed for one holder, run after another took
     sb.sessions(["music-garden-6", "music-garden-9", "music-garden-11"]);
     deadLock(sb, "music-garden-3");
     const cmd = clearCommand(lock(sb, "music-garden-6", "status").out);   // names music-garden-3
-    assert.match(cmd, /^AO_SESSION_ID=music-garden-3 bash '.*' release$/);
+    assert.match(cmd, /^GPT_LOCK_DIR='.*' AO_SESSION_ID=music-garden-3 bash '.*' release$/);
     rmSync(lockFile(sb));                                             // 3's lock goes; 9 takes the lock
     assert.strictEqual(lock(sb, "music-garden-9", "acquire").out, "acquired");
     const claim = claimOf(sb);
@@ -630,6 +630,82 @@ test("gpt-lock: a GPT_LOCK_DIR ending in a slash names the same lock — new and
     sb.env.GPT_LOCK_DIR = plain;
     assert.ok(!existsSync(plain));
     assert.deepStrictEqual(leftovers(sb), []);
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 2 (High): the printed line names the lock it was printed for, so pasted in a shell
+// whose GPT_LOCK_DIR differs (or is unset), it still acts on that lock and on no other.
+test("gpt-lock: a hand-clear line names its own lock — run from elsewhere, with another GPT_LOCK_DIR, it touches only that one", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6"]);
+    const first = join(sb.dir, "lock1"), second = join(sb.dir, "lock2");
+    for (const p of [first, second]) writeFileSync(p, "music-garden-3 2026-11-11T00:00:00Z\n");
+    // status with a relative GPT_LOCK_DIR, from the sandbox directory
+    const st = spawnSync(bash, runScript(lockScript, "status"), { cwd: sb.dir,
+      env: { ...sb.env, GPT_LOCK_DIR: "lock1", AO_SESSION_ID: "music-garden-6" }, encoding: "utf8" });
+    const cmd = clearCommand(st.stdout);
+    assert.ok(cmd, st.stdout + st.stderr);
+    // pasted in another directory, in a shell whose GPT_LOCK_DIR is the other lock
+    const r = spawnSync(bash, ["-c", PRELUDE + cmd], { cwd: sb.state, env: { ...sb.env, GPT_LOCK_DIR: second }, encoding: "utf8" });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.strictEqual(r.stdout.trim(), "released");
+    assert.ok(!existsSync(first), "the lock it was printed for is cleared");
+    assert.strictEqual(readFileSync(second, "utf8"), "music-garden-3 2026-11-11T00:00:00Z\n", "the other lock is untouched");
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 2 (Medium): the script's own path in the line is absolute however it was invoked —
+// here by its bare name, from a directory whose name has a space, an apostrophe and a $.
+test("gpt-lock: a hand-clear line printed by a script run by its bare name works from anywhere", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6"]);
+    const odd = join(sb.dir, "it's $HOME dir");
+    mkdirSync(odd);
+    copyFileSync(lockScript, join(odd, "gpt-lock.sh"));
+    deadLock(sb, "music-garden-3");
+    const st = spawnSync(bash, ["-c", PRELUDE + 'CDPATH=/ bash gpt-lock.sh status'], { cwd: odd,
+      env: { ...sb.env, AO_SESSION_ID: "music-garden-6" }, encoding: "utf8" });
+    const cmd = clearCommand(st.stdout);
+    assert.ok(cmd, st.stdout + st.stderr);
+    const r = runClear(sb, cmd);                                       // run from the test's own directory
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    assert.strictEqual(r.stdout.trim(), "released");
+    assert.strictEqual(lock(sb, "music-garden-6", "status").out, "free");
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 2 (Medium): an old-format claim by an ID this script refuses cannot be released as
+// that ID, so its line is the outright removal, under the drain condition — and it works.
+test("gpt-lock: a legacy claim by an ID no session can release as gets the drain line, which clears it", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6"]);
+    mkdirSync(lockFile(sb));
+    writeFileSync(join(lockFile(sb), "owner"), "Music-Garden-3 2026-11-11T00:00:00Z\n");
+    const st = lock(sb, "music-garden-6", "status");
+    assert.match(st.out, /^held by Music-Garden-3 2026-11-11T00:00:00Z\n  stuck\? no session can release as Music-Garden-3; once no session is running a gpt-lock command or a GPT job, clear it:\n  rm -rf '.*'$/);
+    assert.strictEqual(runClear(sb, clearCommand(st.out)).status, 0);
+    assert.strictEqual(lock(sb, "music-garden-6", "status").out, "free");
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 2 (Medium): a filesystem root is never a lock path — refused before any lock I/O, so
+// no command and no hand-clear line ever names it. (Safe to run: the script stops at the check.)
+test("gpt-lock: a GPT_LOCK_DIR that is a filesystem root is refused before anything else", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6"]);
+    for (const root of ["/", "///", "/c", "/c/"].concat(process.platform === "win32" ? ["C:\\", "C:/"] : []))
+      for (const cmd of ["status", "acquire", "release"]) {
+        sb.env.GPT_LOCK_DIR = root;
+        const r = lock(sb, "music-garden-6", cmd);
+        assert.strictEqual(r.code, 1, root + " " + cmd + ": " + r.out);
+        assert.match(r.out, /^error: GPT_LOCK_DIR ".*" is a filesystem root, not a lock path$/, root + " " + cmd);
+        assert.doesNotMatch(r.out, /rm -rf/);
+      }
+    assert.deepStrictEqual(renamesOf(sb), []);
   } finally { sb.cleanup(); }
 });
 

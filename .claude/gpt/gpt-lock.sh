@@ -39,10 +39,16 @@ umask 022
 lock="${GPT_LOCK_DIR:-$HOME/.music-garden-gpt-lock}"
 self="$0"
 command -v cygpath >/dev/null 2>&1 && { lock=$(cygpath -u "$lock"); self=$(cygpath -u "$self"); }  # Git Bash: C:\x → /c/x
+# Absolute, so a hand-clear line printed here names this lock and this script wherever it is pasted.
+case "$lock" in /*) ;; *) lock="$PWD/$lock" ;; esac
 while [ "${lock%/}" != "$lock" ] && [ "${lock%/}" != "" ]; do lock=${lock%/}; done   # lock/ is lock
+case "$lock" in
+  /|/[A-Za-z]) echo "error: GPT_LOCK_DIR \"$lock\" is a filesystem root, not a lock path" >&2; exit 1 ;;
+esac
 native="$lock"
 command -v cygpath >/dev/null 2>&1 && native=$(cygpath -w "$lock")                    # and back, for Node
-case "$self" in */*) self="$(cd "${self%/*}" 2>/dev/null && pwd)/${self##*/}" ;; esac  # for the hand-clear line
+case "$self" in */*) ;; *) self="./$self" ;; esac
+self="$(CDPATH='' cd -- "${self%/*}" 2>/dev/null && pwd)/${self##*/}"
 me="${AO_SESSION_ID:-}"
 # AO's session IDs are lower case: so no two sessions' guards are one file on a case-blind filesystem
 # (Windows), and no ID is read as an option.
@@ -164,13 +170,15 @@ warn_guardleft() {   # warn_guardleft <what this command did>
 # can only be removed outright — once no lock command runs anywhere.
 how_to_clear() {
   local h="$1"
-  if [ -n "$h" ]; then
-    echo "  stuck? once $h is gone from \`ao session ls\` and \`ao review ls $h\` shows no run still going, clear it:"
-    echo "  AO_SESSION_ID=$h bash $(shq "$self") release"
-  else
-    echo "  stuck? once no session is running a gpt-lock command or a GPT job, clear it:"
-    echo "  rm -rf $(shq "$lock")"
-  fi
+  case "$h" in
+    "") echo "  stuck? once no session is running a gpt-lock command or a GPT job, clear it:" ;;
+    [!a-z0-9]*|*[!a-z0-9._-]*)   # an old-format claim by an ID this script refuses: it cannot release as it
+      echo "  stuck? no session can release as $h; once no session is running a gpt-lock command or a GPT job, clear it:" ;;
+    *) echo "  stuck? once $h is gone from \`ao session ls\` and \`ao review ls $h\` shows no run still going, clear it:"
+       echo "  GPT_LOCK_DIR=$(shq "$lock") AO_SESSION_ID=$h bash $(shq "$self") release"
+       return ;;
+  esac
+  echo "  rm -rf $(shq "$lock")"
 }
 
 # held <prefix> <res> <detail>: the busy or status lines for a lock read found, both from that one read.
