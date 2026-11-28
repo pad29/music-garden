@@ -236,9 +236,14 @@ function renderBag(popSig){
     chip.onclick=()=>{ previewTool(tool); toggleStamp(tool); }; bagEl.appendChild(chip);
   });
 }
+// Arm a Toolbox stamp (a tool) or drop it (null) — the ONE way activeTool changes, so the vine grips follow it
+// (TUN-137): growOn() refuses a pull while a stamp is armed, and renderVines() draws no grip then. Never re-render
+// from inside a pull (§16 2c): it would destroy the grip holding pointer capture, the release would miss #vines and
+// the pull would never end. A stamp armed or dropped mid-pull leaves the pull alone; endPull's renderVines() catches up.
+function setActiveTool(t){ activeTool=t; renderBag(); if(!pull) renderVines(); }
 function toggleStamp(tool){
-  activeTool = (activeTool&&sig(activeTool.offs)===sig(tool.offs)) ? null : tool;
-  exitTray(); renderBag();
+  setActiveTool((activeTool&&sig(activeTool.offs)===sig(tool.offs)) ? null : tool);
+  exitTray();
   if(activeTool){ const m=toolMeta(tool.offs, tool.midis);
     setStatus(`Picked <b>${m.em} ${m.name}</b> (${toolRealName(tool)}) — click the field to stamp it, again and again wherever the whole shape fits. To stop, click it again in your 🎒 Toolbox (or press Esc).`);
   } else setStatus("Plant seeds 🌱, or 🔨 Fuse to craft.");
