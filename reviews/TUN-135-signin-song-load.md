@@ -367,3 +367,11 @@ Syntax passed for all 31 game scripts. All 19 tests in `signin-song-load` and `s
 - **Missing test 2, the rendered refusal — not added.** GPT: *"That is sufficient evidence for stacking order
   alone. If the paint check cannot run, rendered readability remains pending under `AGENTS.md`."* The paint
   check could not be run (above); the owner decides whether the tests suffice.
+
+### Owner's decisions (restart)
+
+- **D4, the paint check (2026-11-28, relayed by the coordinator at about 3:55 PM): option A.** The
+  stacking-order and inert tests in `tests/signin-song-load.test.mjs` are accepted as the evidence for the
+  merge; no harness. The owner will check the raised toast at phone size on production after TUN-111 merges
+  (it raises its share messages with the same `toast(msg, true)`).
+- GPT's PR review approved `f36947c` in round 2 (verdict verbatim in PR #198's description).
