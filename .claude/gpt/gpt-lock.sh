@@ -33,20 +33,36 @@
 # it only once the holder is gone from `ao session ls` and `ao review ls <holder>` shows none of its
 # review runs still going: a run can outlive the session that asked for it. The command releases the
 # lock as its holder (`AO_SESSION_ID=<holder> … release`), so if the lock has changed hands since it was
-# printed, it refuses; only a lock that names no holder is removed outright (`rm -rf`).
+# printed, it refuses. Only a lock no session can release as its holder — one whose claim names no one,
+# or names an ID this script refuses — gets `rm -rf`, to run once no lock command or GPT job is running.
 set -u
 umask 022
 lock="${GPT_LOCK_DIR:-$HOME/.music-garden-gpt-lock}"
+given="$lock"
 self="$0"
-command -v cygpath >/dev/null 2>&1 && { lock=$(cygpath -u "$lock"); self=$(cygpath -u "$self"); }  # Git Bash: C:\x → /c/x
+path_error() { echo "error: $1" >&2; exit 1; }
+# Every conversion is checked: a path that silently became empty would become the current directory.
+if command -v cygpath >/dev/null 2>&1; then                         # Git Bash: C:\x → /c/x
+  lock=$(cygpath -u -- "$lock") && [ -n "$lock" ] || path_error "could not convert the lock path \"$given\""
+  self=$(cygpath -u -- "$self") && [ -n "$self" ] || path_error "could not convert this script's path \"$0\""
+fi
 # Absolute, so a hand-clear line printed here names this lock and this script wherever it is pasted.
 case "$lock" in /*) ;; *) lock="$PWD/$lock" ;; esac
 while [ "${lock%/}" != "$lock" ] && [ "${lock%/}" != "" ]; do lock=${lock%/}; done   # lock/ is lock
-case "$lock" in
-  /|/[A-Za-z]) echo "error: GPT_LOCK_DIR \"$lock\" is a filesystem root, not a lock path" >&2; exit 1 ;;
-esac
 native="$lock"
-command -v cygpath >/dev/null 2>&1 && native=$(cygpath -w "$lock")                    # and back, for Node
+if command -v cygpath >/dev/null 2>&1; then                         # and back, for Node
+  native=$(cygpath -w -- "$lock") && [ -n "$native" ] || path_error "could not convert the lock path \"$lock\""
+fi
+# A root is never a lock path, so nothing here ever reads one as a lock or prints a command removing it:
+# `/` itself (Git Bash's is its install directory), any path with a . or .. part, and whatever the
+# host's own path rules call a root — C:\, \\server\share, / — checked by Node before any lock I/O.
+case "$lock/" in //|*/./*|*/../*) path_error "GPT_LOCK_DIR \"$given\" is a root, or has a . or .. part: not a lock path" ;; esac
+node -e 'const p = require("path"), r = p.resolve(process.argv[1]); process.exit(p.dirname(r) === r ? 3 : 0)' "$native"
+case $? in
+  0) ;;
+  3) path_error "GPT_LOCK_DIR \"$given\" is a root, or has a . or .. part: not a lock path" ;;
+  *) path_error "could not run node to check the lock path" ;;
+esac
 case "$self" in */*) ;; *) self="./$self" ;; esac
 self="$(CDPATH='' cd -- "${self%/*}" 2>/dev/null && pwd)/${self##*/}"
 me="${AO_SESSION_ID:-}"

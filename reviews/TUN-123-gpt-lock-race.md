@@ -846,3 +846,48 @@ Changes requested
 
 All four new tests fail on `24a469d`'s script and pass on this one (Git Bash, checked; running them on
 the old script created nothing at `/` or `C:\`, checked).
+
+## PR review, round 3 on #205 (`gpt-6.2-astra`, `ask.sh` fresh read-only) — head `b5f58bd`
+
+The GPT lock taken with origin/main's script (4:44 PM), released after (4:45); exit 0. The prompt carried round 2, what changed, and the delta `24a469d..b5f58bd`. Verdict: **Changes requested** (1 High, 1 Medium, 1 Low); round 2: three fixed, the root check partial.
+
+<details><summary>GPT's review, verbatim</summary>
+
+Three round-2 findings are fixed at `b5f58bd1cf8d65c78773e65ee6d7f9b73ee9b978`. Filesystem-root rejection is partial. I found no regression in guarded release or the A-to-B handoff.
+
+| Round-2 finding | Disposition |
+|---|---|
+| Bind recovery to the inspected lock | **Fixed for the reported case.** The printed command carries the absolute, shell-quoted `GPT_LOCK_DIR`. The regression test changes both the working directory and the inherited override, then checks the second claim byte-for-byte. |
+| Resolve a bare script filename | **Fixed.** The script resolves `./gpt-lock.sh` with `CDPATH` cleared. The test executes the printed command from another directory and verifies release. |
+| Recover a legacy claim with an inadmissible holder ID | **Fixed.** The diagnostic names the recorded holder, requires a full drain, and prints a command that the test uses to clear the legacy directory. One **Low** documentation correction remains. The header still says outright removal happens only when the claim names no holder. It should also mention a named holder whose ID `release` rejects. [Script header](https://github.com/pad29/music-garden/blob/b5f58bd1cf8d65c78773e65ee6d7f9b73ee9b978/.claude/gpt/gpt-lock.sh#L30-L36) |
+| Reject filesystem roots | **Partial.** The listed literal spellings are rejected. The check also rejects ordinary Linux lock paths and misses other spellings of a root. |
+
+**Required code changes and missing tests**
+
+1. **High — Stop on a failed lock-path conversion.** If `cygpath -u` fails with empty stdout, line 41 assigns an empty string to `lock` and execution continues. The new relative-path branch turns that into `$PWD/`, then strips the slash. From a worktree with no `owner` file, `status` can consequently identify the worktree itself as an incomplete legacy lock and print a recursive removal command for it. Check conversion success and nonempty output before using the result, including the conversion back to the native path. **Test case:** In the sandbox, make a fake `cygpath` fail with empty stdout for the supplied lock. Require exit 1, no lock operation, and no recovery command. [Path conversion and fallback](https://github.com/pad29/music-garden/blob/b5f58bd1cf8d65c78773e65ee6d7f9b73ee9b978/.claude/gpt/gpt-lock.sh#L39-L49)
+
+2. **Medium — Validate roots according to the host’s path rules.** On Linux, `/x` is a valid lock filename, but `/[A-Za-z]` rejects it as a drive root. Conversely, `/tmp/..` passes the check and `status` can read the POSIX root as a legacy directory. A Windows UNC share root such as `//server/share` also misses both patterns and can produce a recursive removal instruction for the share. **Test cases:** Accept `/x` in POSIX path validation, reject `/tmp/..` there, and reject a UNC share root in Windows path validation. Exercise these as path strings with lock I/O stubbed. The current test passes real roots to the script, so a regression in the guard can reach the host filesystem before the assertion fails. [Root check](https://github.com/pad29/music-garden/blob/b5f58bd1cf8d65c78773e65ee6d7f9b73ee9b978/.claude/gpt/gpt-lock.sh#L43-L49) · [Root test](https://github.com/pad29/music-garden/blob/b5f58bd1cf8d65c78773e65ee6d7f9b73ee9b978/tests/workflow-scripts.test.mjs#L694-L710)
+
+This was a read-only source review. I made no edits and ran no lock commands or tests. The current-head Windows stress run and Linux CI were pending in the supplied evidence.
+
+Changes requested
+
+</details>
+
+### My answers to PR review round 3
+
+1. **High — a failed path conversion becomes the current directory. Agreed; fixed:** every `cygpath`
+   conversion (lock path both ways, the script's path) is checked for success and non-empty output;
+   otherwise `error: could not convert …` and exit 1 before anything else. Test: a fake `cygpath` that
+   fails, and one that prints nothing — `status`, `acquire` and `release` exit 1, nothing printed names a
+   lock, nothing is made in the current directory.
+2. **Medium — roots by the host's own path rules. Agreed; fixed:** my hand-written `/<letter>` pattern
+   is gone (it refused `/x` on Linux). Refused before any lock I/O: `/` itself (on Git Bash, its install
+   directory), any path with a `.` or `..` part, and whatever Node's `path.resolve` makes its own parent
+   (`C:\`, `\server\share`, `/`). Test (read-only `status` only, so even a regression could not touch a
+   root): `/`, `///`, `/tmp/..`, `/tmp/./x`, and on Windows `/c`, `/c/`, `C:\`, `C:/`,
+   `//no-such-server.invalid/share` refused; `/gpt-lock-no-such-file-x` reads `free`. Known cost: a
+   relative `GPT_LOCK_DIR` written `./lock` is refused too (write `lock`).
+3. **Low — the header's outright-removal sentence. Agreed; fixed.**
+
+Both changed tests fail on `b5f58bd`'s script and pass on this one (Git Bash, checked).

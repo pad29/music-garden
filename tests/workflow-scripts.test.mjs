@@ -691,20 +691,47 @@ test("gpt-lock: a legacy claim by an ID no session can release as gets the drain
   } finally { sb.cleanup(); }
 });
 
-// PR review round 2 (Medium): a filesystem root is never a lock path — refused before any lock I/O, so
-// no command and no hand-clear line ever names it. (Safe to run: the script stops at the check.)
-test("gpt-lock: a GPT_LOCK_DIR that is a filesystem root is refused before anything else", { skip }, () => {
+// PR review rounds 2 and 3 (Medium): a root is never a lock path — refused before any lock I/O, so no
+// command and no hand-clear line ever names it; by the host's own path rules, so /x on Linux is a path.
+// Only `status` runs on these: it reads and never writes, so even a regression could not touch a root.
+test("gpt-lock: a GPT_LOCK_DIR that is a root, or has a . or .. part, is refused before anything else", { skip }, () => {
   const sb = sandbox();
   try {
     sb.sessions(["music-garden-6"]);
-    for (const root of ["/", "///", "/c", "/c/"].concat(process.platform === "win32" ? ["C:\\", "C:/"] : []))
+    const roots = ["/", "///", "/tmp/..", "/tmp/./x"].concat(process.platform === "win32"
+      ? ["/c", "/c/", "C:\\", "C:/", "//no-such-server.invalid/share"] : []);
+    for (const root of roots) {
+      sb.env.GPT_LOCK_DIR = root;
+      const r = lock(sb, "music-garden-6", "status");
+      assert.strictEqual(r.code, 1, root + ": " + r.out);
+      assert.match(r.out, /^error: GPT_LOCK_DIR ".*" is a root, or has a \. or \.\. part: not a lock path$/, root);
+      assert.doesNotMatch(r.out, /rm -rf/);
+    }
+    sb.env.GPT_LOCK_DIR = "/gpt-lock-no-such-file-x";                // an ordinary path one level down
+    assert.strictEqual(lock(sb, "music-garden-6", "status").out, "free");
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 3 (High): a path conversion that fails, or prints nothing, is an error — the lock path
+// never silently becomes the current directory.
+test("gpt-lock: a cygpath that fails or prints nothing stops every command, and nothing names the current directory", { skip }, () => {
+  const sb = sandbox();
+  const here = join(sb.dir, "here");
+  try {
+    sb.sessions(["music-garden-6"]);
+    mkdirSync(here);
+    for (const body of ["exit 1", "exit 0"]) {                       // fails; succeeds with no output
+      writeFileSync(join(sb.dir, "bin", "cygpath"), "#!/usr/bin/env bash\n" + body + "\n", { mode: 0o755 });
       for (const cmd of ["status", "acquire", "release"]) {
-        sb.env.GPT_LOCK_DIR = root;
-        const r = lock(sb, "music-garden-6", cmd);
-        assert.strictEqual(r.code, 1, root + " " + cmd + ": " + r.out);
-        assert.match(r.out, /^error: GPT_LOCK_DIR ".*" is a filesystem root, not a lock path$/, root + " " + cmd);
-        assert.doesNotMatch(r.out, /rm -rf/);
+        const r = spawnSync(bash, runScript(lockScript, cmd), { cwd: here,
+          env: { ...sb.env, AO_SESSION_ID: "music-garden-6" }, encoding: "utf8" });
+        const out = (r.stdout + r.stderr).trim();
+        assert.strictEqual(r.status, 1, body + " " + cmd + ": " + out);
+        assert.match(out, /^error: could not convert /, body + " " + cmd);
+        assert.doesNotMatch(out, /rm -rf|held by|acquired|released/);
       }
+    }
+    assert.deepStrictEqual(readdirSync(here), [], "nothing made in the current directory");
     assert.deepStrictEqual(renamesOf(sb), []);
   } finally { sb.cleanup(); }
 });
