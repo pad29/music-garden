@@ -45,6 +45,9 @@ Branch `ao/vine-grips-stamp/root` · Size S · AO session `music-garden-65` · f
 
 ## Owner's decisions
 None needed — the ticket had no open questions, and its one expected effect (the edge press stamps) is as it said.
+- **Open (2026-11-28, after round 3):** GPT's round 3 (the cap) was not clean — one Medium, three missing tests, no
+  High. Merge `2fcb32b` as is and fold the Medium into TUN-142 and the `.ringing` test into TUN-143 (recommended); or
+  authorize a fourth round (the `hasPointerCapture` guard and tests 1 and 3); or send it to a design review.
 
 ## Choices I made that you might overrule
 - A stamp pressed **mid-pull** is refused with a status line ("🌿 Let go of the vine first — then pick up a tool
@@ -161,3 +164,35 @@ instead of patching it again, I changed the mechanism:
 Mutation checks after the round (both grip files, 24 tests): no class toggle → 8 fail; no CSS rule → 1; refusal on any
 `pull` (the stale lockout) → 1; no refusal → 2; refusal only past the threshold → 1; the setter re-rendering again → 3;
 Esc / Fuse / `resetTransient()` / `enterTray()` back to the raw assignment → 1 each. 24/24 pass on the fix.
+
+## PR review, round 3 — GPT (gpt-6.2-astra, `ask.sh fresh read-only`), on `2fcb32b`
+
+Verbatim:
+
+> ## Required changes
+>
+> 1. **Medium — An attached grip can still lock the Toolbox after capture is lost.** Hold a grip, switch windows, and release in the other window. If capture is lost and `#vines` receives neither `pointerup` nor `pointercancel`, the grip stays attached and `pullHolds()` keeps returning true. Back in the game, pressing a chip says “Let go of the vine first” after the player has already let go. The Scoop code already accounts for this interruption. The stale pull predates the PR, but refusing the chip is a new consequence. Store the initiating `pointerId` and check `grip.hasPointerCapture(pointerId)` in the stamp guard. That check works immediately after capture is set, including before the drag threshold, and leaves TUN-142’s cancellation decision open. [js/editing.js:246](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/editing.js:246) · [js/tray.js:154](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/tray.js:154) · [Pointer Events §5](https://www.w3.org/TR/pointerevents3/#extensions-to-the-element-interface)
+>
+> ## Tests I find missing
+>
+> 1. **Lose capture with the grip still attached.** Press a grip, release its capture, then release the pointer over an empty cell. Activate the rendered chip and verify one stamp lands. The undo test detaches the grip, so it passes with the current `parentNode` guard. [tests/vine-grips-stamp.test.mjs:185](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/vine-grips-stamp.test.mjs:185)
+> 2. **Hit-test the same seed-edge coordinate before and after arming.** At editable zoom, verify a point five pixels inside the seed’s right edge hits the grip, then the cell after arming. Press there and verify one undo removes the added note and preserves the original seed. Commenting out the new CSS rule leaves its text visible to the regex, `shown()` still reports zero grips, and the test still calls `cellClick()` directly. All three checks can therefore pass with a visible grip intercepting that press. [tests/vine-grips-stamp.test.mjs:24](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/vine-grips-stamp.test.mjs:24) · [tests/vine-grips-stamp.test.mjs:96](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/vine-grips-stamp.test.mjs:96)
+> 3. **Observe `.ringing` through arm, drop, and expiry.** Paint a held note, arm and drop the chip, and assert the displayed stem retains `.ringing` until the original timeout clears it. The identity test starts with a silent stem. A repaint conditional on `playing`, or an in-place removal of `.ringing`, would pass it. [tests/vine-grips-stamp.test.mjs:119](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/vine-grips-stamp.test.mjs:119) · [js/playback.js:251](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/playback.js:251)
+>
+> The CSS itself is correct at this head. The stamping rule wins by source order, and `display:none` removes the grip and its pseudo-element from hit-testing. A fresh mouse press or touch on the cell therefore targets the cell, and the pinch filter sees that target. `lookonly` independently keeps grips hidden, choice pickers still omit them, and the rule leaves stems and `.tsel` alone. I found no production assignment that desynchronizes `activeTool` and `body.stamping` across boot, level changes, valid quest entry, or scope toolbox reloads. This was a static review. I executed no PR code and changed no files. [index.html:230](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/index.html:230) · [CSS Display §2](https://www.w3.org/TR/css-display-3/#the-display-properties)
+>
+> CHANGES REQUESTED
+
+### My reading — not patched (three-round cap; the owner decides)
+
+1. **Medium — agreed it is real, and narrow.** It needs pointer capture lost with neither `pointerup` nor
+   `pointercancel` reaching `#vines` (a window switch mid-drag). The stranded pull predates this PR (TUN-142's family);
+   the new consequence is the chip answering "Let go of the vine first" until the player taps any leaf once (a new
+   press starts, then ends, a fresh pull). GPT's fix — store the `pointerId`, check `grip.hasPointerCapture()` — is
+   small, and belongs with TUN-142's design if the owner merges as is.
+- Missing test 1 pairs with the Medium. Missing test 2 needs a real browser hit test, which the Node harness cannot do
+  and AO's browser cannot aim; it is the owner's playtest step 4. GPT is right that a commented-out rule would still
+  satisfy the CSS regex. Missing test 3 is doable with a real `classList` in the fixture — TUN-143's test.
+
+Browser check on `2fcb32b` (AO preview, files byte-checked): Studio, Fuse → *Open pair*; armed → `body.stamping` set,
+no leaf on either seed; Esc → class cleared, both leaves back; no console errors. CI green on `2fcb32b`.
