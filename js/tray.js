@@ -38,7 +38,7 @@ function trayCommitDone(msg){ clearGhosts(); syncCellDOM(); trayPaint(); ev.play
 // destroy the grip holding pointer capture mid-drag — the release then misses #vines and the pull never ends.
 // Returns whether the Scoop is armed, so Fuse's "scoop the seeds" line is only said when it is.
 function enterTray(){ if(trayMode) return true; if(pull) return false; trayMode=true; initAudio(); actx.resume();
-  activeTool=null; renderBag();
+  setActiveTool(null);
   trayBtn.classList.add("on"); trayBtn.textContent="✕ Done"; document.body.classList.add("scooping");
   gridEl.classList.add("traymode"); trackEl.classList.add("traymode"); scroller.style.touchAction="none";
   trayPaint(); setStatus("🧺 <b>Scoop</b>: drag a box around seeds to pick them up — then drag the pick to move it, ⧉ Copy, 🗑 Dig up, or 🔨 Fuse it.");
