@@ -41,8 +41,8 @@ function atGame(w, hash, copied) {
 // ---------- a metered song at SHARE_MAX ----------
 
 /** A 3/4 guitar song with a two-column pickup: 167 notes on every other column, the first two held two columns.
- *  Each note is 8 bytes of the link's JSON and each hold 2 more; `late` moves a drum hit from column 6 to 18 (one
- *  byte) and tempo 100 is one byte more than 99. */
+ *  Measured: 1,799 encoded characters; `late` moves a drum hit from column 6 to 18 (one JSON byte) for 1,800, and
+ *  tempo 100 (one byte more than 99) then makes 1,802. The voice counts too: these are guitar songs. */
 function metered(late, tempo) {
   const P = ref.PALETTES.pentatonic.MIDI, notes = [];
   for (let k = 0; k < 167; k++) notes.push({ p: P[k % P.length], c: 2 * Math.floor(k / P.length), len: k < 2 ? 2 : 1 });
@@ -56,14 +56,17 @@ function metered(late, tempo) {
 // Faults caught (tests/share-limit-slow-link-mutations.mjs): packSong dropping slot 8 or its origin — the friend's
 // Studio opens bar-less or without its pickup, and the song past the limit gets a link; `<` or `===` for `<=` at
 // SHARE_MAX, or a different SHARE_MAX — one of the three songs takes the wrong path; unpackSong ignoring slot 8 —
-// the friend's Studio opens bar-less; a wrong #song= fragment — the cloud link the player copies goes nowhere.
+// the friend's Studio opens bar-less; a wrong #song= fragment — the cloud link the player copies goes nowhere; a
+// signed-in player's fitting song sent to the cloud; an upload without the player's token or without its music;
+// the game's own encoding one character longer than the documented format (GPT's PR review, round 2).
 test("TUN-8: a metered song at 1,799 and 1,800 encoded characters shares as a link that reopens with its meter and pickup; at 1,802 it takes the too-big path", async () => {
   const toasts = [], copied = [], requests = [];
   const shareBtn = {};   // the real 🔗 Share button keeps the handler the game gives it (a stub would drop it)
   const g = loadGame({ fresh: true, elements: { share: shareBtn, instr: instrSelect() }, setup: w => {
     atGame(w, "", copied);
     w.fetch = async (url, opts = {}) => {   // the cloud API's POST /songs, recorded; anything else is a bug
-      requests.push({ url: String(url), method: opts.method || "GET", body: opts.body ? JSON.parse(opts.body) : null });
+      requests.push({ url: String(url), method: opts.method || "GET", auth: (opts.headers || {}).Authorization,
+        body: opts.body ? JSON.parse(opts.body) : null });
       if (String(url) !== API + "/songs" || opts.method !== "POST") throw new Error("unexpected fetch: " + url);
       return reply(200, { id: "cloud-1" }); };
   } });
@@ -111,12 +114,20 @@ test("TUN-8: a metered song at 1,799 and 1,800 encoded characters shares as a li
   assert.deepEqual(requests, [], "nothing is sent while signed out");
 
   g.userPool = signedIn();
+  // Signed in, a song that fits is still an inline link: the account changes nothing below the limit.
+  await share(metered(true, 99));
+  assert.deepEqual([copied, requests], [[GAME + "#s=" + wire(metered(true, 99))], []], "signed in, 1,800: the same #s= link, no upload");
+
   await share(over());
   assert.deepEqual(requests.map(r => [r.url, r.method]), [[API + "/songs", "POST"]], "signed in, the song goes to the cloud");
+  assert.equal(requests[0].auth, "Bearer t", "as the signed-in player");
   assert.equal(requests[0].body.song.time.meter, "3/4", "with its meter");
   assert.equal(requests[0].body.song.time.origin, 2, "and its pickup");
+  assert.equal(bare(requests[0].body.song), bare(over()), "and the whole song, every note");
   assert.deepEqual(copied, [GAME + "#song=cloud-1"], "and the player gets its #song= link, back to the game");
   assert.deepEqual(toasts, ["☁️ Saving to the cloud…", "🔗 Link copied — paste it to a friend!"]);
+  // Last, as for the links above: the game's own encoding of the song past the limit is the documented one.
+  assert.equal(g.encodeSong(over()), wire(over()), "the game measures the same 1,802 characters");
   assert.equal(g.SHARE_MAX, 1800, "the limit this test is about (last, so a moved limit fails on what the player gets)");
 });
 
@@ -145,18 +156,19 @@ async function slowLink() {
     tracks: [{ kind: "melody", voice: "", notes: [{ p: 81, c: 0, len: 1 }, { p: 79, c: 3, len: 1 }, { p: 76, c: 6, len: 2 }] },
       { kind: "drums", hits: [{ lane: 0, c: 0 }] }] };
   return { g, undoBtn, toasts, statuses, clears, asked,
-    answer: async () => { send(reply(200, { id: "slow1", song })); await ticks(); },
+    answer: async (status = 200) => { send(status === 200 ? reply(200, { id: "slow1", song }) : reply(status, { message: "Service Unavailable" }));
+      await ticks(); },
     edit: () => { g.modelSetCell(g.ROWS - 1, 1, !g.grid[g.ROWS - 1][1]);
       assert.equal(undoBtn.disabled, false, "fixture: an edit the player can undo"); } };
 }
 /** What is on screen, and what the player has been told, just before the answer arrives. */
 function before(b) { b.clears.length = 0;   // entering a level starts its own history; only the answer's clear counts
-  return { song: bare(b.g.currentSong()), statuses: b.statuses.length, toasts: b.toasts.length }; }
+  return { song: bare(b.g.currentSong()), statuses: b.statuses.length, toasts: b.toasts.length, undo: b.undoBtn.disabled }; }
 function untouched(b, was, what) {
   assert.equal(bare(b.g.currentSong()), was.song, what + ": what is on screen is unchanged");
   assert.equal(b.g.currentSong().time.meter, undefined, what + ": no bars arrive");
   assert.deepEqual(b.clears, [], what + ": its undo history is never cleared");
-  assert.equal(b.undoBtn.disabled, false, what + ": ↶ Undo still has the player's edit");
+  assert.equal(b.undoBtn.disabled, was.undo, what + (was.undo ? ": ↶ Undo stays empty" : ": ↶ Undo still has the player's edit"));
   assert.deepEqual(b.statuses.slice(was.statuses), [], what + ": the status line says nothing new");
   assert.deepEqual(b.toasts.slice(was.toasts), [], what + ": and no message interrupts the player");
   assert.equal(b.asked.length, 1, what + ": the one request, never repeated");
@@ -165,8 +177,9 @@ function untouched(b, was, what) {
 // Faults caught (tests/share-limit-slow-link-mutations.mjs): the token check removed — the Studio the player walked
 // back to is overwritten; both checks removed — the song lands in the level; renderLevel no longer bumping the
 // token — the Studio the player walked back to is overwritten; the token read before the link's own Studio entry
-// — the control's song never lands. The last order is the control: without it, a fixture whose answer never
-// landed anywhere would pass the first two.
+// — the control's song never lands; a guard that only spares an edited level, a guard skipped for a failed
+// answer, a second request after the song lands (GPT's PR review, round 2). The last order is the control:
+// without it, a fixture whose answer never landed anywhere would pass the others.
 test("TUN-8: a slow #song= answer never lands in a level the player walked into, nor in a Studio they walked back to", async () => {
   // The player walks into the first package while the song is in flight, and edits the level.
   const a = await slowLink();
@@ -177,6 +190,22 @@ test("TUN-8: a slow #song= answer never lands in a level the player walked into,
   assert.equal(a.g.isPackageScope(), true, "the player stays in the level");
   assert.equal(a.g.activeScope.packageId, "intro");
   untouched(a, inLevel, "a level");
+
+  // The ticket's own order, with nothing else: the player walks into the level and only looks, then the answer.
+  const clean = await slowLink();
+  clean.g.openPkg("intro", 0);
+  const looking = before(clean);
+  assert.equal(looking.undo, true, "fixture: a fresh level, nothing to undo");
+  await clean.answer();
+  assert.equal(clean.g.isPackageScope(), true);
+  untouched(clean, looking, "a level the player only looked at");
+
+  // The cloud fails late instead: the player in the level is not told about a song they walked away from.
+  const failed = await slowLink();
+  failed.g.openPkg("intro", 0); failed.edit();
+  const waiting = before(failed);
+  await failed.answer(503);
+  untouched(failed, waiting, "a late failure in a level");
 
   // The player walks into a level and back into the Studio, and starts a song of their own there. The Studio
   // is the scope again; only the token tells this Studio from the one the link opened.
@@ -197,4 +226,5 @@ test("TUN-8: a slow #song= answer never lands in a level the player walked into,
   assert.deepEqual(Array.from(got.tracks[0].notes, x => x.p + "@" + x.c).sort(), ["76@6", "79@3", "81@0"]);
   assert.equal(c.clears.length, 1, "and undo starts from it");
   assert.match(c.statuses.at(-1), /A song from a friend/);
+  assert.equal(c.asked.length, 1, "from the one request, never repeated");
 });

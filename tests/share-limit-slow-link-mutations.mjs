@@ -29,6 +29,14 @@ const faults = [
   [SHARE, "const SHARE_MAX=1800;", "const SHARE_MAX=1796;"],
   // the cloud link's fragment broken: the player copies a link that opens nothing
   [SHARE, 'const cloudLink = id  => baseUrl()+"#song="+encodeURIComponent(id);', 'const cloudLink = id  => baseUrl()+"#wrong="+encodeURIComponent(id);'],
+  // GPT's PR review, round 2
+  // a signed-in player's fitting song goes to the cloud
+  [SHARE, "if(enc.length<=SHARE_MAX){", "if(!signedIn() && enc.length<=SHARE_MAX){"],
+  // the upload without the player's token, or without its music
+  [SHARE, '{method:"POST",headers:{Authorization:"Bearer "+t,', '{method:"POST",headers:{'],
+  [SHARE, 'body:JSON.stringify({song,title,visibility:visibility||"unlisted"})', 'body:JSON.stringify({song:{...song,tracks:[]},title,visibility:visibility||"unlisted"})'],
+  // the game's encoding keeps one padding character: 1,803 where the format says 1,802
+  [SHARE, 'replace(/=+$/,"")', 'replace(/=$/,"")'],
   // the token check removed: only the scope check is left, and the Studio walked back to is the Studio
   [SLOW, "if(tok!==songLoadToken || !isStudioScope()) return;", "if(!isStudioScope()) return;"],
   // both checks removed: the song lands in the level
@@ -41,6 +49,12 @@ const faults = [
   [SLOW, "if(tok!==songLoadToken || !isStudioScope()) return;", "if(tok!==songLoadToken || !isStudioScope()){ toast(CLOUD_RESTING.songLink); return; }"],
   // …and the song asked for at the wrong place, with the wrong method
   [SLOW, 'const r=await fetch(AUTH.apiUrl+"/songs/"+encodeURIComponent(id),{headers});', 'const r=await fetch("./songs/unrelated",{method:"POST",headers});'],
+  // GPT's PR review, round 2: a guard that only spares an edited level
+  [SLOW, "if(tok!==songLoadToken || !isStudioScope()) return;", "if(journal.length) return;"],
+  // …a guard skipped when the answer is a failure: the late 503 toasts in the level
+  [SLOW, "if(tok!==songLoadToken || !isStudioScope()) return;", "if(res && (tok!==songLoadToken || !isStudioScope())) return;"],
+  // …and a second request once the song has landed
+  [SLOW, 'journalClear();   // the async load', 'journalClear(); cloudSongGet(id);   // the async load'],
 ];
 function run(name, patches = []) {
   let candidate = scripts;

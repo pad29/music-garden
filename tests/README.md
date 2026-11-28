@@ -623,14 +623,18 @@ pinned to the documented format by the test's own encoder rather than `packSong`
 🔗 Share button and clipboard as a `#s=` link back to the game's address, and a fresh game booted on each opens
 the Studio with the meter, the origin, the voice and every note. The same song one byte longer (a 1,802
 payload: base64url has no 1,801) tells a signed-out player to sign in, and a signed-in player's goes to the
-cloud API with its meter and comes back as `#song=cloud-1`. `#instr` is a select that keeps its value: the
-harness's stub reads back `""`, which would make every link eight bytes shorter than the Studio's. A **slow
+cloud API with its meter and comes back as `#song=cloud-1`, uploaded with the player's token and every note; signed in, a song that fits is still a `#s=`
+link. `#instr` is a select that keeps its value: the harness's stub reads back `""`, which for these guitar
+fixtures makes the payload eight characters shorter than the Studio's (other voices differ). A **slow
 `#song=` answer**, held open by a per-test `fetch` that answers only `GET <API>/songs/slow1`: it does not land
-in a level the player walked into, nor in a Studio they walked back to, and adds no status or toast there;
-the control lands when the player waits. The audit re-runs each against 14 in-memory faults (slot 8 dropped,
-dropped only for a voiced melody, or its origin lost; `<` or `===` for `<=`; `SHARE_MAX` moved; `unpackSong`
-ignoring slot 8; a broken `#song=` fragment; the token check or the whole guard removed; `renderLevel` not
-bumping the token; the token read before the Studio opens; a stale answer that still toasts; the song asked
-for at the wrong place) and requires an assertion failure, not a crash. Not audited: removing only the
+in a level the player walked into (edited or only looked at), nor in a Studio they walked back to, and adds
+no status or toast there, a late 503 included; the control lands when the player waits, from that one request.
+The audit re-runs each against 21 in-memory faults (slot 8 dropped, dropped only for a voiced melody, or its
+origin lost; `<` or `===` for `<=`; `SHARE_MAX` moved; `unpackSong` ignoring slot 8; a broken `#song=` fragment;
+a signed-in fitting song uploaded; an upload without the token or the notes; a padding character kept; the
+token check or the whole guard removed, or replaced by one that spares only an edited level or skips failed
+answers; `renderLevel` not bumping the token; the token read before the Studio opens; a stale answer that
+still toasts; the song asked for at the wrong place, or asked for twice) and requires an assertion failure,
+not a crash. Not audited: removing only the
 `isStudioScope()` half of the guard survives, since every level entry these tests drive also bumps the token.
 A `#song=` answer arriving during a sign-in is TUN-141's.

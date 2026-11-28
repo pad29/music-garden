@@ -85,3 +85,78 @@ I ran both new tests and the mutation audit on Node 24.15.0. Both tests passed a
   the verified request and the silent discard in all three orders).
 
 Audit after round 1: **14 faults caught across 2 green tests** (was 8). Nothing declined.
+
+## PR review — round 2 (`gpt-6.2-astra`, through `ask.sh`), on `30cbcd8`
+
+Asked for by the coordinator under the owner's delegation (the deliverable is tests, and round 1 found them
+weak in five places). **Verdict: CHANGES REQUESTED** — all six of round 1's surviving faults confirmed caught,
+each by a behavioural assertion; four new Medium, three new Low, six missing tests. No Blocker or High.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**CHANGES REQUESTED** on `30cbcd89699351c76a4fa7b2d25a4d6f1c724b18`.
+
+**A. Round-1 faults**
+
+The audit caught 14/14 faults. I also ran each of the six below independently and checked its first failing assertion.
+
+| Fault | Result |
+|---|---|
+| Drop slot 8 only for a voiced melody | **Caught.** The friend opens the copied 1,799-character payload and gets `undefined` for the meter instead of `3/4`. This fails before the encoder comparison. [Test line 92](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:92>) |
+| `SHARE_MAX = 1796` | **Caught.** Pressing Share at 1,799 produces zero clipboard writes. The test expects one. [Test line 83](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:83>) |
+| `===` for `<=` | **Caught.** The just-under case fails on the missing clipboard write at 1,799. [Test line 83](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:83>) |
+| `#wrong=cloud-1` | **Caught.** The recorded clipboard URL differs from the literal expected game URL ending in `#song=cloud-1`. [Test line 118](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:118>) |
+| `POST ./songs/unrelated` | **Caught.** Before navigation, the recorded request differs from the expected single `GET` to the configured API’s `/songs/slow1`. [Test line 141](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:141>) |
+| Resting toast before the stale return | **Caught.** Releasing the answer in the level adds one toast to the post-navigation recording. The assertion expects none. [Test line 161](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:161>) |
+
+**Findings**
+
+1. **Medium — Both stale cases require an edit after navigation.** Replacing the entire token/scope guard with `if (journal.length) return` passed both tests. I reran that mutant with just the level edit omitted and the friend’s song overwrote the untouched level. That is the exact arrival order in the ticket. Add a clean level-entry case and retain the edited case for undo coverage. [Test line 173](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:173>)
+
+2. **Medium — A signed-in player can upload every fitting song.** Changing the inline condition to `!signedIn() && enc.length <= SHARE_MAX` passed both tests. The two fitting fixtures run as a guest, and the account is installed only for the oversized fixture. Exercise one fitting fixture while signed in and require the inline clipboard URL and zero requests. [Test line 113](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:113>)
+
+3. **Medium — The signed-in POST can lose the credentials or the music and still earn a link.** Removing `Authorization` and replacing the uploaded song’s tracks with `[]` each passed independently. The stub issues `cloud-1` in both cases, and the assertions inspect only meter and origin in the body. Check the fixture’s bearer token and compare the posted song’s palette, time and tracks with the oversized fixture. [POST stub, line 65](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:65>) · [Body assertions, line 116](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:116>)
+
+4. **Medium — The 1,802 measurement checks only the test encoder.** Changing production base64url encoding to remove a single trailing `=` passed both tests. The two fitting fixtures still match exactly, but the game now measures **1,803** for the oversized fixture. I confirmed that adding a production-length assertion exposes `1803 !== 1802`. Restore the production-to-oracle comparison after the player-facing checks, preserving their failure order. [Test line 105](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:105>)
+
+5. **Low — A failed stale response can still interrupt the level.** Applying the guard only when `res` is truthy passed both tests. A late 503 then takes the resting-toast branch after the player has moved. Let the existing deferred reply return a 503 in one stale ordering and reuse the silence assertions. [Reply fixture, line 148](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:148>)
+
+6. **Low — “Never repeated” is unchecked after a successful load.** Issuing a second `cloudSongGet(id)` immediately after applying the control song passed both tests. I added the post-answer count in memory and observed `2 !== 1`. Assert the final request list in the successful control too. [Test line 193](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:193>) · [Review claim, line 77](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/reviews/TUN-8-metered-share-limit-slow-link.md:77>)
+
+7. **Low — Two size explanations overgeneralize.** Replacing `guitar` with `""` removes six JSON bytes and eight encoded characters for these fixtures. Other voice names have different lengths. The comment that each note costs eight JSON bytes also overlooks single-digit columns. Qualify the voice measurement as guitar-specific and describe the fixture by its measured totals. [Tests README, line 627](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/README.md:627>) · [Fixture comment, line 44](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:44>)
+
+**MISSING TESTS**
+
+- Enter `intro` with the GET pending, make no edit, then return the valid 6/8 song. Require unchanged level music, meter and empty undo history. This catches the edit-dependent guard.
+- Share the 1,800-character fixture while signed in. Require the exact `#s=` clipboard URL and zero POSTs. This catches signed-in fitting songs going to the cloud.
+- In the existing signed-in 1,802 case, require `Bearer t` and the complete musical content in the POST. This catches an unauthorized upload and an upload with empty tracks.
+- After the existing oversized outcomes, compare `g.encodeSong(over())` with the independently verified 1,802-character payload. This catches retained padding.
+- Release a 503 after entering the level. Require zero new statuses or toasts. This catches the stale-error bypass.
+- After the successful Studio control settles, require exactly the original GET. This catches a duplicate request issued on success.
+
+I ran the focused tests, the audit and the additional in-memory probes on Node 24.15.0. The PR changes no game files. I made no edits and did not run the full suite.
+
+</details>
+
+### My answers
+
+1. **Medium — both stale cases edit after navigating** (`if(journal.length) return` passed). Agreed: a clean
+   entry — the ticket's own order, no edit, ↶ Undo stays empty — is added beside the edited one. The
+   `journal.length` guard is in the audit, caught.
+2. **Medium — a signed-in player could upload every fitting song.** Agreed: signed in, the 1,800 song must still
+   copy the same `#s=` link and send nothing. In the audit, caught.
+3. **Medium — the POST could lose the token or the music.** Agreed: the upload must carry `Bearer t` and the
+   whole song (palette, time, tracks). Both faults in the audit, caught.
+4. **Medium — the 1,802 measurement checked only the test's encoder.** Agreed: `encodeSong(over())` is compared
+   with the documented format, last, after the player-facing outcomes. The kept-padding fault is in the
+   audit, caught.
+5. **Low — a late failure could still interrupt the level.** Agreed: a 503 released in a level must add no
+   status or toast. The `res &&` guard is in the audit, caught.
+6. **Low — "never repeated" unchecked after a successful load.** Agreed: the control asserts the one request
+   after the song lands. The second-request fault is in the audit, caught.
+7. **Low — two size explanations overgeneralise.** Agreed: the fixture comment gives the measured totals, and
+   tests/README says the eight characters are these guitar fixtures', other voices differ.
+- **Missing tests:** all six added, as above.
+
+Audit after round 2: **21 faults caught across 2 green tests** (was 14). Nothing declined. No round 3 run
+yet: only Medium and Low again, and the fixes do just what GPT asked.
