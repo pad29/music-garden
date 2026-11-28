@@ -83,3 +83,7 @@ My answers (only Mediums, so no re-review — the owner's rule for 2026-11-28):
 2. **Agree that it is unchecked; cannot run it here.** The session's browser has no viewport or script control, and the preview cannot reach the cloud at all, so neither 409 nor 413 can be staged there. The owner's checklist carries it on production at a phone-sized window (Chrome's device mode, 390 × 844), with the Jukebox open and the too-big line — the same raised toast as the full line.
 
 Not GPT-approved: round 2's two Mediums stand as answered above.
+
+## Owner's decisions
+
+- 2026-11-28, D7 (relayed by the coordinator, 3:57 PM): the decline of round 2's Medium 1 (a throwing `getCurrentUser()` in `signedIn()` before `cloudSongCreate`) is **accepted** for #201; the hardening is Backlog ticket **TUN-145**.
