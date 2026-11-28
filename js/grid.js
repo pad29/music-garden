@@ -298,7 +298,8 @@ function renderVines(){ if(!vinesEl) return; vinesEl.innerHTML="";
       vinesEl.appendChild(s); }
     // No grip while the Scoop is armed: growOn() refuses the drag then, and a grip that looks pullable and isn't
     // is a lie (TUN-16). enterTray/exitTray both re-render AFTER flipping trayMode, so ✕ Done brings them back.
-    // Stems (and their .tsel) stay — they are how a pick of vines is visible.
+    // Stems (and their .tsel) stay — they are how a pick of vines is visible. A 🎒 stamp hides the grips with CSS
+    // instead (body.stamping, set by setActiveTool — TUN-137), so arming one replaces no stem.
     if(grow && !trayMode && !choiceUp()){ const g=document.createElement("div"); g.className="grip"; g.dataset.id=n.id;   // a picker's demo is to be HEARD, not edited
       g.style.left=gripLeft(c,L)+"px"; g.style.top=(TRAY_PAD+r*TRAY_CH)+"px";
       vinesEl.appendChild(g); } } }

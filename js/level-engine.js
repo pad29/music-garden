@@ -50,7 +50,7 @@ function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/
   clearFamousTimers(); pendingFamous=null;   // cancel any in-flight famous-tune flashes / pending reveal (the grid is about to be rebuilt)
   if(playing) stop();
   jamMode=false; jamBtn.classList.remove("on"); jamStartedPlayback=false;
-  activeTool=null; exitTray();
+  setActiveTool(null); exitTray();
   // §17's quarantine: a Studio meter must NEVER reach a level. Clearing the MODEL is not enough — the
   // barlines, the bar chips, the 36px rail and the drum pads' tint are all DRAWN state, and nothing else
   // on this path redraws them. Measured leaking into `stepping-stones` straight from a 4/4 Studio: the
