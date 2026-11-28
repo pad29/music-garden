@@ -6,9 +6,26 @@
 #   gpt-lock.sh release   give it back           exit 0 = released; 1 = not yours, or an error
 #   gpt-lock.sh status    who holds it, and how to clear it by hand
 #
-# The lock is a directory: mkdir is atomic, so of two sessions acquiring at once exactly one wins —
-# unlike a session name, which two sessions can both set. While held, the session's AO name carries a
-# [GPT] prefix, so the owner sees who is using GPT.
+# The lock is one file, $GPT_LOCK_DIR (default ~/.music-garden-gpt-lock — the variable keeps the name it
+# had when the lock was a directory), holding one line, the claim: "<session> <UTC time>". Every step
+# that decides anything is one call in the small Node program below, judged by its error code; no
+# coreutils command decides (TUN-123: Ubuntu 26.04's uutils mkdir once let two sessions both "make"
+# the old lock directory).
+#   - Each acquire attempt and each release first creates the session's guard, <lock>.cmd.<session>,
+#     with O_EXCL, and only the command that created it removes it: a second command of the same
+#     session at the same moment changes nothing.
+#   - acquire writes the claim into its guard, then hard-links the guard to the lock's path — one step
+#     that makes the path with the whole claim in it, or fails (EEXIST) if anything is there. So of any
+#     number of sessions acquiring at once exactly one gets it, and acquire never removes anything at
+#     the lock's path.
+#   - release checks the claim is its own, then unlinks the lock — one step: the claim is gone, or
+#     nothing changed. Release never writes a claim.
+#   - A lock the old script made (a directory, its claim in <dir>/owner) is read the same way, and its
+#     holder releases it by renaming it into a fresh private directory, then deleting that.
+# A session runs its own lock commands one at a time: acquire, its GPT job, release — and it never
+# acquires while an earlier release of its own may still be running (the lock cannot tell a stale
+# release from a current one). While held, the session's AO name carries a [GPT] prefix, so the owner
+# sees who is using GPT.
 #
 # A lock is never broken automatically (owner, 2026-11-11, PR #88 decision 9): every automatic break GPT
 # reviewed could, in some interleaving, remove a live holder's lock. A lock whose holder has died stays
@@ -16,18 +33,143 @@
 # it only once the holder is gone from `ao session ls` and `ao review ls <holder>` shows none of its
 # review runs still going: a run can outlive the session that asked for it.
 set -u
+umask 022
 lock="${GPT_LOCK_DIR:-$HOME/.music-garden-gpt-lock}"
-command -v cygpath >/dev/null 2>&1 && lock=$(cygpath -u "$lock")   # Git Bash: C:\x → /c/x
+native="$lock"
+if command -v cygpath >/dev/null 2>&1; then                       # Git Bash: C:\x → /c/x, and back for Node
+  lock=$(cygpath -u "$lock"); native=$(cygpath -w "$lock")
+fi
 me="${AO_SESSION_ID:-}"
-[ -n "$me" ] || { echo "error: AO_SESSION_ID is not set" >&2; exit 1; }
+case "$me" in
+  "") echo "error: AO_SESSION_ID is not set" >&2; exit 1 ;;
+  *[!A-Za-z0-9._-]*) echo "error: AO_SESSION_ID \"$me\" is not a session ID" >&2; exit 1 ;;
+esac
+guard="$lock.cmd.$me"
 
-holder() { cut -d' ' -f1 "$lock/owner" 2>/dev/null; }
+# The Node program: `read`, `acquire` or `release`, printing one result line —
+#   read     claim <line> <holder> | incomplete | free | changed | error <step> <code>
+#   acquire  acquired | mine | guarded | error <step> <code> | what read prints, for a lock already there
+#   release  released | leftover <path> | guarded | error <step> <code> | notmine + what read prints
+# (fields tab-separated), then "guardleft <code>" if the command could not remove its own guard.
+# A claim counts only whole: the first line "<session> <UTC time>", ending in its newline.
+lockop_js='
+const fs = require("fs"), path = require("path");
+const [op, lock, me] = process.argv.slice(1);
+const guard = lock + ".cmd." + me;
+const claimRe = /^([A-Za-z0-9._-]+) \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+let guardLeft = "";
+// One look at the lock; null when it changed type between its two reads (a legacy directory).
+function readOnce() {
+  let s, dir = false;
+  try { s = fs.readFileSync(lock, "utf8"); }
+  catch (e) {
+    if (e.code === "ENOENT") return { kind: "free" };
+    if (e.code !== "EISDIR") return { kind: "error", step: "read", code: e.code };
+    dir = true;
+    try { s = fs.readFileSync(path.join(lock, "owner"), "utf8"); }
+    catch (e2) {
+      if (e2.code === "ENOTDIR") return null;
+      if (e2.code !== "ENOENT") return { kind: "error", step: "read", code: e2.code };
+      let st;
+      try { st = fs.statSync(lock); }
+      catch (e3) { return e3.code === "ENOENT" ? { kind: "free" } : { kind: "error", step: "read", code: e3.code }; }
+      return st.isDirectory() ? { kind: "incomplete" } : null;
+    }
+  }
+  const nl = s.indexOf("\n"), m = nl >= 0 && claimRe.exec(s.slice(0, nl));
+  return m ? { kind: "claim", line: s.slice(0, nl), holder: m[1], dir } : { kind: "incomplete" };
+}
+function read() {
+  for (let i = 0; i < 3; i++) { const r = readOnce(); if (r) return r; }
+  return { kind: "changed" };
+}
+// Runs fn with the guard made (O_EXCL) and open; removes it after, whatever fn did: this command
+// made it, so it is the one to remove it.
+function guarded(fn) {
+  const g = { fd: null };
+  try { g.fd = fs.openSync(guard, "wx"); }
+  catch (e) { return e.code === "EEXIST" ? { kind: "guarded" } : { kind: "error", step: "guard", code: e.code }; }
+  try { return fn(g); }
+  finally {
+    if (g.fd !== null) try { fs.closeSync(g.fd); } catch (e) {}
+    try { fs.unlinkSync(guard); } catch (e) { guardLeft = e.code; }
+  }
+}
+function acquire(g) {
+  const buf = Buffer.from(me + " " + new Date().toISOString().replace(/\.\d+Z$/, "Z") + "\n");
+  try { for (let off = 0; off < buf.length;) off += fs.writeSync(g.fd, buf, off); }
+  catch (e) { return { kind: "error", step: "write", code: e.code }; }
+  try { fs.closeSync(g.fd); g.fd = null; } catch (e) { return { kind: "error", step: "write", code: e.code }; }
+  try { fs.linkSync(guard, lock); return { kind: "acquired" }; }
+  catch (e) { if (e.code !== "EEXIST") return { kind: "error", step: "create", code: e.code }; }
+  const r = read();
+  return r.kind === "claim" && r.holder === me ? { kind: "mine" } : r;
+}
+function release() {
+  const r = read();
+  if (r.kind === "error") return r;
+  if (r.kind !== "claim" || r.holder !== me) return { kind: "notmine", of: r };
+  if (!r.dir) {
+    try { fs.unlinkSync(lock); } catch (e) { return { kind: "error", step: "release", code: e.code }; }
+    return { kind: "released" };
+  }
+  let t;
+  try { t = fs.mkdtempSync(lock + ".released-"); } catch (e) { return { kind: "error", step: "release", code: e.code }; }
+  try { fs.renameSync(lock, path.join(t, "lock")); }
+  catch (e) { try { fs.rmdirSync(t); } catch (e2) {} return { kind: "error", step: "release", code: e.code }; }
+  try { fs.rmSync(t, { recursive: true, force: true }); } catch (e) { return { kind: "leftover", path: t }; }
+  return { kind: "released" };
+}
+const fields = r => r.kind === "claim" ? ["claim", r.line, r.holder]
+  : r.kind === "error" ? ["error", r.step + " " + r.code]
+  : r.kind === "leftover" ? ["leftover", r.path]
+  : r.kind === "notmine" ? ["notmine"].concat(fields(r.of)) : [r.kind];
+const r = op === "read" ? read() : guarded(op === "acquire" ? acquire : release);
+process.stdout.write(fields(r).join("\t") + "\n" + (guardLeft ? "guardleft\t" + guardLeft + "\n" : ""));
+'
+# lockop read|acquire|release: sets res and detail (the rest of the result line), and guardleft.
+lockop() {
+  local r first
+  r=$(node -e "$lockop_js" "$1" "$native" "$me" 2>&1)
+  first=${r%%$'\n'*}
+  res=${first%%$'\t'*}; detail=""; [ "$first" = "$res" ] || detail=${first#*$'\t'}
+  guardleft=""; case "$r" in *$'\n'guardleft$'\t'*) guardleft=${r##*guardleft$'\t'} ;; esac
+  case "$res" in
+    claim|incomplete|free|changed|acquired|mine|guarded|released|leftover|notmine|error) ;;
+    *) res=error detail="run node: ${r:-no output}" ;;
+  esac
+}
+
+# After the result: a guard this command could not remove stops this session's next lock commands.
+warn_guardleft() {   # warn_guardleft <what this command did>
+  [ -z "$guardleft" ] || echo "warning: $1, but could not delete this command's guard ($guardleft); this session's next lock commands stop until it is deleted: rm -f \"$guard\"" >&2
+}
 
 # How to clear a stuck lock by hand, for status and busy messages.
 how_to_clear() {
   local h="${1:-<holder>}"
   echo "  stuck? once $h is gone from \`ao session ls\` and \`ao review ls $h\` shows no run still going, clear it:"
   echo "  rm -rf \"$lock\""
+}
+
+# held <prefix> <res> <detail>: the busy or status lines for a lock read found, both from that one read.
+held() {
+  case "$2" in
+    claim) local line=${3%%$'\t'*}; echo "$1 $line"; how_to_clear "${3##*$'\t'}" ;;
+    *) echo "$1 a session still writing its claim"; how_to_clear "" ;;
+  esac
+}
+
+lock_error() {   # lock_error "<step> <code>"
+  local step=${1%% *} code=${1#* }
+  case "$step" in
+    guard) echo "error: could not make this command's guard $guard: $code" >&2 ;;
+    release) echo "error: could not release $lock ($code); it is still held by $me" >&2 ;;
+    *) echo "error: could not $step $lock: $code" >&2 ;;
+  esac
+}
+guarded_error() {
+  echo "error: another gpt-lock command of $me is running; if none is, delete its guard: rm -f \"$guard\"" >&2
 }
 
 # displayName <id>: the session's AO name, or nothing if ao can't say.
@@ -37,25 +179,22 @@ display_name() {
 }
 
 try_acquire() {
-  local err
-  if err=$(mkdir "$lock" 2>&1) || { [ ! -e "$lock" ] && err=$(mkdir "$lock" 2>&1); }; then
-    if ! printf '%s %s\n' "$me" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$lock/owner" 2>/dev/null \
-       || [ "$(holder)" != "$me" ]; then
-      rm -rf "$lock"; echo "error: could not write $lock/owner" >&2; return 1
-    fi
-    local name; name=$(display_name "$me")
-    case "$name" in "[GPT]"*) name=${name#"[GPT] "} ;; esac
-    printf '%s' "$name" > "$lock/name"
-    ao session rename "$me" "[GPT] ${name:-$me}" >/dev/null 2>&1
-    echo "acquired"; return 0
-  fi
-  # mkdir failed twice and there is still no lock: not contention, a filesystem error
-  [ -e "$lock" ] || { echo "error: could not create $lock: $err" >&2; return 1; }
-  local h; h=$(holder)
-  if [ "$h" = "$me" ]; then echo "acquired (already yours)"; return 0; fi
-  echo "busy: held by $(cat "$lock/owner" 2>/dev/null || echo "a session still writing its claim")"
-  how_to_clear "$h"
-  return 75
+  local name rc
+  lockop acquire
+  case "$res" in
+    acquired)
+      name=$(display_name "$me")
+      name=${name#"[GPT] "}
+      ao session rename "$me" "[GPT] ${name:-$me}" >/dev/null 2>&1
+      echo "acquired"; rc=0 ;;
+    mine) echo "acquired (already yours)"; rc=0 ;;
+    claim|incomplete) held "busy: held by" "$res" "$detail"; rc=75 ;;
+    free|changed) echo "busy: the lock changed hands as it was read; try again"; rc=75 ;;
+    guarded) guarded_error; return 1 ;;
+    *) lock_error "$detail"; rc=1 ;;
+  esac
+  warn_guardleft "$( [ $rc -eq 0 ] && echo "the lock is yours" || echo "the lock was not taken" )"
+  return $rc
 }
 
 case "${1:-}" in
@@ -63,27 +202,38 @@ case "${1:-}" in
   wait)
     tries="${GPT_LOCK_TRIES:-90}"
     for _ in $(seq "$tries"); do
-      out=$(try_acquire); rc=$?
+      out=$(try_acquire 2>&1); rc=$?
       [ $rc -ne 75 ] && { echo "$out"; exit $rc; }
       sleep "${GPT_LOCK_SLEEP:-60}"
     done
     echo "$out"; echo "gave up after $tries tries"; exit 75 ;;
   release)
-    h=$(holder)
-    [ "$h" = "$me" ] || { echo "not yours: held by ${h:-nobody}"; exit 1; }
-    name=$(cat "$lock/name" 2>/dev/null)
-    ao session rename "$me" "${name:-$me}" >/dev/null 2>&1
-    if rm -rf "$lock" 2>/dev/null && [ ! -e "$lock" ]; then echo "released"
-    else
-      # rm -rf may have taken the owner file before failing on the directory: put the claim back, so
-      # the lock that is still there still names its holder
-      [ -d "$lock" ] && printf '%s %s\n' "$me" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$lock/owner" 2>/dev/null
-      echo "error: could not remove $lock; it is still held by $me" >&2; exit 1
-    fi ;;
+    lockop release
+    case "$res" in
+      released|leftover)
+        echo "released"
+        [ "$res" = leftover ] && echo "warning: could not delete $detail, which no longer holds anything"
+        warn_guardleft "released"
+        name=$(display_name "$me")
+        [ -n "$name" ] && ao session rename "$me" "${name#"[GPT] "}" >/dev/null 2>&1
+        exit 0 ;;
+      notmine)
+        case "$detail" in
+          claim*) echo "not yours: held by ${detail##*$'\t'}" ;;
+          incomplete) echo "not yours: held by a session still writing its claim" ;;
+          *) echo "not yours: held by nobody" ;;
+        esac
+        warn_guardleft "nothing released"; exit 1 ;;
+      guarded) guarded_error; exit 1 ;;
+      *) lock_error "$detail"; warn_guardleft "nothing released"; exit 1 ;;
+    esac ;;
   status)
-    if [ -d "$lock" ]; then
-      echo "held by $(cat "$lock/owner" 2>/dev/null || echo "a session still writing its claim")"
-      how_to_clear "$(holder)"
-    else echo "free"; fi ;;
+    lockop read
+    case "$res" in
+      claim|incomplete) held "held by" "$res" "$detail" ;;
+      free) echo "free" ;;
+      changed) echo "the lock changed hands as it was read; run status again" ;;
+      *) lock_error "$detail"; exit 1 ;;
+    esac ;;
   *) echo "usage: gpt-lock.sh acquire|wait|release|status" >&2; exit 1 ;;
 esac
