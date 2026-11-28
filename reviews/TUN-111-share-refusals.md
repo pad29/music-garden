@@ -56,3 +56,30 @@ My answers:
 ### Round-1 fix 2, revised before round 2 (coordinator, 2026-11-28 3:15 PM)
 
 The coordinator pointed out that TUN-135 (PR #198, merging after this one) already has an opt-in for this: `toast(msg, above)` raises one toast (`.toast.above`, `z-index:95`, the page's highest), and its test asserts an ordinary toast stays at 60. Raising every toast to 75 would have broken that test at merge and changed every toast's layer, which is TUN-138's question for the owner. So `.toast` is back at 60; `js/helpers.js`'s `toast` and the `.toast.above` rule are copied byte for byte from #198, so it merges onto this cleanly; and only `shareSong`'s outcome line (too big, full or resting) is raised. Its older lines — the signed-out "too big for a link", "Saving to the cloud…" and `copyLink`'s "🔗 Link copied" — keep their layer. The tests assert the outcome is raised and the rest are not, and that `.toast.above` sits over `.overlay` while `.toast` stays under it.
+
+## PR review — round 2 (`gpt-6.2-astra`, through `ask.sh`), on `99375f7`
+
+Verdict: **Changes requested.** GPT's findings, verbatim:
+
+<details><summary>GPT's round-2 review</summary>
+
+**Changes requested on `99375f7799264257a0b58e019a28a985aca2340a`.** The opt-in fixes the Jukebox stacking order, and #198 merges cleanly. One account-lookup failure still gives the player no feedback, and the phone check from round 1 remains open.
+
+1. **Medium — An oversized share can still fail silently.** Round‑1 finding 1 is fixed for a throwing `getSession()`. One lookup happens earlier, though. `shareSong` calls `signedIn()`, which calls Cognito’s `getCurrentUser()` and reads storage before entering `cloudSongCreate`. I reproduced a throw there with a 3,498-character share against the 1,800-character link limit. `shareSong` rejected, emitted zero toasts, sent no request, and left `cloudResting` false. This path predates the delta. Handle a failed lookup separately from a successful lookup that returns no user. **Missing test:** make `getCurrentUser()` throw on the first read, then assert that sharing resolves, shows the raised resting message, marks the cloud resting, and neither copies nor caches a link. [js/save-share.js:172] · [js/cloud.js:132]
+
+2. **Medium — The phone readability check is still missing.** Round‑1 finding 2 is fixed in the code. The fixed-position toast is a direct child of `body`. Its raised layer at 95 clears the Jukebox overlay at 70, the map tip at 80, and the garden card at 90. The Jukebox panel’s scrolling cannot clip the toast because the panel is not its ancestor. The CSS test verifies layer numbers only. **Missing check:** at a phone viewport such as 390 × 844, open a populated Jukebox, tap 🔗 on a local song too large for an inline link, return `409` from `POST /songs`, and verify that the Jukebox stays open and the complete instruction through “to make room” is visible. A small song’s “Link copied” exercises the ordinary layer at 60, so it cannot verify this fix. I did not run the phone check. [index.html:396] · [tests/cloud-resting.test.mjs:209]
+
+**Round‑1 findings 3 and 4 are resolved.** The successful retry exercises the real `copyLink` and asserts both the `#song=` link and the exact success toast. Both docs now describe a refusal as the cloud answering. The existing call-order guard still governs whether that result updates the panel.
+
+**Toast reuse is correct.** Every call sets `above` from `above === true`, cancels the previous timeout, and starts its own 2.6-second timer. An ordinary toast immediately following a refusal drops to layer 60 and gets its full display time. After a refusal expires, the hidden element retains `above` until the next call and has `pointer-events:none`. Keeping “Saving…” and “Link copied” at their existing layer is outside TUN‑111’s refusal scope.
+
+**Verification.** Syntax passed and all 29 targeted tests passed at the reviewed head. I checked the three-way merge against #198 at `f36947c`, then ran its ten sign-in/song-load tests and the same 29 tests against the combined runtime in memory. **39 passed, 0 failed.**
+
+</details>
+
+My answers (only Mediums, so no re-review — the owner's rule for 2026-11-28):
+
+1. **Disagree — not fixed, no ticket.** The game makes its pool with no custom storage, so the Cognito library's own storage helper backs it: it tries `localStorage` once at construction and falls back to an in-memory store on any error (`vendor/cognito/amazon-cognito-identity.min.js`). `getCurrentUser()` then reads that store and does not throw; GPT reached the path only with a stub that throws. It also predates this PR and is not a 413/409 refusal. The owner may overrule.
+2. **Agree that it is unchecked; cannot run it here.** The session's browser has no viewport or script control, and the preview cannot reach the cloud at all, so neither 409 nor 413 can be staged there. The owner's checklist carries it on production at a phone-sized window (Chrome's device mode, 390 × 844), with the Jukebox open and the too-big line — the same raised toast as the full line.
+
+Not GPT-approved: round 2's two Mediums stand as answered above.
