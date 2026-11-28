@@ -891,3 +891,67 @@ Changes requested
 3. **Low — the header's outright-removal sentence. Agreed; fixed.**
 
 Both changed tests fail on `b5f58bd`'s script and pass on this one (Git Bash, checked).
+
+## PR review, round 4 on #205 (`gpt-6.2-astra`, `ask.sh` fresh read-only) — head `90e92b8` — the last round under the cap
+
+The GPT lock taken with origin/main's script (4:55 PM), released after (4:56); exit 0. The prompt carried round 3, what changed, and the delta `b5f58bd..90e92b8`. Verdict: **Changes requested** (1 High; 2 Low missing tests). Round 3: the High and the Low fixed, the Medium partial.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**High — Git Bash can still print a recovery command that removes the wrong directory.** With `GPT_LOCK_DIR='C:\work\locks\..'`, `cygpath -u` can normalize the input to `/c/work` before the script checks for `..`. The native root check then accepts `C:\work`. If that directory has no `owner` file, `status` treats it as an incomplete legacy lock and prints `rm -rf '/c/work'`. A full drain would still leave the owner deleting the work directory. Check the original `$given` for `.` and `..` components before conversion, recognizing both Windows separators on Git Bash. Keep the native root check afterward. This finding follows from the script and Git for Windows’ path-conversion source. [Script path checks](https://github.com/pad29/music-garden/blob/90e92b8d615c2dedccb1d8453293a267d607c96b/.claude/gpt/gpt-lock.sh#L40-L65) · [Git for Windows conversion](https://github.com/git-for-windows/msys2-runtime/blob/main/winsup/cygwin/mount.cc#L930-L947) · [Dot-component normalization](https://github.com/git-for-windows/msys2-runtime/blob/main/winsup/cygwin/path.cc#L1494-L1521)
+
+| Round‑3 finding | Round‑4 disposition |
+|---|---|
+| High — failed path conversion | **Fixed.** All three `cygpath` calls require success and nonempty output before the result is used. |
+| Medium — host-specific root validation | **Partial.** The code accepts Linux `/x` and rejects the listed roots. The Windows native-path case above bypasses the separate dot-component check. |
+| Low — header description of outright removal | **Fixed.** The header covers both an absent holder and a holder ID that `release` refuses, and states the drain requirement. |
+
+**Missing tests**
+
+- **High, for the path defect.** In a Git Bash sandbox, create `work\locks` and supply the absolute native string ending in `\work\locks\..`, preserving the literal `..` when constructing the test input. Require `status` to exit 1 before lock I/O and print no recovery command.
+- **Low, for the Linux regression.** Exercise exactly `/x` with lock I/O stubbed. Require validation to pass. The current `/gpt-lock-no-such-file-x` would also pass the old single-letter rejection rule. Use the same stub for the root cases so a regression cannot read a real root. [Root tests](https://github.com/pad29/music-garden/blob/90e92b8d615c2dedccb1d8453293a267d607c96b/tests/workflow-scripts.test.mjs#L694-L712)
+- **Low, for conversion coverage.** Let the first conversion succeed, then inject failure or empty output specifically at the script-path conversion and, separately, at the native lock-path conversion. Require exit 1 before lock I/O. The current fake always stops at the first call. [Conversion test](https://github.com/pad29/music-garden/blob/90e92b8d615c2dedccb1d8453293a267d607c96b/tests/workflow-scripts.test.mjs#L716-L737)
+
+I reviewed the three-file delta and the complete script at `90e92b8d615c2dedccb1d8453293a267d607c96b`. I found no regression in acquisition, guarded release, or the A-to-B handoff. This was a read-only source review. I ran no lock commands or tests and did not independently verify the pending Windows stress run or Linux CI.
+
+Changes requested
+
+</details>
+
+### Not patched: the cap
+
+Round 4 was the last round the owner allowed (four, raised from three on 2026-11-28); it was not clean,
+so nothing was changed after it. **The High is real**, checked by hand on Git Bash with a read-only
+`status` on a temp directory: `GPT_LOCK_DIR='<tmp>\work\locks\..'` is turned by `cygpath -u` into
+`<tmp>/work/` before the script's `..` check sees it, and `status` prints `rm -rf '<tmp>/work'`. It needs
+a hand-set `GPT_LOCK_DIR` containing `..`: nothing sets that variable but the tests, and the default path
+is fixed. `status` only prints; nothing was deleted. The two Lows are missing tests (`/x` and the roots
+with lock I/O stubbed; a conversion failure at the second and third `cygpath` calls).
+
+**Where the Highs were:** every PR-review round's High (rounds 1–4) was in the printed recovery line or
+the path handling that feeds it; the lock itself — hard-link acquire, guarded release, the A-to-B
+handoff — was confirmed in every round ("no regression in acquisition, guarded release, or the A-to-B
+handoff", round 4).
+
+## Owner's decisions (continued)
+
+- **D-next — open (2026-11-28, 5:00 PM): what to do with #205 at `90e92b8`, not GPT-approved.**
+  - **A (recommended):** one more round past the cap, on a smaller surface: the script never prints a
+    pasteable `rm -rf`. A lock no session can release by name (no complete claim, or a refused ID — in
+    practice only an old-format directory during the cut-over, which D5's drain prevents) gets its path
+    and what to check instead; the given path is checked for `.` and `..` before conversion; GPT's two
+    missing tests. About 45 minutes, one GPT round and CI.
+  - **B:** merge `90e92b8` as is, the High filed as a Backlog ticket.
+  - **C:** leave #205 unmerged today; resume another day from this file.
+
+## Resume state (for a session that picks this up)
+
+- **Branch** `ao/gpt-lock-race-2/root`; PR #205 (ready for review), replacing draft #190 (left open for
+  the owner to close). Main `4bdf9fe` merged in.
+- **Script and tests** as of `90e92b8`; this section is a docs-only commit after it.
+- **Rounds used:** design review 2 (pre-approved), test pass 1, PR review 4 of 4.
+- **Next step on A:** in `.claude/gpt/gpt-lock.sh`, `how_to_clear` — replace the `rm -rf` branch with the
+  path and what to check (no pasteable command); before the `cygpath` block, refuse `$given` with a `.`
+  or `..` part (both `/` and `\` separators); add GPT round 4's three tests; re-run the gpt-lock tests of
+  both files, merge `origin/main`, push, the Windows 200-round loop on the CRLF checkout, then one GPT
+  re-review quoting round 4. **On B:** file the High with `file-ticket` and hand off READY. **On C:** stop.
