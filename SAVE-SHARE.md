@@ -181,7 +181,10 @@ New serverless storage alongside the existing progress API (same `music-garden` 
   `meta` keeps only the title, which always equals the row's title, plus the times. Reads are never
   checked, so a link shared before TUN-83 still opens.
 - **Caps:** 16 KB per stored song, counted in UTF-8 bytes (`413` over it). 50 songs per account, a
-  soft cap (`409`). The ceiling is about 800 KB per account. The route throttle is TUN-82's.
+  soft cap (`409`). The ceiling is about 800 KB per account. The route throttle is TUN-82's. Sharing
+  tells the player which (TUN-111): "🌱 This song is too big to share, even from the cloud — try a
+  shorter one." or "☁️ Your cloud is full — delete a song under ☁️ In the cloud in the 🎵 Jukebox to
+  make room." — never that the cloud is resting, since it answered.
 - **Title:** today's length cap and control-character strip (`sanitizeTitle`). It is the only free
   text the cloud stores; checking it against allowed words is TUN-94.
 - **A change to the song format changes `validate.mjs` too, and the backend deploys first.** An
