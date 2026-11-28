@@ -51,8 +51,16 @@ export function classList() {
 
 // A div that keeps what renderVines and the pull write (className, dataset, style), answers closest() for
 // the pointerdown hit test, and no-ops the rest — createElement also builds the grid's cells.
+// It also keeps a real classList (playback lights a sounding stem with .ringing) and pointer capture the way a browser
+// does: set by setPointerCapture, dropped by releasePointerCapture — and lost when the element leaves the DOM.
 export function makeDiv() {
-  const o = { className: "", dataset: {}, style: {}, parentNode: null };
+  const caps = new Set();
+  const o = {
+    className: "", dataset: {}, style: {}, parentNode: null, classList: classList(),
+    setPointerCapture: (id) => { caps.add(id); },
+    releasePointerCapture: (id) => { caps.delete(id); },
+    hasPointerCapture: (id) => o.parentNode !== null && caps.has(id),
+  };
   const el = new Proxy(o, {
     get: (t, p) => (p in t ? t[p] : p === "closest" ? (sel) => (sel === ".grip" && t.className.split(" ").includes("grip") ? el : null) : noop()),
     set: (t, p, v) => { t[p] = v; return true; },
@@ -94,6 +102,11 @@ export function txLog(g) {
   return labels;
 }
 
+// The game's own setTimeout, switchable: trapTimers() records every timer the game sets until the returned stop()
+// is called, which hands them back so a test can fire them (the vm context keeps its own setTimeout, out of mock's reach).
+let timerTrap = null;
+export function trapTimers() { timerTrap = []; return () => { const t = timerTrap; timerTrap = null; return t; }; }
+
 export function boot() {
   const vines = makeVines();
   const bag = makeVines();             // the same recording container serves the Toolbox
@@ -113,6 +126,7 @@ export function boot() {
         { get: (o, p) => (p in o ? o[p] : noop()), set: () => true }),
     },
     setup: (w) => {
+      w.setTimeout = (fn, ms) => (timerTrap ? (timerTrap.push({ fn, ms }), timerTrap.length) : setTimeout(fn, ms));
       Object.defineProperty(w.document, "body", { value: body });
       Object.defineProperty(w.document, "createElement", { value: () => makeDiv() });
       Object.defineProperty(w.document, "addEventListener", { value: doc.addEventListener });

@@ -45,7 +45,7 @@ Branch `ao/vine-grips-stamp/root` · Size S · AO session `music-garden-65` · f
 
 ## Owner's decisions
 None needed — the ticket had no open questions, and its one expected effect (the edge press stamps) is as it said.
-- **Open (2026-11-28, after round 3):** GPT's round 3 (the cap) was not clean — one Medium, three missing tests, no
+- **Answered (2026-11-28, 3:51 PM — the owner: "yes one more round"):** GPT's round 3 (the cap) was not clean — one Medium, three missing tests, no
   High. Merge `2fcb32b` as is and fold the Medium into TUN-142 and the `.ringing` test into TUN-143 (recommended); or
   authorize a fourth round (the `hasPointerCapture` guard and tests 1 and 3); or send it to a design review.
 
@@ -196,3 +196,20 @@ Verbatim:
 
 Browser check on `2fcb32b` (AO preview, files byte-checked): Studio, Fuse → *Open pair*; armed → `body.stamping` set,
 no leaf on either seed; Esc → class cleared, both leaves back; no console errors. CI green on `2fcb32b`.
+
+### Round 3 fixed — the owner authorized a fourth round (2026-11-28, 3:51 PM, through the coordinator)
+
+- **Medium — fixed as GPT named it.** The pull stores the `pointerId` that started it, and `pullHolds()` also asks
+  `pull.grip.hasPointerCapture(pull.pointerId)` (a browser without it falls back to the grip still being in `#vines`).
+  A pull that lost capture with its grip attached no longer locks the Toolbox. Test 1 (added): the game captures the
+  pointer on press; capture is then released with the grip still attached and no release reaching `#vines`; the
+  rendered chip arms and one stamp lands. Without the capture check, it fails (checked).
+- **Test 3 — added:** the fixture now gives every div a real `classList` and a switchable `setTimeout` (the game's
+  vm context keeps its own, out of `mock.timers`' reach). The game's own `paintCol()` lights the vine's stem; arming and
+  dropping a stamp keep the same stem, still `.ringing`; firing the timers `paintCol` set clears it. A setter that
+  re-renders fails it, and so does one that strips `.ringing` in place (checked).
+- **Test 2 — still the owner's playtest step 4** (the owner's instruction): a real hit test needs a browser that can aim
+  inside a cell.
+- The fixture's divs now also keep pointer capture as a browser does: lost when the element leaves the DOM.
+
+26/26 in both grip files; 134/134 with the related suites.

@@ -13,7 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { boot, esc, noteById, gripPtr, grips, stems, seedVine, txLog } from "./helpers/vine-grips-fixtures.mjs";
+import { boot, esc, noteById, gripPtr, grips, stems, seedVine, txLog, trapTimers } from "./helpers/vine-grips-fixtures.mjs";
 
 const PAIR = { offs: [0, 4], midis: [60, 64] };
 const TRIAD = { offs: [0, 4, 7], midis: [60, 64, 67] };
@@ -202,6 +202,55 @@ test("after a pull stranded by an undo mid-drag, a chip still arms and stamps; t
   g.cellClick(r, 9, g.cells[r][9]);
   assert.deepStrictEqual(txs, ["stamp"], "one stamp lands");
   assert.strictEqual(noteById(g, n.id).durationTicks, restored, "the restored note keeps its restored length");
+});
+
+// Round 3's Medium: capture lost with the grip still attached (a window switch mid-drag; no pointerup or pointercancel
+// reaches #vines). The pull is stranded (TUN-142) — and must not lock the Toolbox either.
+test("after a pull loses pointer capture with its grip still attached, a chip still arms and stamps", () => {
+  const { g, vines, bag, body } = boot();
+  const n = seedVine(g);
+  g.toolbox.push(PAIR);
+  g.renderBag();
+  const grip = gripOf(vines, n);
+  vines.emit("pointerdown", gripPtr(grip, 100));
+  assert.strictEqual(grip.hasPointerCapture(1), true, "the game captured the pointer on the grip");
+  vines.emit("pointermove", gripPtr(grip, 100 + 2 * g.TRAY_CW));
+  grip.releasePointerCapture(1);         // capture lost; the release lands elsewhere and never reaches #vines
+  assert.ok(g.pull, "the pull is stranded…");
+  assert.strictEqual(grip.parentNode, vines, "…with its grip still attached");
+  const txs = txLog(g);
+  bag.children[0].onclick();
+  assert.ok(g.activeTool, "the chip arms: a pull that lost capture does not lock the Toolbox");
+  assert.strictEqual(shown(vines, body).length, 0, "and the grips are hidden under it");
+  const r = g.ROWS - 1;
+  g.cellClick(r, 9, g.cells[r][9]);
+  assert.deepStrictEqual(txs, ["stamp"], "one stamp lands");
+});
+
+// Round 3's test 3: the glow itself, through the game's own paintCol, not element identity alone.
+test("a sounding vine keeps its .ringing through arming and dropping a stamp, until its own timer clears it", () => {
+  const { g, vines } = boot();
+  seedVine(g);
+  // Record the timers paintCol sets (the fixture's trap on the game's own setTimeout), and fire them ourselves later
+  // to stand in for their expiry.
+  const stop = trapTimers();
+  let timers;
+  try {
+    g.paintCol(0, false);                // the playhead reaches the vine's column: playback lights its stem
+  } finally {
+    timers = stop();
+  }
+  const stem = stems(vines)[0];
+  assert.strictEqual(stem.classList.contains("ringing"), true, "the sounding vine's stem rings");
+  g.toggleStamp(PAIR);
+  assert.strictEqual(stems(vines)[0], stem, "arming a stamp keeps the displayed stem…");
+  assert.strictEqual(stem.classList.contains("ringing"), true, "…still ringing");
+  g.toggleStamp(PAIR);
+  assert.strictEqual(stems(vines)[0], stem, "dropping it keeps it too…");
+  assert.strictEqual(stem.classList.contains("ringing"), true, "…still ringing");
+  assert.ok(timers.length > 0, "paintCol set the ring's timer");
+  timers.forEach((t) => t.fn());         // every timer paintCol set comes due
+  assert.strictEqual(stem.classList.contains("ringing"), false, "and the original timer clears the displayed stem");
 });
 
 test("Esc and 🔨 Fuse during a pull (no stamp armed) leave the captured grip attached; the release commits one grow", () => {

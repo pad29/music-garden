@@ -23,7 +23,7 @@ if(vinesEl){
     // Anchor in FIELD coordinates, re-read per event the way trayGridPos and cursorFromEvent already do. A raw
     // viewport delta was the one gesture in the file that could not survive the field moving under the finger —
     // and now the camera, a two-finger pan and the beat-lane sync can all move it mid-pull.
-    pull={id:n.id, base:n.durationTicks, x0:(e.clientX-gridEl.getBoundingClientRect().left)/zoomOf(), len:L, armed:false, stem:s, grip:g, c, r};
+    pull={id:n.id, base:n.durationTicks, x0:(e.clientX-gridEl.getBoundingClientRect().left)/zoomOf(), len:L, armed:false, stem:s, grip:g, pointerId:e.pointerId, c, r};
     initAudio(); actx.resume(); });
   vinesEl.addEventListener("pointermove",e=>{ if(!pull) return;
     const n=melTrack().notes.find(q=>q.id===pull.id); if(!n){ pull=null; return; }
@@ -241,9 +241,12 @@ function renderBag(popSig){
 // beside body.lookonly). A class, not renderVines(): arming or dropping a stamp replaces no stem — a sounding one
 // keeps its .ringing and the timer that clears it — and nothing is ever re-rendered from inside a pull (§16 2c).
 function setActiveTool(t){ activeTool=t; renderBag(); document.body.classList.toggle("stamping", !!t); }
-// A pull whose grip still holds pointer capture. One whose grip a re-render took away (an undo mid-drag — TUN-142)
-// can never end on its own release, and must not lock the Toolbox.
-const pullHolds=()=>!!pull && pull.grip.parentNode===vinesEl;
+// A pull whose grip still holds pointer capture for the pointer that started it. One that lost it — its grip
+// re-rendered away by an undo mid-drag (TUN-142), or capture dropped with no pointerup/pointercancel reaching #vines
+// (a window switch mid-drag) — can never end on its own release, and must not lock the Toolbox. A browser without
+// hasPointerCapture falls back to the grip still being in #vines.
+const pullHolds=()=>{ if(!pull || pull.grip.parentNode!==vinesEl) return false;
+  try{ return pull.grip.hasPointerCapture(pull.pointerId); }catch(x){ return true; } };
 function toggleStamp(tool){
   // A vine pull owns its grip (TUN-137): a stamp armed mid-drag (Enter on a focused chip) would turn the drag into
   // a stamp's press, and its first stamp's repaint would detach the captured grip. Pick the tool up after letting
