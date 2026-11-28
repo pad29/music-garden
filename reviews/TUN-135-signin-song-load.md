@@ -359,10 +359,11 @@ Syntax passed for all 31 game scripts. All 19 tests in `signin-song-load` and `s
   loads as on `main`.
 - **The shared-link boot path (a slow `#song=` answer landing in an already-open Studio during Home's
   sign-in) — noted, not a finding against this PR.** It is unchanged from `main`, and the ticket puts the
-  shared-link path out of scope (TUN-109, TUN-108). Filed to Backlog (see *Status*).
+  shared-link path out of scope (TUN-109, TUN-108). Filed to Backlog as TUN-141.
 - **Low, no live region on the toast — declined here, recorded on TUN-138.** Making the toast a live region
   announces every toast in the game, a change on paths with no sign-in, which the narrowed scope excludes.
-  It belongs with TUN-138, the ticket about the refusal toast being replaced, and is added there.
+  It belongs with TUN-138, the ticket about the refusal toast being replaced, and is added there as a
+  comment.
 - **Missing test 2, the rendered refusal — not added.** GPT: *"That is sufficient evidence for stacking order
   alone. If the paint check cannot run, rendered readability remains pending under `AGENTS.md`."* The paint
   check could not be run (above); the owner decides whether the tests suffice.
