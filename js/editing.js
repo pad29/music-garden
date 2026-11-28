@@ -237,11 +237,17 @@ function renderBag(popSig){
   });
 }
 // Arm a Toolbox stamp (a tool) or drop it (null) — the ONE way activeTool changes, so the vine grips follow it
-// (TUN-137): growOn() refuses a pull while a stamp is armed, and renderVines() draws no grip then. Never re-render
-// from inside a pull (§16 2c): it would destroy the grip holding pointer capture, the release would miss #vines and
-// the pull would never end. A stamp armed or dropped mid-pull leaves the pull alone; endPull's renderVines() catches up.
-function setActiveTool(t){ activeTool=t; renderBag(); if(!pull) renderVines(); }
+// (TUN-137): growOn() refuses a pull while a stamp is armed, and renderVines() draws no grip then. It re-renders
+// only when a stamp is armed or dropped — not on a switch between tools, nor an Esc with none armed — since a
+// re-render replaces every stem, a sounding one's .ringing highlight with it. Never from inside a pull (§16 2c):
+// it would destroy the grip holding pointer capture, the release would miss #vines and the pull would never end.
+// toggleStamp refuses to arm during a pull, so a stamp and a pull never overlap; the guard covers resetTransient.
+function setActiveTool(t){ const flip=!t!==!activeTool; activeTool=t; renderBag(); if(flip && !pull) renderVines(); }
 function toggleStamp(tool){
+  // A vine pull owns its grip (TUN-137): a stamp armed mid-drag (Enter on a focused chip) would leave the other
+  // grips live under it, and its first stamp's repaint would detach the captured one. Pick the tool up after
+  // letting go — the Scoop waits the same way (enterTray, TUN-16).
+  if(pull){ setStatus("🌿 Let go of the vine first — then pick up a tool from your 🎒 Toolbox."); return; }
   setActiveTool((activeTool&&sig(activeTool.offs)===sig(tool.offs)) ? null : tool);
   exitTray();
   if(activeTool){ const m=toolMeta(tool.offs, tool.midis);

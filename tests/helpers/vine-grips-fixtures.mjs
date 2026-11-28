@@ -96,6 +96,7 @@ export function txLog(g) {
 
 export function boot() {
   const vines = makeVines();
+  const bag = makeVines();             // the same recording container serves the Toolbox
   const doc = listenerBag();          // the one keydown ladder (js/playback.js) registers on document
   const growBtn = keep(), trimBtn = keep();
   const body = new Proxy({ classList: classList(), style: {} }, { get: (o, p) => (p in o ? o[p] : noop()), set: () => true });
@@ -105,6 +106,7 @@ export function boot() {
       vines,
       trayBtn: keep(),            // the stubs would swallow these onclicks, and the tests press them
       craft: keep(),              // 🔨 Fuse (playback.js's craftBtn)
+      bag,                        // the 🎒 Toolbox: renderBag() appends its chips here, so a test can press a real one
       growBtn, trimBtn,
       // A real, unzoomed 1000×600 field at the viewport's origin, so the pull's field coordinates are plain arithmetic.
       grid: new Proxy({ offsetWidth: 1000, getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 }) },
@@ -118,7 +120,7 @@ export function boot() {
     },
   });
   g.openStudio();
-  return { g, vines, body, doc, growBtn, trimBtn };
+  return { g, vines, bag, body, doc, growBtn, trimBtn };
 }
 
 export const esc = (doc) => doc.emit("keydown", { key: "Escape", target: { tagName: "DIV" }, preventDefault() {} });
