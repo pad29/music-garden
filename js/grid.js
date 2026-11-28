@@ -290,15 +290,22 @@ const gripLeft=(c,L)=>TRAY_PAD+(c+L-1)*TRAY_CW+24;
 // (TUN-143): renderVines() replaces every stem — a plant, a dig, the Scoop, an undo — and a glow kept on the old
 // element went dark mid-note while its timer cleared a detached one. So the ring is recorded by note id with its
 // own timer, and the timer clears whichever stem is displayed when the ring ENDS. The end time travels with the
-// id, so a redrawn stem keeps the glow exactly until the original ring would have ended, and never past it. A
-// re-ring (a loop shorter than the vine) takes a new token, so the first ring's timer cannot end the second early.
-const vineRings=new Map();   // note id → the token of the ring now lighting it
-let vineRingSeq=0;
+// id, so a redrawn stem keeps the glow exactly until the original ring would have ended, and never past it. A note
+// can ring twice at once (a loop shorter than the vine, or a trim and a replay before the first sound ends), so a
+// note keeps a LIST of live rings and goes dark when the last one ends, in whichever order they end.
+// Each ring remembers its attack's audio time: Transport.end() silences every attack not yet sounding, and a column
+// is painted up to 20ms early (a swung one at its straight time), so endUnsoundedRings() drops those rings with it.
+const vineRings=new Map();   // note id → its live rings, each {at}: the attack's audio time (undefined: already sounding)
 const stemOf=id=>vinesEl&&vinesEl.querySelector('.stem[data-id="'+id+'"]');
-function ringVine(id,ms){ const tok=++vineRingSeq; vineRings.set(id,tok);
+function ringVine(id,ms,at){ const ring={at};
+  if(!vineRings.has(id)) vineRings.set(id,[]); vineRings.get(id).push(ring);
   const st=stemOf(id); if(st) st.classList.add("ringing");
-  setTimeout(()=>{ if(vineRings.get(id)!==tok) return;
-    vineRings.delete(id); const s=stemOf(id); if(s) s.classList.remove("ringing"); }, ms); }
+  setTimeout(()=>endRing(id,ring), ms); }
+function endRing(id,ring){ const live=vineRings.get(id), i=live?live.indexOf(ring):-1; if(i<0) return;
+  live.splice(i,1); if(live.length) return;
+  vineRings.delete(id); const s=stemOf(id); if(s) s.classList.remove("ringing"); }
+function endUnsoundedRings(now){
+  for(const [id,live] of [...vineRings]) for(const ring of [...live]) if(ring.at>now) endRing(id,ring); }
 function renderVines(){ if(!vinesEl) return; vinesEl.innerHTML="";
   const grow=document.body.classList.contains("growing");
   for(const n of melTrack().notes){
