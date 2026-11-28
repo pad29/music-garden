@@ -253,6 +253,79 @@ test("a sounding vine keeps its .ringing through arming and dropping a stamp, un
   assert.strictEqual(stem.classList.contains("ringing"), false, "and the original timer clears the displayed stem");
 });
 
+// GPT's round-4 review, test 1: capture is tracked for the pointer that STARTED the pull. Every other test uses id 1,
+// so a guard asking hasPointerCapture(1) would pass them while arming a chip under a held touch or pen drag.
+test("capture is tracked for the pull's own pointer (id 7): refused while held, before any move; arms once lost", () => {
+  const { g, vines, bag } = boot();
+  const n = seedVine(g);
+  g.toolbox.push(PAIR);
+  g.renderBag();
+  const grip = gripOf(vines, n);
+  vines.emit("pointerdown", gripPtr(grip, 100, 7));
+  assert.strictEqual(grip.hasPointerCapture(7), true, "the game captured pointer 7 on the grip");
+  assert.strictEqual(grip.hasPointerCapture(1), false, "and nothing captured pointer 1");
+  bag.children[0].onclick();
+  assert.strictEqual(g.activeTool, null, "refused while pointer 7 holds the grip, before the first move");
+  grip.releasePointerCapture(7);         // capture lost; the release never reaches #vines
+  const txs = txLog(g);
+  bag.children[0].onclick();
+  assert.ok(g.activeTool, "arms once pointer 7's capture is gone");
+  const r = g.ROWS - 1;
+  g.cellClick(r, 9, g.cells[r][9]);
+  assert.deepStrictEqual(txs, ["stamp"], "one stamp transaction");
+  assert.strictEqual(g.grid[r][9], true, "the pair's lower note landed in column 9");
+  assert.strictEqual(g.grid[r - 4][9], true, "and its upper note, four rows up");
+});
+
+// GPT's round-4 review, test 2: the glow during ACTIVE playback, with a real duration. paintCol run with playing off
+// and anchorSPT 0 models a zero-length ring, so a setter that re-renders only while playing would pass it.
+test("during playback, a sounding vine keeps its .ringing through arming and dropping a stamp, for its real duration", () => {
+  const { g, vines } = boot();
+  seedVine(g);
+  g.playing = true;                      // as play() leaves them: running, with the tick length frozen at the anchor
+  g.anchorSPT = g.secPerTick();
+  assert.strictEqual(g.playing, true);
+  assert.ok(g.anchorSPT > 0, "a real tick length");
+  const stop = trapTimers();
+  let timers;
+  try {
+    g.paintCol(0, false);
+  } finally {
+    timers = stop();
+  }
+  assert.ok(timers.some((t) => t.ms > 0), "the ring's timer runs for a real, positive time");
+  const stem = stems(vines)[0];
+  assert.strictEqual(stem.classList.contains("ringing"), true, "the sounding vine's stem rings");
+  g.toggleStamp(PAIR);
+  assert.strictEqual(stems(vines)[0], stem, "arming mid-playback keeps the displayed stem…");
+  assert.strictEqual(stem.className.split(" ").includes("ringing"), true, "…still ringing (className and classList agree)");
+  g.toggleStamp(PAIR);
+  assert.strictEqual(stems(vines)[0], stem, "dropping it keeps it too…");
+  assert.strictEqual(stem.classList.contains("ringing"), true, "…still ringing");
+  timers.forEach((t) => t.fn());         // the original timers come due
+  assert.strictEqual(stem.classList.contains("ringing"), false, "and the original timer clears the displayed stem");
+});
+
+// GPT's round-4 review, test 3: a browser without hasPointerCapture falls back to the grip being attached — refusing
+// while it is held, arming once a rebuild has detached it. A catch that returned false would arm under a held drag.
+test("without hasPointerCapture, the guard falls back to attachment: refused while held, arms once a rebuild detaches it", () => {
+  const { g, vines, bag } = boot();
+  const n = seedVine(g);
+  g.toolbox.push(PAIR);
+  g.renderBag();
+  const grip = gripOf(vines, n);
+  vines.emit("pointerdown", gripPtr(grip, 100));
+  vines.emit("pointermove", gripPtr(grip, 100 + 2 * g.TRAY_CW));
+  grip.hasPointerCapture = undefined;    // an older browser: the query is missing, and calling it throws
+  bag.children[0].onclick();
+  assert.strictEqual(g.activeTool, null, "refused while the held grip is attached");
+  assert.strictEqual(grip.parentNode, vines);
+  g.undoEdit();                          // a rebuild mid-drag detaches the grip (TUN-142's stranded pull)
+  assert.strictEqual(grip.parentNode, null, "the grip is gone from #vines");
+  bag.children[0].onclick();
+  assert.ok(g.activeTool, "and now the chip arms");
+});
+
 test("Esc and 🔨 Fuse during a pull (no stamp armed) leave the captured grip attached; the release commits one grow", () => {
   for (const [how, press] of [["Esc", (t) => esc(t.doc)], ["Fuse", (t) => t.g.craftBtn.onclick()]]) {
     const t = boot(), { g, vines, body } = t;

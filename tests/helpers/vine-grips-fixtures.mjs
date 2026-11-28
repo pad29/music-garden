@@ -39,8 +39,8 @@ export function listenerBag() {
   };
 }
 
-export function classList() {
-  const s = new Set();
+// A classList over a token set — pass the set a div's className also reads and writes, so the two agree.
+export function classList(s = new Set()) {
   return {
     add: (...c) => c.forEach((x) => s.add(x)),
     remove: (...c) => c.forEach((x) => s.delete(x)),
@@ -53,10 +53,13 @@ export function classList() {
 // the pointerdown hit test, and no-ops the rest — createElement also builds the grid's cells.
 // It also keeps a real classList (playback lights a sounding stem with .ringing) and pointer capture the way a browser
 // does: set by setPointerCapture, dropped by releasePointerCapture — and lost when the element leaves the DOM.
+// className and classList share ONE token set, as in a browser: assigning className = "stem" drops .ringing.
 export function makeDiv() {
-  const caps = new Set();
+  const caps = new Set(), tokens = new Set();
   const o = {
-    className: "", dataset: {}, style: {}, parentNode: null, classList: classList(),
+    get className() { return [...tokens].join(" "); },
+    set className(v) { tokens.clear(); String(v).split(" ").filter(Boolean).forEach((c) => tokens.add(c)); },
+    dataset: {}, style: {}, parentNode: null, classList: classList(tokens),
     setPointerCapture: (id) => { caps.add(id); },
     releasePointerCapture: (id) => { caps.delete(id); },
     hasPointerCapture: (id) => o.parentNode !== null && caps.has(id),
@@ -139,7 +142,7 @@ export function boot() {
 
 export const esc = (doc) => doc.emit("keydown", { key: "Escape", target: { tagName: "DIV" }, preventDefault() {} });
 export const noteById = (g, id) => g.melTrack().notes.find((q) => q.id === id);   // undo swaps the doc's note objects
-export const gripPtr = (grip, x) => ({ target: grip, pointerId: 1, clientX: x, clientY: 20, preventDefault() {}, stopPropagation() {} });
+export const gripPtr = (grip, x, pointerId = 1) => ({ target: grip, pointerId, clientX: x, clientY: 20, preventDefault() {}, stopPropagation() {} });
 
 export const grips = (vines) => vines.children.filter((k) => k.className === "grip");
 export const stems = (vines) => vines.children.filter((k) => k.className.split(" ").includes("stem"));
