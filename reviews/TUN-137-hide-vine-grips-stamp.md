@@ -5,6 +5,9 @@ Branch `ao/vine-grips-stamp/root` · Size S · AO session `music-garden-65` · f
 
 ## Plan (Claude)
 
+*Superseded in part by round 2 (below): the grips are hidden by a `body.stamping` class and CSS, not by a
+`renderVines()` condition and re-render; the plan is kept as written for the record.*
+
 - **Approach.** `renderVines()` (`js/grid.js`) draws a grip only when
   `body.growing && !trayMode && !activeTool && !choiceUp()`: TUN-16's condition plus the stamp. Still not
   `growOn()` itself (a `const` in `js/editing.js`, which loads after `grid.js`), and the drag path is not
@@ -111,3 +114,50 @@ a cell's edge; the claim rests on `#vines{pointer-events:none}` with only `body.
 Mutation checks after the round: no refusal → 1 fails; re-render on every change → 1; refusal kept but the `!pull`
 guard dropped → 0 (equivalent now: with the refusal, only `resetTransient()` can change `activeTool` mid-pull, and the
 level load re-renders the field anyway). 20/20 pass on the fix.
+
+## PR review, round 2 — GPT (gpt-6.2-astra, `ask.sh fresh read-only`), on `54d1dd4`
+
+Verbatim:
+
+> ## Required changes
+>
+> 1. **High — A detached grip can now lock the player out of stamping.** In Studio, start a pull with undo history available, press Ctrl+Z while holding the grip, then release over an empty cell. Undo rebuilds the field. The release misses `#vines`, so `pull` still refers to the detached grip. Every subsequent Toolbox click says “Let go of the vine first,” even though the player has already released it. The stale `pull` predates this PR. The stamp lockout begins with round 2’s `if(pull)` guard. Retire the stale gesture without writing its old length onto the restored note, while keeping the refusal for a live grip. [js/editing.js:250](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/editing.js:250) · [js/doc-model.js:215](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/doc-model.js:215)
+> 2. **Medium — Arming or dropping a stamp still cuts short a sounding stem’s highlight.** Play a held Studio note and pick up a chip halfway through it. On the PR base, picking up the chip left the highlighted stem in place. At this head, `setActiveTool()` replaces it with a plain stem while the note continues sounding. Pressing Esc to drop the chip has the same effect. The existing timer still targets the detached element. Preserve the sounding stem and its expiry when updating the grips. The new test explicitly requires stem replacement on both transitions, so it also needs to change. [js/editing.js:245](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/editing.js:245) · [js/playback.js:251](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/js/playback.js:251) · [tests/vine-grips-stamp.test.mjs:152](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/vine-grips-stamp.test.mjs:152)
+>
+> ## Missing tests
+>
+> 1. **Stamp after an interrupted pull.** With a crafted chip and undo history, start a drag, undo before release, and release over an empty cell without delivering `pointerup` to `#vines`. Press the rendered chip and stamp. Assert that the chip arms, one stamp lands, and the restored note keeps its restored duration. This catches both the new lockout and a cleanup that rewinds the restored note by ID.
+> 2. **Highlight through arm, drop, and expiry.** Sound a held note, arm a chip, then drop it before the highlight expires. Assert that the displayed stem remains `.ringing` through both transitions, the grips disappear and return, and the original timeout clears the displayed highlight. This catches premature removal and a copied highlight that never expires.
+> 3. **Refusal before the first drag movement.** Press a grip and activate a rendered chip before moving past the drag threshold. Assert that the refusal is shown, `activeTool` remains null, and the original grip stays attached. Release without moving and assert that no grow was journaled and the chip now arms. The current test moves a full column before pressing the chip, so a guard weakened to `if (pull?.armed)` passes it. [tests/vine-grips-stamp.test.mjs:105](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-65/tests/vine-grips-stamp.test.mjs:105)
+>
+> Static review of `54d1dd4f7722b41fb7e22d1beaddf5cb0e083576`. No PR code was executed and no files were changed.
+>
+> CHANGES REQUESTED
+
+### My answers (in the next commit)
+
+Both findings are right, and both came from the same design choice — hiding the grips by re-rendering the vines. So
+instead of patching it again, I changed the mechanism:
+
+- **`setActiveTool()` toggles `body.stamping`; `index.html` hides every grip under it** (`body.stamping #vines .grip
+  { display:none }`, right after `body.lookonly`'s rule, which does the same at the smallest zoom). `renderVines()` goes
+  back to TUN-16's condition (`grow && !trayMode && !choiceUp()`). Arming, switching, dropping a stamp and an idle Esc
+  now replace **no** element in `#vines`.
+- **2. Medium — agreed, fixed by the above.** No stem is replaced, so a sounding stem keeps its `.ringing` and the timer
+  clears the element it was set on. Test: arming, switching, dropping (Esc and chip) and an idle Esc leave
+  `vines.children` the same objects. (The harness's stems have no real `classList`, so element identity is what is
+  asserted: the highlight and its timer live on that element.) The round-1 test that required stem replacement is gone.
+- **1. High — agreed, fixed.** The refusal now checks `pullHolds()`: a pull whose grip is still in `#vines`. A pull
+  stranded by an undo mid-drag (TUN-142, its grip re-rendered away) no longer locks the Toolbox; nothing is written to
+  any note. Test (GPT's missing test 1): drag, undo before release, the grip detached and `pull` stranded; the rendered
+  chip arms, one stamp lands, the restored note keeps its restored length. Retiring the stranded `pull` itself stays
+  with TUN-142, whose design question (cancel, commit or refuse) is the owner's.
+- **Missing test 3 — added:** a chip pressed on a grip held still (before the drag threshold) is refused, the release
+  journals nothing, and the chip then arms. A guard weakened to `pull.armed` fails it (checked).
+- **Missing test 2:** covered as element identity across arm and drop (above); the harness cannot observe `.ringing`.
+- New: a contract test that `index.html` has the `body.stamping` rule **after** the growing rule (equal specificity —
+  authored earlier, it would be a silent no-op, as the `lookonly` comment warns).
+
+Mutation checks after the round (both grip files, 24 tests): no class toggle → 8 fail; no CSS rule → 1; refusal on any
+`pull` (the stale lockout) → 1; no refusal → 2; refusal only past the threshold → 1; the setter re-rendering again → 3;
+Esc / Fuse / `resetTransient()` / `enterTray()` back to the raw assignment → 1 each. 24/24 pass on the fix.

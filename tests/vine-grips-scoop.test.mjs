@@ -69,15 +69,16 @@ test("Esc walks the ladder: the first drops the pick with no grip, the next leav
 });
 
 // TUN-16 left the stamp out (reviews/TUN-16-hide-vine-grips.md) and this test pinned grips under a stamp; TUN-137
-// hides them there too, so its last assertion flipped: leaving the Scoop FOR a stamp brings no grip back.
-test("arming a stamp while scooping leaves the Scoop, and the grips stay away under the stamp", () => {
-  const { g, vines } = boot();
+// hides them there with body.stamping (CSS), so leaving the Scoop FOR a stamp redraws the grips, hidden.
+test("arming a stamp while scooping leaves the Scoop, and the grips stay hidden under the stamp", () => {
+  const { g, vines, body } = boot();
   seedVine(g);
   g.enterTray();
   g.toggleStamp({ offs: [0, 4], midis: [60, 64] });
   assert.ok(g.activeTool, "the stamp is armed");
   assert.strictEqual(g.trayMode, false, "and arming it left the Scoop");
-  assert.strictEqual(grips(vines).length, 0, "no grip: a stamp is armed (TUN-137)");
+  assert.strictEqual(grips(vines).length, 2, "the Scoop's exit redraws the grips (the rule is !trayMode)…");
+  assert.strictEqual(body.classList.contains("stamping"), true, "…and body.stamping hides them (TUN-137)");
   assert.strictEqual(stems(vines).length, 1, "the stem is still drawn");
 });
 

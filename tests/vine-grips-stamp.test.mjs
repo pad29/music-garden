@@ -1,40 +1,53 @@
 // TUN-137: no vine grip while a 🎒 Toolbox stamp is armed.
 //
-// growOn() refuses a grip drag while a stamp is armed (activeTool), but renderVines() drew the grips anyway — and
-// arming or dropping a stamp never re-rendered the vines — so under a stamp the grips were visible and inert. Now
-// renderVines() leaves them out while activeTool is set, and setActiveTool() — the one way activeTool changes —
-// re-renders the vines, EXCEPT from inside a pull (EDITOR-DESIGN §16 2c): a re-render then would destroy the grip
-// holding pointer capture. endPull's own re-render catches up on release. TUN-16's twin is vine-grips-scoop.test.mjs.
+// growOn() refuses a grip drag while a stamp is armed (activeTool), but the grips stayed drawn — visible and inert.
+// Now setActiveTool() — the one way activeTool changes — toggles body.stamping, and index.html hides every grip
+// under it (beside body.lookonly). A class, not a re-render: arming or dropping a stamp replaces no stem (a sounding
+// one keeps its .ringing and the timer that clears it), and nothing re-renders from inside a pull (EDITOR-DESIGN §16
+// 2c). A display:none grip takes no press, so one on a seed's right edge lands on the cell and stamps. And a stamp
+// is refused while a pull's grip still holds pointer capture. TUN-16's twin is vine-grips-scoop.test.mjs.
 //
-// The fake DOM and boot are tests/helpers/vine-grips-fixtures.mjs. Everything that runs below is the game's own code.
+// The fake DOM and boot are tests/helpers/vine-grips-fixtures.mjs. Everything that runs below is the game's own code;
+// the CSS half (what body.stamping does to a grip) is pinned against index.html by the first test.
 
 import { test } from "node:test";
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import { boot, esc, noteById, gripPtr, grips, stems, seedVine, txLog } from "./helpers/vine-grips-fixtures.mjs";
 
 const PAIR = { offs: [0, 4], midis: [60, 64] };
 const TRIAD = { offs: [0, 4, 7], midis: [60, 64, 67] };
 const gripOf = (vines, n) => grips(vines).find((k) => String(k.dataset.id) === String(n.id));
+// What the player sees: the grips in #vines, unless body.stamping (or lookonly) hides them all.
+const shown = (vines, body) => (body.classList.contains("stamping") || body.classList.contains("lookonly") ? [] : grips(vines));
 
-test("arming a stamp takes every grip away; the stems stay, and a stale grip is still refused", () => {
-  const { g, vines } = boot();
-  const n = seedVine(g);
-  const stale = gripOf(vines, n);
-  assert.strictEqual(grips(vines).length, 2, "one grip per seed with no stamp armed");
-  g.toggleStamp(PAIR);                  // what a Toolbox chip's onclick does after its preview
-  assert.ok(g.activeTool, "the stamp is armed");
-  assert.strictEqual(grips(vines).length, 0, "no grip is drawn while a stamp is armed");
-  assert.strictEqual(stems(vines).length, 1, "the vine's stem is still drawn");
-  assert.strictEqual(stems(vines)[0].className, "stem");
-  vines.emit("pointerdown", gripPtr(stale, 100));
-  assert.strictEqual(g.pull, null, "growOn() still refuses a press on a grip from before the stamp");
+test("index.html hides every grip under body.stamping, after the rule that shows them (equal specificity)", () => {
+  const css = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const show = css.indexOf("body.growing #vines .grip{");
+  const hide = css.search(/body\.stamping #vines \.grip\{\s*display:\s*none;\s*\}/);
+  assert.ok(show > 0, "the growing rule that shows the grips is there");
+  assert.ok(hide > show, "body.stamping #vines .grip{display:none} comes after it, so it wins");
 });
 
-test("switching to another stamp keeps them away; each way of putting the stamp down brings them back", () => {
-  const { g, vines, doc } = boot();
+test("arming a stamp hides every grip and replaces no stem; a stale grip is still refused", () => {
+  const { g, vines, body } = boot();
+  const n = seedVine(g);
+  const grip = gripOf(vines, n), stem = stems(vines)[0];
+  assert.strictEqual(shown(vines, body).length, 2, "one grip per seed with no stamp armed");
+  g.toggleStamp(PAIR);                  // what a Toolbox chip's onclick does after its preview
+  assert.ok(g.activeTool, "the stamp is armed");
+  assert.strictEqual(body.classList.contains("stamping"), true, "body.stamping is set");
+  assert.strictEqual(shown(vines, body).length, 0, "so no grip is shown");
+  assert.strictEqual(stems(vines)[0], stem, "the stem is the same element: nothing re-rendered");
+  vines.emit("pointerdown", gripPtr(grip, 100));
+  assert.strictEqual(g.pull, null, "growOn() still refuses a press on a grip while a stamp is armed");
+});
+
+test("switching to another stamp keeps them hidden; each way of putting the stamp down shows them again", () => {
+  const { g, vines, doc, body } = boot();
   seedVine(g);
-  const armed = (what) => { assert.ok(g.activeTool, `${what}: armed`); assert.strictEqual(grips(vines).length, 0, `${what}: no grip`); };
-  const down = (what) => { assert.strictEqual(g.activeTool, null, `${what}: the stamp is down`); assert.strictEqual(grips(vines).length, 2, `${what}: the grips are back`); };
+  const armed = (what) => { assert.ok(g.activeTool, `${what}: armed`); assert.strictEqual(shown(vines, body).length, 0, `${what}: no grip`); };
+  const down = (what) => { assert.strictEqual(g.activeTool, null, `${what}: the stamp is down`); assert.strictEqual(shown(vines, body).length, 2, `${what}: the grips are back`); };
 
   g.toggleStamp(PAIR); armed("arm");
   g.toggleStamp(TRIAD); armed("switch to another tool");
@@ -49,65 +62,91 @@ test("switching to another stamp keeps them away; each way of putting the stamp 
   g.toggleStamp(PAIR); armed("re-arm");
   g.trayBtn.onclick();                                            // 🧺 Scoop drops the stamp…
   assert.strictEqual(g.activeTool, null, "arming the Scoop puts the stamp down");
-  assert.strictEqual(grips(vines).length, 0, "…and the Scoop has no grips of its own (TUN-16)");
+  assert.strictEqual(shown(vines, body).length, 0, "…and the Scoop draws no grips of its own (TUN-16)");
   g.trayBtn.onclick(); down("✕ Done after the Scoop");
 
   g.toggleStamp(PAIR); armed("re-arm");
-  g.openStudio(); assert.strictEqual(g.activeTool, null, "a level change (resetTransient) puts the stamp down");
+  g.openStudio();                       // a level change (resetTransient) — the field starts empty, so check the class
+  assert.strictEqual(g.activeTool, null, "a level change puts the stamp down");
+  assert.strictEqual(body.classList.contains("stamping"), false, "and clears body.stamping");
 });
 
-test("a press on the seed's right edge, where its grip was, now stamps", () => {
-  const { g, vines } = boot();
+test("a stamp landing while armed re-renders the field with the grips still hidden; dropping it shows them", () => {
+  const { g, vines, body } = boot();
+  seedVine(g);
+  g.toggleStamp(PAIR);
+  const r = g.ROWS - 1;
+  g.cellClick(r, 9, g.cells[r][9]);     // an empty column: the stamp lands, and setCell re-renders the vines
+  assert.strictEqual(g.grid[r][9] && g.grid[r - 4][9], true, "the stamp landed");
+  assert.strictEqual(shown(vines, body).length, 0, "the re-render's grips stay hidden under the stamp");
+  g.toggleStamp(PAIR);
+  assert.strictEqual(shown(vines, body).length, 4, "putting it down shows a grip on every seed, the new ones too");
+});
+
+test("a press on the seed's right edge, where its grip is hidden, stamps", () => {
+  const { g, vines, body } = boot();
   seedVine(g);
   const other = g.melTrack().notes.find((q) => g.noteCol(q) === 5);
   const r = g.projRow(other.pitch);                // a single seed: its grip sits over this cell's right edge
-  assert.ok(gripOf(vines, other), "with no stamp the grip covers the seed's right edge");
   g.toggleStamp(PAIR);
-  assert.strictEqual(gripOf(vines, other), undefined, "with a stamp armed there is nothing over it");
-  // #vines is pointer-events:none apart from its grips (index.html), so with no grip the press reaches the cell.
+  assert.strictEqual(shown(vines, body).length, 0, "the grip over the edge is hidden");
+  // #vines is pointer-events:none apart from its grips (index.html), and a display:none grip takes no press, so
+  // the press reaches the cell — its handler is what runs.
   const txs = txLog(g);
   g.cellClick(r, 5, g.cells[r][5]);
   assert.deepStrictEqual(txs, ["stamp"], "the press stamps the tool, in one transaction");
   assert.strictEqual(g.grid[r - 4][5], true, "the stamped seed four rows up is planted");
-  assert.strictEqual(grips(vines).length, 0, "and the stamp's own re-render draws no grip");
 });
 
 test("Grow and Trim still work while a stamp is armed (they never gate on growOn)", () => {
-  const { g, vines, growBtn, trimBtn } = boot();
+  const { g, vines, body, growBtn, trimBtn } = boot();
   const n = seedVine(g);
   g.pinCursor(0);
   g.toggleStamp(PAIR);
   const txs = txLog(g);
   growBtn.onclick();
   assert.strictEqual(noteById(g, n.id).durationTicks, 4 * g.TICKS_PER_COL, "Grow lengthened the vine under the cursor");
-  assert.strictEqual(grips(vines).length, 0, "its repaint draws no grip");
+  assert.strictEqual(shown(vines, body).length, 0, "its repaint shows no grip");
   trimBtn.onclick();
   assert.strictEqual(noteById(g, n.id).durationTicks, 3 * g.TICKS_PER_COL, "Trim shortened it again");
-  assert.strictEqual(grips(vines).length, 0, "nor does Trim's");
+  assert.strictEqual(shown(vines, body).length, 0, "nor does Trim's");
   assert.deepStrictEqual(txs, ["grow", "grow"], "one transaction per press");
   assert.ok(g.activeTool, "the stamp stays armed");
 });
 
+// A re-render replaces every stem, and with it a sounding stem's .ringing and the element its timer clears
+// (js/playback.js). Arming, switching, dropping and an idle Esc must all leave the stems — and the grips — be.
+test("arming, switching, dropping a stamp and an idle Esc replace no element in #vines", () => {
+  const { g, vines, doc } = boot();
+  seedVine(g);
+  const before = [...vines.children];
+  const same = (what) => assert.deepStrictEqual(vines.children, before, `${what}: the same elements, none replaced`);
+  esc(doc); same("an Esc with nothing armed");
+  g.toggleStamp(PAIR); same("arming");
+  g.toggleStamp(TRIAD); same("switching tools");
+  esc(doc); same("dropping it with Esc");
+  g.toggleStamp(PAIR); g.toggleStamp(PAIR); same("arming and dropping by the chip");
+});
+
 // The ticket's trap, and TUN-16's High: a re-render from inside a pull destroys the grip holding pointer capture.
-// Round 1 of GPT's PR review: arming a stamp mid-pull left the OTHER grips live under the stamp, and the stamp's first
-// landing would repaint the captured grip away — so a pull refuses the stamp, as it refuses the Scoop.
+// Round 1 of GPT's PR review: a stamp armed mid-pull turned the drag's surroundings into a stamp's — so a pull whose
+// grip still holds capture refuses the stamp, as it refuses the Scoop.
 test("a Toolbox chip pressed mid-pull is refused; nothing re-renders, the pull ends as one grow, then the chip arms", () => {
-  const { g, vines, bag } = boot();
+  const { g, vines, bag, body } = boot();
   const n = seedVine(g);
-  const other = g.melTrack().notes.find((q) => g.noteCol(q) === 5);
   g.toolbox.push(PAIR);
   g.renderBag();
   const chip = () => bag.children[0];
   assert.ok(chip() && typeof chip().onclick === "function", "renderBag drew a real chip");
-  const grip = gripOf(vines, n), otherGrip = gripOf(vines, other), stem = stems(vines)[0];
+  const grip = gripOf(vines, n), before = [...vines.children];
   const txs = txLog(g);
   vines.emit("pointerdown", gripPtr(grip, 100));
   vines.emit("pointermove", gripPtr(grip, 100 + g.TRAY_CW));
   chip().onclick();                    // Enter on a focused Toolbox chip, mid-drag: the chip's own handler
   assert.strictEqual(g.activeTool, null, "the stamp is NOT armed while a pull owns its grip");
-  assert.strictEqual(grip.parentNode, vines, "the grip holding pointer capture was not re-rendered away");
-  assert.strictEqual(gripOf(vines, other), otherGrip, "nor was anything else: the other seed's grip is the same element");
-  assert.strictEqual(stems(vines)[0], stem, "and so is the stem");
+  assert.strictEqual(body.classList.contains("stamping"), false, "and nothing is hidden");
+  assert.strictEqual(grip.parentNode, vines, "the grip holding pointer capture is still attached");
+  assert.deepStrictEqual(vines.children.filter((k) => k !== grip && !before.includes(k)), [], "no element was replaced");
   assert.ok(g.pull, "the pull is still live");
   vines.emit("pointermove", gripPtr(grip, 100 + 2 * g.TRAY_CW));
   assert.strictEqual(n.durationTicks, 5 * g.TICKS_PER_COL, "and still drives the vine");
@@ -118,12 +157,56 @@ test("a Toolbox chip pressed mid-pull is refused; nothing re-renders, the pull e
   assert.strictEqual(noteById(g, n.id).durationTicks, 3 * g.TICKS_PER_COL, "one undo restores the three-step vine");
   chip().onclick();                    // after letting go, the same chip arms
   assert.ok(g.activeTool, "now the stamp arms");
-  assert.strictEqual(grips(vines).length, 0, "with no grip");
+  assert.strictEqual(shown(vines, body).length, 0, "with no grip shown");
+});
+
+// Round 2: a guard weakened to `pull.armed` (past the drag threshold) would let a chip in before the first move.
+test("a chip pressed on a grip held still (before the drag threshold) is refused too; the release grows nothing", () => {
+  const { g, vines, bag } = boot();
+  const n = seedVine(g);
+  g.toolbox.push(PAIR);
+  g.renderBag();
+  const grip = gripOf(vines, n);
+  const txs = txLog(g);
+  vines.emit("pointerdown", gripPtr(grip, 100));
+  assert.ok(g.pull && !g.pull.armed, "a press, not yet a drag");
+  bag.children[0].onclick();
+  assert.strictEqual(g.activeTool, null, "refused");
+  assert.strictEqual(grip.parentNode, vines, "the grip stays attached");
+  vines.emit("pointerup", gripPtr(grip, 100));
+  assert.deepStrictEqual(txs, [], "a release without a drag journals nothing");
+  assert.strictEqual(noteById(g, n.id).durationTicks, 3 * g.TICKS_PER_COL, "the vine is unchanged");
+  bag.children[0].onclick();
+  assert.ok(g.activeTool, "and the chip now arms");
+});
+
+// Round 2's High: an undo mid-drag re-renders the grip away, so its release never reaches #vines and `pull` is
+// stranded (TUN-142, pre-existing). That must not lock the Toolbox, nor write anything onto the restored note.
+test("after a pull stranded by an undo mid-drag, a chip still arms and stamps; the restored note is untouched", () => {
+  const { g, vines, bag, body } = boot();
+  const n = seedVine(g);
+  g.toolbox.push(PAIR);
+  g.renderBag();
+  const grip = gripOf(vines, n);
+  vines.emit("pointerdown", gripPtr(grip, 100));
+  vines.emit("pointermove", gripPtr(grip, 100 + 2 * g.TRAY_CW));
+  g.undoEdit();                          // Ctrl+Z while holding the grip: the field is rebuilt
+  assert.ok(g.pull, "the pull is stranded…");
+  assert.strictEqual(grip.parentNode, null, "…because its grip was re-rendered away; the release misses #vines");
+  const restored = noteById(g, n.id).durationTicks;
+  const txs = txLog(g);
+  bag.children[0].onclick();
+  assert.ok(g.activeTool, "the chip arms: a stranded pull does not lock the Toolbox");
+  assert.strictEqual(shown(vines, body).length, 0, "and the grips are hidden under it");
+  const r = g.ROWS - 1;
+  g.cellClick(r, 9, g.cells[r][9]);
+  assert.deepStrictEqual(txs, ["stamp"], "one stamp lands");
+  assert.strictEqual(noteById(g, n.id).durationTicks, restored, "the restored note keeps its restored length");
 });
 
 test("Esc and 🔨 Fuse during a pull (no stamp armed) leave the captured grip attached; the release commits one grow", () => {
   for (const [how, press] of [["Esc", (t) => esc(t.doc)], ["Fuse", (t) => t.g.craftBtn.onclick()]]) {
-    const t = boot(), { g, vines } = t;
+    const t = boot(), { g, vines, body } = t;
     const n = seedVine(g);
     const grip = gripOf(vines, n);
     vines.emit("pointerdown", gripPtr(grip, 100));
@@ -135,27 +218,8 @@ test("Esc and 🔨 Fuse during a pull (no stamp armed) leave the captured grip a
     vines.emit("pointerup", gripPtr(grip, 100 + 2 * g.TRAY_CW));
     assert.deepStrictEqual(txs, ["grow"], `${how}: the release commits one grow`);
     assert.strictEqual(noteById(g, n.id).durationTicks, 5 * g.TICKS_PER_COL, `${how}: the vine is two steps longer`);
-    assert.strictEqual(grips(vines).length, 2, `${how}: and the grips are drawn`);
+    assert.strictEqual(shown(vines, body).length, 2, `${how}: and the grips are shown`);
   }
-});
-
-// Round 1, Medium: a re-render replaces every stem, and with it a sounding stem's .ringing highlight (js/playback.js).
-// So only arming or dropping a stamp re-renders: switching tools and an Esc with nothing armed leave the stems be.
-test("switching tools, or an Esc with no stamp armed, re-renders nothing", () => {
-  const { g, vines, doc } = boot();
-  seedVine(g);
-  const idle = stems(vines)[0];
-  esc(doc);
-  assert.strictEqual(stems(vines)[0], idle, "an Esc with nothing armed keeps the same stem element");
-  g.toggleStamp(PAIR);
-  const armed = stems(vines)[0];
-  assert.notStrictEqual(armed, idle, "arming does re-render (the grips must go)");
-  g.toggleStamp(TRIAD);
-  assert.strictEqual(stems(vines)[0], armed, "switching to another tool keeps the same stem element");
-  assert.strictEqual(grips(vines).length, 0, "and still no grip");
-  g.toggleStamp(TRIAD);
-  assert.notStrictEqual(stems(vines)[0], armed, "dropping it re-renders");
-  assert.strictEqual(grips(vines).length, 2, "and the grips are back");
 });
 
 test("a grip pull after the stamp is put down still commits exactly one tx(\"grow\")", () => {
@@ -164,7 +228,6 @@ test("a grip pull after the stamp is put down still commits exactly one tx(\"gro
   g.toggleStamp(PAIR);
   g.toggleStamp(PAIR);
   const grip = gripOf(vines, n);
-  assert.ok(grip, "the vine's grip is drawn again");
   const txs = txLog(g);
   vines.emit("pointerdown", gripPtr(grip, 100));
   assert.ok(g.pull, "the grip answers the press");

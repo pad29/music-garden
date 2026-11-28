@@ -235,6 +235,10 @@
      kinder than offering one too small to hit. This MUST sit after the rule above — equal specificity, so
      authored earlier it would be a silent no-op. */
   body.lookonly #vines .grip{ display:none; }
+  /* A 🎒 stamp is armed (TUN-137): growOn() refuses the pull, so no grip is offered — and a hidden grip takes no
+     press, so one on a seed's right edge lands on the cell and stamps. A class, not a re-render: arming or dropping
+     a stamp leaves every stem element (and a sounding one's .ringing) alone. After the growing rule, like lookonly. */
+  body.stamping #vines .grip{ display:none; }
   .cell.tsel{ outline:3px solid var(--sky); outline-offset:-2px; }
   .cell.tghost{ box-shadow:inset 0 0 0 3px var(--purple); background:#D8CDF5; }
   .dcell.tband{ outline:2px dashed var(--purple); outline-offset:-2px; }   /* time ops touch the beat lane too — show it */
