@@ -746,3 +746,51 @@ which, and neither my runs (Git Bash, all 63) nor CI's have seen it — noted, n
 
 **Tests after the fixes (Git Bash):** the gpt-lock tests of both files, 43/48 pass, 5 skipped (the four
 POSIX-only tests of `workflow-scripts.test.mjs` and GPT's tab test).
+
+## PR review, round 1 on #205 (`gpt-6.2-astra`, `ask.sh` fresh read-only) — head `235868e`
+
+The GPT lock taken with origin/main's script (4:24 PM), released after (4:27); exit 0. Verdict: **Changes requested** (1 High, 2 Medium, 1 Low); on the owner's question (design round 2, finding 2): acceptable as a documented caller contract.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**High — The printed hand-clear command can delete a live successor’s lock.** The new handoff test already stages the failure. `status` reads A, A releases, and B acquires before `status` returns. The output still tells the owner to check A and run `rm -rf` on the public path. If A has since exited and has no review running, both printed conditions are true. Following the instructions removes B’s claim and lets C acquire while B is working. Reading the claim once fixed the disagreement between the two output lines. It did not make the command safe to use later. Route manual clearing of an identified holder through an ownership check under that holder’s guard. Reserve unconditional removal for a coordinated drain when the holder cannot be identified or the guard itself needs clearing. **Missing test:** extend the existing handoff case to execute the printed recovery command inside the sandbox after B acquires. Require B’s exact claim to survive and C to receive 75. Keep the existing case where clearing a genuinely stale claim succeeds. [Hand-clear instructions](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/.claude/gpt/gpt-lock.sh#L156-L167) · [Existing handoff test](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/tests/gpt-lock-extra.test.mjs#L178-L189)
+
+**Medium — A Node diagnostic can turn a successful acquisition into exit 1.** `lockop` merges stderr into stdout and treats the first line as the result. For example, with `NODE_OPTIONS=--inspect=0`, Node prints its inspector address to stderr at startup, then the helper publishes the claim and prints `acquired`. Bash parses the inspector banner, returns an error, and skips the `[GPT]` rename. The caller sees failure while every other session is locked out. The same parsing error can report failure after a successful release. Parse stdout alone, preserve stderr for diagnostics, and check the helper’s exit status. **Missing test:** use a sandbox preload that writes a diagnostic to stderr before the operation. Require acquire and release to return 0, perform their renames, and leave the expected public state after each command. [Result parser](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/.claude/gpt/gpt-lock.sh#L139-L148) · [Node inspector output](https://nodejs.org/api/cli.html#--inspect-publish-uidstderrhttp)
+
+**Medium — A trailing slash on `GPT_LOCK_DIR` breaks a previously valid configuration.** On Linux, with `GPT_LOCK_DIR=/tmp/example/lock/`, the guard becomes `/tmp/example/lock/.cmd.a`. When the lock is free, guard creation fails with `ENOENT`. When a legacy directory exists, release creates its private destination *inside* the directory it is about to rename, so the holder cannot release it. Normalize the lock pathname before deriving the guard and release-directory names. **Missing test:** use a sandbox override ending in `/`. Exercise acquire and release from a free path, then seed a legacy directory and require its holder to release it with no leftovers. [Path setup](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/.claude/gpt/gpt-lock.sh#L37-L49) · [Guard creation](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/.claude/gpt/gpt-lock.sh#L92-L99) · [Legacy release](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/.claude/gpt/gpt-lock.sh#L120-L128)
+
+**Low — The 200-round test does not establish that each winner successfully released.** It checks the word `released`, ignores the exit code, and checks a leftover list that deliberately excludes the public lock. The next round uses a new pathname. A round that prints `released` but leaves its claim behind can therefore pass. **Missing assertion:** in every round, require release exit 0 and verify that the public path is absent before advancing. [Stress-test assertions](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/tests/workflow-scripts.test.mjs#L114-L135)
+
+**Owner’s question — Acceptable as a documented caller contract.** Before reacquiring, the session must wait for **every release it previously issued** to finish, including one that has yet to enter the guard. At that point the delayed-duplicate scenario is excluded. If the caller permits such a release to survive into job 2, it presents exactly the same session ID and command as job 2’s legitimate release. Reading the current claim again cannot distinguish them. I would keep the callers’ commands and accept the header contract. The guard covers the separate historical race between releases that have reached ownership validation. [Caller contract](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/.claude/gpt/gpt-lock.sh#L14-L28) · [Validated-release regression test](https://github.com/pad29/music-garden/blob/235868eb8724b09a8392aeffb81713dff92051b8/tests/gpt-lock-extra.test.mjs#L366-L384)
+
+I reviewed the five changed files at `235868eb8724b09a8392aeffb81713dff92051b8` against `origin/main`. The record identifies the original `mkdir` failure, and hard-link publication addresses that cause. I accept D5’s strict drain for cutover. This was a source review. I made no edits, ran no lock commands or tests, and did not independently verify the pending current-head runs.
+
+Changes requested
+
+</details>
+
+### My answers to PR review round 1
+
+1. **High — the printed hand-clear command can delete a successor's lock. Agreed; fixed.** For a named
+   holder the line is now `AO_SESSION_ID=<holder> bash '<script>' release`: a release as that holder,
+   which removes only a claim that is still its own, under its guard — so a line printed before the lock
+   changed hands refuses (`not yours: held by <successor>`). Only a lock that names no holder (empty or
+   cut-short claim, legacy directory without `owner`) gets `rm -rf '<lock>'`, with the condition "once no
+   session is running a gpt-lock command or a GPT job". Decision 9 holds: nothing is broken
+   automatically; the owner still runs the line by hand. Tests: GPT's handoff test now runs the printed
+   line after `b` acquired (`b`'s bytes survive, `c` gets 75); a new test does the same with a stale
+   claim, and checks the outright line for an anonymous lock; the dead-holder test runs the new line.
+2. **Medium — a Node diagnostic on stderr turns success into exit 1. Agreed; fixed:** the result is read
+   from Node's stdout alone (stderr passes through to the caller), and a non-zero exit from Node is an
+   error. Test: a preload that prints an inspector-style line to stderr; acquire and release exit 0, the
+   claim is published and removed, both renames happen.
+3. **Medium — a trailing slash on `GPT_LOCK_DIR`. Agreed; fixed:** trailing slashes are stripped before
+   the guard and private names are derived. Test: acquire and release through `lock/`, the same lock as
+   `lock`, and a legacy directory released through `lock/` with nothing left beside it.
+4. **Low — the 200-round test did not check each release. Agreed; fixed:** every round requires the
+   winner's release to exit 0 and the lock to be gone.
+
+**On the owner's question:** GPT's verdict on design round 2's finding 2 is "Acceptable as a documented
+caller contract." The header contract stays.
+
+All three new tests fail on `235868e`'s script and pass on this one (Git Bash, checked).

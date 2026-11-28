@@ -186,6 +186,15 @@ for (const [cmd, status, prefix] of [["status", 0, "held by"], ["acquire", 75, "
     assert.ok(r.out.startsWith(prefix + " " + claim("a") + "  stuck? once a is gone"), r.out);
     assert.ok(r.out.includes("`ao review ls a`"), r.out);
     assert.match(read(sb.lock), /^b /);
+    const bytes = read(sb.lock);
+    const line = r.out.split("\n").find(l => /^  AO_SESSION_ID=a bash '.*' release$/.test(l));
+    assert.ok(line, "the clear line releases as a: " + r.out);
+    const cleared = spawnSync(bash, ["--noprofile", "--norc", "-c", 'export PATH="$PWD/bin:$PATH" STATE="$PWD"; ' + line.trim()],
+      { cwd: sb.dir, env: { ...sb.env, AO_SESSION_ID: "" }, encoding: "utf8" });
+    assert.equal(cleared.status, 1, cleared.stdout + cleared.stderr);
+    assert.equal(cleared.stdout.trim(), "not yours: held by b");
+    assert.equal(read(sb.lock), bytes, "b's claim survives the old line");
+    check(sb.run("c", "acquire"), 75, /^busy: held by b /);
   });
 }
 
@@ -195,8 +204,8 @@ extra("absent, empty and truncated legacy owner records confer no authority, eve
   const owner = join(sb.lock, "owner");
   for (const contents of [null, "", claim("a").trimEnd(), "a\t2026-11-28T12:00:00Z\n"]) {
     if (contents !== null) write(owner, contents);
-    check(sb.run("a", "status"), 0, /^held by a session still writing its claim\n  stuck\? once <holder> /);
-    check(sb.run("a", "acquire"), 75, /^busy: held by a session still writing its claim\n  stuck\? once <holder> /);
+    check(sb.run("a", "status"), 0, /^held by a session still writing its claim\n  stuck\? once no session is running /);
+    check(sb.run("a", "acquire"), 75, /^busy: held by a session still writing its claim\n  stuck\? once no session is running /);
     check(sb.run("a", "release"), 1, "not yours: held by a session still writing its claim");
     assert.equal(fs.existsSync(owner) ? read(owner) : null, contents);
     assert.ok(fs.statSync(sb.lock).isDirectory());
@@ -304,7 +313,7 @@ extra("permitted punctuation in the ID round-trips, and field separators in an I
 
 extra("the hand-clear instruction preserves a literal dollar sign in the sandbox path", t => {
   const sb = sandbox(t, "invoice $YEAR");
-  write(sb.lock, claim("a"));
+  write(sb.lock, "");                                     // names no one: the line removes it outright
   const status = sb.run("b", "status");
   assert.equal(status.code, 0, status.out);
   const line = status.out.split("\n").find(l => l.trimStart().startsWith("rm -rf "));

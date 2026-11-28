@@ -130,7 +130,9 @@ async function acquireAtOnce(sb, rounds) {
     assert.ok(results.filter(r => r.code !== 0).every(r => r.code === 75 && /^busy: held by /.test(r.out)), at);
     assert.match(claimOf(sb), new RegExp(`^${winners[0].session} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ\\n$`), at);
     assert.match(lock(sb, ids[0], "status").out, new RegExp(`^held by ${winners[0].session} `), at);
-    assert.strictEqual(lock(sb, winners[0].session, "release").out, "released", at);
+    const rel = lock(sb, winners[0].session, "release");
+    assert.deepStrictEqual([rel.code, rel.out], [0, "released"], at);
+    assert.ok(!existsSync(lockFile(sb)), "the lock is gone after its release: " + at);
     assert.deepStrictEqual(leftovers(sb), [], at);
   }
 }
@@ -209,7 +211,10 @@ test("gpt-lock: release gives it back, renames restore, and only the holder may 
 
 // A lock left by a session that died holding it, as its acquire wrote it.
 const deadLock = (sb, holder) => writeFileSync(lockFile(sb), `${holder} 2026-11-11T00:00:00Z\n`);
-const clearCommand = out => (out.match(/^ *(rm -rf '.*')$/m) || [])[1];
+// The hand-clear line: a release as the named holder, or (no holder named) removing the lock outright.
+const clearCommand = out => (out.match(/^ {2}(AO_SESSION_ID=[a-z0-9._-]+ bash '.*' release|rm -rf '.*')$/m) || [])[1];
+// Run a printed hand-clear line as the owner would, with the fakes first on PATH.
+const runClear = (sb, cmd) => spawnSync(bash, ["-c", PRELUDE + cmd], { env: sb.env, encoding: "utf8" });
 
 // PR finding 1.4 (round 1, Medium), design-round finding 7: the holder shown and the holder named in the
 // clear line come from one read; a stale new-format claim, end to end.
@@ -220,18 +225,19 @@ test("gpt-lock: a dead holder's lock is never broken automatically; busy, status
     deadLock(sb, "music-garden-3");
     const busy = lock(sb, "music-garden-6", "acquire");
     assert.strictEqual(busy.code, 75, busy.out);
-    assert.match(busy.out, /^busy: held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone from `ao session ls` and `ao review ls music-garden-3` shows no run still going, clear it:\n  rm -rf '/);
+    assert.match(busy.out, /^busy: held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone from `ao session ls` and `ao review ls music-garden-3` shows no run still going, clear it:\n  AO_SESSION_ID=music-garden-3 bash '.*gpt-lock\.sh' release$/);
     const status = lock(sb, "music-garden-6", "status");
     assert.match(status.out, /^held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone/);
     assert.strictEqual(clearCommand(status.out), clearCommand(busy.out));
     sb.env.GPT_LOCK_TRIES = "3";
     const w = lock(sb, "music-garden-6", "wait");
     assert.strictEqual(w.code, 75, w.out);
-    assert.match(w.out, /rm -rf '.*'\ngave up after 3 tries$/);
+    assert.match(w.out, /' release\ngave up after 3 tries$/);
     assert.strictEqual(claimOf(sb), "music-garden-3 2026-11-11T00:00:00Z\n", "still there, unchanged, after every try");
     // the owner clears it by hand, with the printed command
-    const rm = spawnSync(bash, ["-c", clearCommand(status.out)], { env: sb.env, encoding: "utf8" });
-    assert.strictEqual(rm.status, 0, rm.stderr);
+    const rm = runClear(sb, clearCommand(status.out));
+    assert.strictEqual(rm.status, 0, rm.stdout + rm.stderr);
+    assert.strictEqual(rm.stdout.trim(), "released");
     assert.strictEqual(lock(sb, "music-garden-6", "status").out, "free");
     assert.strictEqual(lock(sb, "music-garden-6", "acquire").out, "acquired");
   } finally { sb.cleanup(); }
@@ -243,7 +249,7 @@ test("gpt-lock: a lock whose claim is not whole reads as held, never free, is no
   try {
     sb.sessions(["music-garden-6", "music-garden-7"]);
     writeFileSync(lockFile(sb), "");                                  // made by hand, or by a writer cut off
-    assert.match(lock(sb, "music-garden-6", "status").out, /^held by a session still writing its claim\n  stuck\? once <holder>/);
+    assert.match(lock(sb, "music-garden-6", "status").out, /^held by a session still writing its claim\n  stuck\? once no session is running a gpt-lock command/);
     const busy = lock(sb, "music-garden-6", "acquire");
     assert.strictEqual(busy.code, 75, busy.out);
     assert.match(busy.out, /^busy: held by a session still writing its claim\n/);
@@ -264,7 +270,7 @@ test("gpt-lock: a claim cut short names nobody — never \"already yours\", neve
       writeFileSync(lockFile(sb), partial);
       const a = lock(sb, reader, "acquire");
       assert.strictEqual(a.code, 75, `${JSON.stringify(partial)}: ${a.out}`);
-      assert.match(a.out, /^busy: held by a session still writing its claim\n  stuck\? once <holder> is gone/);
+      assert.match(a.out, /^busy: held by a session still writing its claim\n  stuck\? once no session is running a gpt-lock command or a GPT job, clear it:\n  rm -rf '/);
       assert.strictEqual(lock(sb, reader, "release").code, 1, partial);
       assert.match(lock(sb, reader, "status").out, /^held by a session still writing its claim\n/);
       assert.strictEqual(claimOf(sb), partial, "left as it was");
@@ -557,6 +563,74 @@ test("gpt-lock: a release that cannot take a legacy lock off its path exits 1, a
     assert.strictEqual(lock(sb, "music-garden-6", "release").out, "released", "and once nothing holds it open, it releases");
     assert.strictEqual(lock(sb, "music-garden-9", "status").out, "free");
   } finally { if (squatter) squatter.kill(); sb.cleanup(); }
+});
+
+// PR review round 1 (High): the printed hand-clear line, run after the lock changed hands, must not
+// touch the successor's lock — it releases as the named holder, which removes only that holder's claim.
+test("gpt-lock: a hand-clear line printed for one holder, run after another took the lock, leaves the new holder's lock alone", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6", "music-garden-9", "music-garden-11"]);
+    deadLock(sb, "music-garden-3");
+    const cmd = clearCommand(lock(sb, "music-garden-6", "status").out);   // names music-garden-3
+    assert.match(cmd, /^AO_SESSION_ID=music-garden-3 bash '.*' release$/);
+    rmSync(lockFile(sb));                                             // 3's lock goes; 9 takes the lock
+    assert.strictEqual(lock(sb, "music-garden-9", "acquire").out, "acquired");
+    const claim = claimOf(sb);
+    const r = runClear(sb, cmd);                                       // the owner runs the old line
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.strictEqual(r.stdout.trim(), "not yours: held by music-garden-9");
+    assert.strictEqual(claimOf(sb), claim, "9's claim, byte for byte");
+    assert.strictEqual(lock(sb, "music-garden-11", "acquire").code, 75);
+    // a lock with no complete claim names no one: its line removes it outright
+    rmSync(lockFile(sb)); writeFileSync(lockFile(sb), "");
+    const anon = clearCommand(lock(sb, "music-garden-6", "status").out);
+    assert.match(anon, /^rm -rf '.*'$/);
+    assert.strictEqual(runClear(sb, anon).status, 0);
+    assert.strictEqual(lock(sb, "music-garden-6", "status").out, "free");
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 1 (Medium): whatever Node writes to stderr, the result is read from stdout alone.
+test("gpt-lock: a Node diagnostic on stderr does not turn an acquire or a release into an error", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6", "music-garden-9"]);
+    const preload = join(sb.dir, "chatty.cjs");
+    writeFileSync(preload, 'process.stderr.write("Debugger listening on ws://127.0.0.1:9229/x\\n");\n');
+    sb.env.NODE_OPTIONS = `--require "${preload.replace(/\\/g, "/")}"`;
+    const a = lock(sb, "music-garden-6", "acquire");
+    assert.strictEqual(a.code, 0, a.out);
+    assert.match(a.out, /(^|\n)acquired(\n|$)/);
+    assert.match(claimOf(sb), /^music-garden-6 /);
+    const r = lock(sb, "music-garden-6", "release");
+    assert.strictEqual(r.code, 0, r.out);
+    assert.match(r.out, /(^|\n)released(\n|$)/);
+    noFaults(sb);
+    assert.ok(!existsSync(lockFile(sb)));
+    assert.deepStrictEqual(renamesOf(sb), ["music-garden-6|[GPT] name of music-garden-6", "music-garden-6|name of music-garden-6"]);
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 1 (Medium): GPT_LOCK_DIR with a trailing slash names the same lock.
+test("gpt-lock: a GPT_LOCK_DIR ending in a slash names the same lock — new and legacy — and leaves nothing beside it", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6", "music-garden-9"]);
+    const plain = lockFile(sb);
+    sb.env.GPT_LOCK_DIR = plain + "/";
+    assert.strictEqual(lock(sb, "music-garden-6", "acquire").out, "acquired");
+    assert.match(readFileSync(plain, "utf8"), /^music-garden-6 /);
+    sb.env.GPT_LOCK_DIR = plain;
+    assert.match(lock(sb, "music-garden-9", "acquire").out, /^busy: held by music-garden-6 /, "the same lock as without the slash");
+    sb.env.GPT_LOCK_DIR = plain + "/";
+    assert.strictEqual(lock(sb, "music-garden-6", "release").out, "released");
+    mkdirSync(plain); writeFileSync(join(plain, "owner"), "music-garden-6 2026-11-28T12:00:00Z\n");   // legacy
+    assert.strictEqual(lock(sb, "music-garden-6", "release").out, "released");
+    sb.env.GPT_LOCK_DIR = plain;
+    assert.ok(!existsSync(plain));
+    assert.deepStrictEqual(leftovers(sb), []);
+  } finally { sb.cleanup(); }
 });
 
 // Linux and macOS only: a read-only or unreadable directory, and a file-size limit of 0, are real

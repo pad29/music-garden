@@ -31,14 +31,18 @@
 # reviewed could, in some interleaving, remove a live holder's lock. A lock whose holder has died stays
 # until someone clears it by hand — `status`, and a busy `acquire` or `wait`, print the command. Clear
 # it only once the holder is gone from `ao session ls` and `ao review ls <holder>` shows none of its
-# review runs still going: a run can outlive the session that asked for it.
+# review runs still going: a run can outlive the session that asked for it. The command releases the
+# lock as its holder (`AO_SESSION_ID=<holder> … release`), so if the lock has changed hands since it was
+# printed, it refuses; only a lock that names no holder is removed outright (`rm -rf`).
 set -u
 umask 022
 lock="${GPT_LOCK_DIR:-$HOME/.music-garden-gpt-lock}"
+self="$0"
+command -v cygpath >/dev/null 2>&1 && { lock=$(cygpath -u "$lock"); self=$(cygpath -u "$self"); }  # Git Bash: C:\x → /c/x
+while [ "${lock%/}" != "$lock" ] && [ "${lock%/}" != "" ]; do lock=${lock%/}; done   # lock/ is lock
 native="$lock"
-if command -v cygpath >/dev/null 2>&1; then                       # Git Bash: C:\x → /c/x, and back for Node
-  lock=$(cygpath -u "$lock"); native=$(cygpath -w "$lock")
-fi
+command -v cygpath >/dev/null 2>&1 && native=$(cygpath -w "$lock")                    # and back, for Node
+case "$self" in */*) self="$(cd "${self%/*}" 2>/dev/null && pwd)/${self##*/}" ;; esac  # for the hand-clear line
 me="${AO_SESSION_ID:-}"
 # AO's session IDs are lower case: so no two sessions' guards are one file on a case-blind filesystem
 # (Windows), and no ID is read as an option.
@@ -137,14 +141,15 @@ process.stdout.write(fields(r).join("\t") + "\n" + (guardLeft ? "guardleft\t" + 
 '
 # lockop read|acquire|release: sets res and detail (the rest of the result line), and guardleft.
 lockop() {
-  local r first
-  r=$(node -e "$lockop_js" "$1" "$native" "$me" 2>&1)
+  # its result is on stdout alone; anything Node says on stderr passes through to the caller
+  local r first rc=0
+  r=$(node -e "$lockop_js" "$1" "$native" "$me") || rc=$?
   first=${r%%$'\n'*}
   res=${first%%$'\t'*}; detail=""; [ "$first" = "$res" ] || detail=${first#*$'\t'}
   guardleft=""; case "$r" in *$'\n'guardleft$'\t'*) guardleft=${r##*guardleft$'\t'} ;; esac
-  case "$res" in
-    claim|incomplete|free|changed|acquired|mine|guarded|released|leftover|notmine|error) ;;
-    *) res=error detail="run node: ${r:-no output}" ;;
+  case "$rc:$res" in
+    0:claim|0:incomplete|0:free|0:changed|0:acquired|0:mine|0:guarded|0:released|0:leftover|0:notmine|0:error) ;;
+    *) res=error detail="run node (exit $rc${first:+: $first})" ;;
   esac
 }
 
@@ -153,11 +158,19 @@ warn_guardleft() {   # warn_guardleft <what this command did>
   [ -z "$guardleft" ] || echo "warning: $1, but could not delete this command's guard ($guardleft); this session's next lock commands stop until it is deleted: rm -f $(shq "$guard")" >&2
 }
 
-# How to clear a stuck lock by hand, for status and busy messages.
+# How to clear a stuck lock by hand, for status and busy messages. A named holder's lock is cleared by
+# releasing it as that holder: that removes only a claim that is still the holder's own, never a successor's
+# that took the lock after this message was printed. A lock with no complete claim names no one, so it
+# can only be removed outright — once no lock command runs anywhere.
 how_to_clear() {
-  local h="${1:-<holder>}"
-  echo "  stuck? once $h is gone from \`ao session ls\` and \`ao review ls $h\` shows no run still going, clear it:"
-  echo "  rm -rf $(shq "$lock")"
+  local h="$1"
+  if [ -n "$h" ]; then
+    echo "  stuck? once $h is gone from \`ao session ls\` and \`ao review ls $h\` shows no run still going, clear it:"
+    echo "  AO_SESSION_ID=$h bash $(shq "$self") release"
+  else
+    echo "  stuck? once no session is running a gpt-lock command or a GPT job, clear it:"
+    echo "  rm -rf $(shq "$lock")"
+  fi
 }
 
 # held <prefix> <res> <detail>: the busy or status lines for a lock read found, both from that one read.
@@ -173,6 +186,7 @@ lock_error() {   # lock_error "<step> <code>[<TAB><empty private directory left 
   [ "$what" = "$1" ] || left=${1#*$'\t'}
   local step=${what%% *} code=${what#* }
   case "$step" in
+    run) echo "error: could not $what" >&2 ;;
     guard) echo "error: could not make this command's guard $guard: $code" >&2 ;;
     release) echo "error: could not release $lock ($code); it is still held by $me" >&2 ;;
     *) echo "error: could not $step $lock: $code" >&2 ;;
