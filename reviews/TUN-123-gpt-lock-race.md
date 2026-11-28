@@ -689,3 +689,60 @@ fails on `origin/main`'s script where the bug is — the late session got the lo
   finding 1 operationally; the script is unchanged by it.
 - **Design round 2's finding 2 (High, a delayed duplicate release across the session's next job),
   which I declined:** shown to the owner, not decided; the PR review's verdict on it goes to the owner.
+
+## GPT test pass (`gpt-6.2-astra`, `ask.sh` fresh workspace-write) — 2026-11-28
+
+A first attempt (3:46 PM) was stopped part-way to give the GPT lock to TUN-137, on the coordinator's word; nothing of it was kept. The fresh run, 4:00–4:15 PM, under the lock taken with origin/main's script, released after; exit 0. It added `tests/gpt-lock-extra.test.mjs` (29 tests).
+
+<details><summary>GPT's report, verbatim</summary>
+
+Added 29 tests in [gpt-lock-extra.test.mjs](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/tests/gpt-lock-extra.test.mjs). On Windows 11 with Git Bash and Node 24.15.0, **22 passed, 5 failed, and 2 were skipped**. All five failures are script defects. This was the only file changed. Every lock invocation used a temporary sandbox and fake `ao`.
+
+**The staged races preserved mutual exclusion.** Exactly one session won each of the three simultaneous-acquire rounds. A duplicate release was refused after ownership validation. A successor’s exact claim survived even when the previous holder failed to remove its guard. One waiter also survived two consecutive handoffs, held no guard during either sleep, and acquired on its third attempt.
+
+| Severity | Failing case | Actual result |
+|---|---|---|
+| Medium | [Case-distinct session IDs](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/tests/gpt-lock-extra.test.mjs:344) | Windows resolves the guards for `A` and `a` to the same file. `A` won, but `a` exited **1** instead of **75** and offered a command that would delete `A`’s live guard. |
+| Medium | [Hand-clear command for a literal dollar sign](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/tests/gpt-lock-extra.test.mjs:313) | For a lock named `invoice $YEAR`, `status` printed the path in double quotes. Copying that command would expand `$YEAR` and could remove a different path. The test inspected the command without executing it. |
+| Medium | [Guard cleanup failure inside `wait`](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/tests/gpt-lock-extra.test.mjs:164) | After a busy attempt failed to remove its guard with `EBUSY`, `wait` slept once, encountered its own leftover guard, and exited 1 saying another command was running. It discarded the original cleanup warning. The holder’s claim survived. |
+| Low | [Leading dash in a valid ID](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/tests/gpt-lock-extra.test.mjs:305) | Session `-v` acquired and released correctly. Node interpreted the ID as its version flag during display-name lookup. The AO name became `[GPT] v24.15.0` on acquire and `v24.15.0` on release. |
+| Low | [Failed cleanup after a failed legacy rename](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/tests/gpt-lock-extra.test.mjs:326) | Injected `EBUSY` at rename and `EACCES` at cleanup left an empty `lock.released-*` directory. The diagnostic omitted its path. The original claim survived and release succeeded on retry. |
+
+**One source-only defect, Low.** A POSIX lock path containing a literal newline truncates the legacy cleanup warning because Bash takes only the first line of Node’s result. Windows cannot create the newline or tab filenames, so those two tests were skipped. [Result parser](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/.claude/gpt/gpt-lock.sh:134)
+
+**One deliberate departure I disagree with.** After three legacy type changes, `release` prints `not yours: held by nobody`. The test passes against the documented behavior, but the reader established only that ownership changed during observation. The refusal is correct. Its message should say ownership could not be determined. [Changed-hands tests](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/tests/gpt-lock-extra.test.mjs:225)
+
+The existing suite initially recorded **16 passed, 2 fixture-setup failures, and 4 POSIX skips**. Both affected tests passed on isolated reruns, giving 18 distinct Windows passes. I used `GPT_LOCK_ROUNDS=3`. The review record documents the original `mkdir` cause and now records the owner’s strict-drain cutover decision. [Cause](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/reviews/TUN-123-gpt-lock-race.md:5) · [Cutover decision](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-68/reviews/TUN-123-gpt-lock-race.md:684)
+
+</details>
+
+### My answers to the test pass
+
+All five failing cases were reproduced as GPT reported and fixed; the file is kept.
+
+1. **Medium — case-distinct IDs share a guard on Windows. Agreed; fixed:** session IDs must be lower
+   case and start with a letter or digit (`^[a-z0-9][a-z0-9._-]*$`), as AO's are, so no two sessions'
+   guards are one file on a case-blind filesystem. GPT's case-collision test is replaced by refusals
+   of `A`, `Mix.ed`, `-v` and `.x` in its invalid-ID test.
+2. **Medium — the hand-clear command expands `$`. Agreed; fixed:** every printed command quotes its
+   path in single quotes (`shq`), `'` escaped; GPT's test now also checks the exact command.
+3. **Medium — `wait` loses its own stuck guard's warning. Agreed; fixed:** a busy attempt whose guard
+   could not be removed now exits 1 (not 75) with the warning, so `wait` stops at once and says why. GPT's
+   row expecting 75 for a plain `acquire` in that state is changed to 1: busy is wrong when the session
+   cannot even start its next attempt.
+4. **Low — a leading dash. Agreed; fixed** by 1 (refused). GPT's dash test is removed.
+5. **Low — the leftover private directory after a failed legacy rename is not named. Agreed; fixed:**
+   the release error now carries the path, printed as a warning.
+6. **Low (by reading) — a lock path with a newline truncates a warning. Declined:** the lock path is
+   `$HOME/...` or `GPT_LOCK_DIR`; a newline in it is not a case worth parsing for. GPT's newline test is
+   removed; its tab test is kept (Linux-only), as the result parser keeps the rest of the line whole.
+7. **GPT's disagreement — after three type changes release said "held by nobody". Agreed:** it now
+   says `not yours: the lock changed hands as it was read; try again`.
+
+Also changed in GPT's file: its sandboxes moved from `tests/` to the OS temp directory (a crashed run
+would have left them in the repository), and its session IDs lower-cased. GPT also reported that on its
+first run of the existing suite two tests failed in fixture setup and passed on rerun; it did not say
+which, and neither my runs (Git Bash, all 63) nor CI's have seen it — noted, not chased.
+
+**Tests after the fixes (Git Bash):** the gpt-lock tests of both files, 43/48 pass, 5 skipped (the four
+POSIX-only tests of `workflow-scripts.test.mjs` and GPT's tab test).

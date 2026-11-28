@@ -209,7 +209,7 @@ test("gpt-lock: release gives it back, renames restore, and only the holder may 
 
 // A lock left by a session that died holding it, as its acquire wrote it.
 const deadLock = (sb, holder) => writeFileSync(lockFile(sb), `${holder} 2026-11-11T00:00:00Z\n`);
-const clearCommand = out => (out.match(/^ *(rm -rf ".*")$/m) || [])[1];
+const clearCommand = out => (out.match(/^ *(rm -rf '.*')$/m) || [])[1];
 
 // PR finding 1.4 (round 1, Medium), design-round finding 7: the holder shown and the holder named in the
 // clear line come from one read; a stale new-format claim, end to end.
@@ -220,14 +220,14 @@ test("gpt-lock: a dead holder's lock is never broken automatically; busy, status
     deadLock(sb, "music-garden-3");
     const busy = lock(sb, "music-garden-6", "acquire");
     assert.strictEqual(busy.code, 75, busy.out);
-    assert.match(busy.out, /^busy: held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone from `ao session ls` and `ao review ls music-garden-3` shows no run still going, clear it:\n  rm -rf "/);
+    assert.match(busy.out, /^busy: held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone from `ao session ls` and `ao review ls music-garden-3` shows no run still going, clear it:\n  rm -rf '/);
     const status = lock(sb, "music-garden-6", "status");
     assert.match(status.out, /^held by music-garden-3 2026-11-11T00:00:00Z\n  stuck\? once music-garden-3 is gone/);
     assert.strictEqual(clearCommand(status.out), clearCommand(busy.out));
     sb.env.GPT_LOCK_TRIES = "3";
     const w = lock(sb, "music-garden-6", "wait");
     assert.strictEqual(w.code, 75, w.out);
-    assert.match(w.out, /rm -rf ".*"\ngave up after 3 tries$/);
+    assert.match(w.out, /rm -rf '.*'\ngave up after 3 tries$/);
     assert.strictEqual(claimOf(sb), "music-garden-3 2026-11-11T00:00:00Z\n", "still there, unchanged, after every try");
     // the owner clears it by hand, with the printed command
     const rm = spawnSync(bash, ["-c", clearCommand(status.out)], { env: sb.env, encoding: "utf8" });
@@ -397,7 +397,7 @@ test("gpt-lock: while a command of the same session holds its guard, release, ac
     for (const cmd of ["release", "acquire", "wait"]) {
       const r = lock(sb, "music-garden-6", cmd);
       assert.strictEqual(r.code, 1, `${cmd}: ${r.out}`);
-      assert.match(r.out, /^error: another gpt-lock command of music-garden-6 is running; if none is, delete its guard: rm -f ".*\.cmd\.music-garden-6"$/);
+      assert.match(r.out, /^error: another gpt-lock command of music-garden-6 is running; if none is, delete its guard: rm -f '.*\.cmd\.music-garden-6'$/);
       assert.strictEqual(claimOf(sb), claim, `${cmd} left the claim as it was`);
       assert.ok(existsSync(guardOf(sb, "music-garden-6")), `${cmd} left the other command's guard alone`);
     }

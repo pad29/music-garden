@@ -40,11 +40,15 @@ if command -v cygpath >/dev/null 2>&1; then                       # Git Bash: C:
   lock=$(cygpath -u "$lock"); native=$(cygpath -w "$lock")
 fi
 me="${AO_SESSION_ID:-}"
+# AO's session IDs are lower case: so no two sessions' guards are one file on a case-blind filesystem
+# (Windows), and no ID is read as an option.
 case "$me" in
   "") echo "error: AO_SESSION_ID is not set" >&2; exit 1 ;;
-  *[!A-Za-z0-9._-]*) echo "error: AO_SESSION_ID \"$me\" is not a session ID" >&2; exit 1 ;;
+  [!a-z0-9]*|*[!a-z0-9._-]*) echo "error: AO_SESSION_ID \"$me\" is not a session ID" >&2; exit 1 ;;
 esac
 guard="$lock.cmd.$me"
+# A path as a shell word the owner can paste: single-quoted, so no $ or backtick in it expands.
+shq() { local q="'\\''"; printf "'%s'" "${1//\'/$q}"; }
 
 # The Node program: `read`, `acquire` or `release`, printing one result line —
 #   read     claim <line> <holder> | incomplete | free | changed | error <step> <code>
@@ -116,12 +120,16 @@ function release() {
   let t;
   try { t = fs.mkdtempSync(lock + ".released-"); } catch (e) { return { kind: "error", step: "release", code: e.code }; }
   try { fs.renameSync(lock, path.join(t, "lock")); }
-  catch (e) { try { fs.rmdirSync(t); } catch (e2) {} return { kind: "error", step: "release", code: e.code }; }
+  catch (e) {
+    const r = { kind: "error", step: "release", code: e.code };
+    try { fs.rmdirSync(t); } catch (e2) { r.left = t; }
+    return r;
+  }
   try { fs.rmSync(t, { recursive: true, force: true }); } catch (e) { return { kind: "leftover", path: t }; }
   return { kind: "released" };
 }
 const fields = r => r.kind === "claim" ? ["claim", r.line, r.holder]
-  : r.kind === "error" ? ["error", r.step + " " + r.code]
+  : r.kind === "error" ? ["error", r.step + " " + r.code].concat(r.left ? [r.left] : [])
   : r.kind === "leftover" ? ["leftover", r.path]
   : r.kind === "notmine" ? ["notmine"].concat(fields(r.of)) : [r.kind];
 const r = op === "read" ? read() : guarded(op === "acquire" ? acquire : release);
@@ -142,14 +150,14 @@ lockop() {
 
 # After the result: a guard this command could not remove stops this session's next lock commands.
 warn_guardleft() {   # warn_guardleft <what this command did>
-  [ -z "$guardleft" ] || echo "warning: $1, but could not delete this command's guard ($guardleft); this session's next lock commands stop until it is deleted: rm -f \"$guard\"" >&2
+  [ -z "$guardleft" ] || echo "warning: $1, but could not delete this command's guard ($guardleft); this session's next lock commands stop until it is deleted: rm -f $(shq "$guard")" >&2
 }
 
 # How to clear a stuck lock by hand, for status and busy messages.
 how_to_clear() {
   local h="${1:-<holder>}"
   echo "  stuck? once $h is gone from \`ao session ls\` and \`ao review ls $h\` shows no run still going, clear it:"
-  echo "  rm -rf \"$lock\""
+  echo "  rm -rf $(shq "$lock")"
 }
 
 # held <prefix> <res> <detail>: the busy or status lines for a lock read found, both from that one read.
@@ -160,16 +168,19 @@ held() {
   esac
 }
 
-lock_error() {   # lock_error "<step> <code>"
-  local step=${1%% *} code=${1#* }
+lock_error() {   # lock_error "<step> <code>[<TAB><empty private directory left behind>]"
+  local what=${1%%$'\t'*} left=""
+  [ "$what" = "$1" ] || left=${1#*$'\t'}
+  local step=${what%% *} code=${what#* }
   case "$step" in
     guard) echo "error: could not make this command's guard $guard: $code" >&2 ;;
     release) echo "error: could not release $lock ($code); it is still held by $me" >&2 ;;
     *) echo "error: could not $step $lock: $code" >&2 ;;
   esac
+  [ -z "$left" ] || echo "warning: could not delete $left, which holds nothing" >&2
 }
 guarded_error() {
-  echo "error: another gpt-lock command of $me is running; if none is, delete its guard: rm -f \"$guard\"" >&2
+  echo "error: another gpt-lock command of $me is running; if none is, delete its guard: rm -f $(shq "$guard")" >&2
 }
 
 # displayName <id>: the session's AO name, or nothing if ao can't say.
@@ -194,6 +205,8 @@ try_acquire() {
     *) lock_error "$detail"; rc=1 ;;
   esac
   warn_guardleft "$( [ $rc -eq 0 ] && echo "the lock is yours" || echo "the lock was not taken" )"
+  # busy, but this session's own guard is stuck: not worth waiting for — its next try could not start
+  [ -n "$guardleft" ] && [ $rc -eq 75 ] && rc=1
   return $rc
 }
 
@@ -221,6 +234,7 @@ case "${1:-}" in
         case "$detail" in
           claim*) echo "not yours: held by ${detail##*$'\t'}" ;;
           incomplete) echo "not yours: held by a session still writing its claim" ;;
+          changed) echo "not yours: the lock changed hands as it was read; try again" ;;
           *) echo "not yours: held by nobody" ;;
         esac
         warn_guardleft "nothing released"; exit 1 ;;
