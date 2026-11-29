@@ -1,4 +1,5 @@
-// Used only by the mutation audits (../questsetup-mutations.mjs, ../famous-meter-mutations.mjs).
+// Used only by the mutation audits (../questsetup-mutations.mjs, ../famous-meter-mutations.mjs,
+// ../share-limit-slow-link-mutations.mjs).
 // Mutate the game's scripts in the harness's memory; never write index.html or a script file,
 // monkey-patch fs, or alter the ordinary test invocation. Each anchor must occur exactly once across
 // ALL of the game's scripts, and is patched in the file that holds it (applyPatches).
