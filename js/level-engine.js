@@ -104,7 +104,10 @@ function renderStage(){   // render the current step (or the whole level if it h
   // which a quest has no goals, hint or "Next level" for.
   // The status line is written by renderQuestShell, which questPaintField ends by calling: it says what
   // this phase is for and that leaving is free, instead of "press Play" and a Hint that does not exist.
-  if(isQuestScope()){ playerEnters(); questPaintField(activeScope.runId); renderVines(); populateDevJump();
+  // body.growing first: the toggle below the branch never runs for a quest, so without this one a quest entered
+  // from the Studio kept the Studio's grips (TUN-144). canGrow() here is what the quest's workspace grants.
+  if(isQuestScope()){ document.body.classList.toggle("growing", canGrow());
+    playerEnters(); questPaintField(activeScope.runId); renderVines(); populateDevJump();
     if(speakOn && narrateReady && !instrCardUp()) narrate(curStage().intro||""); else stopSpeech();
     return; }
   const L=currentLevel(), st=curStage(), U=scopeFeatures();
