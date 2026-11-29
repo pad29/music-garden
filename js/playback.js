@@ -177,7 +177,7 @@ const holdOf=(r,c)=>{ const n=gridNote[r]&&gridNote[r][c];
 const bookedRings=col=>{ const out=[];
   for(let r=0;r<ROWS;r++){ const n=grid[r][col] && gridNote[r][col];
     if(n && n.durationTicks>TICKS_PER_COL)
-      out.push({ id:n.id, ms:Math.min(holdOf(r,col)*1000, ringCeiling(instrEl.value, n.pitch)*1000) }); }
+      out.push({ id:n.id, ms:Math.min(holdOf(r,col)*1000, ringCeiling(instrEl.value, MIDI[r])*1000) }); }   // MIDI[r]: what playRow sounds
   return out; };
 // Cancellation with no node ledger: voiceBus/jamBus/drumBus/reverb are module-level lets that EVERY audio
 // factory reads at call time, so borrowing them for the length of one booking routes that whole column —
@@ -249,6 +249,9 @@ function paintDue(ct){
 }
 // `booked` is the paint-queue entry ({sounds, rings}); a paint with none (a direct call) reads the column as it is now.
 function paintCol(col,stale,booked){
+  // ringVine (js/grid.js) keeps the glow by note id, so a redraw while it sounds keeps it (TUN-143). The ring is the
+  // BOOKING's, not the picture's: recorded even when the column can no longer be drawn (the field shrank under it).
+  if(!stale) for(const v of booked ? booked.rings : bookedRings(col)) ringVine(v.id, v.ms, booked && booked.sounds);
   if(col>=COLS || !cells[0] || col>=cells[0].length) return;  // a queued paint can outlive a rebuildField (song load,
   for(const el of litEls) el.classList.remove("col-playing"); // palette swap) — the old tick() was atomic against that
   litEls.length=0;
@@ -259,8 +262,6 @@ function paintCol(col,stale,booked){
   if(!stale){
     // a vine lights up for as long as it actually rings — and bloom() still fires ONCE, at the head, so a
     // four-column vine drops one flower where four seeds would drop four. That contrast IS the lesson.
-    // ringVine (js/grid.js) keeps the glow by note id, so a redraw while it sounds keeps it (TUN-143).
-    for(const v of booked ? booked.rings : bookedRings(col)) ringVine(v.id, v.ms, booked && booked.sounds);
     if(onRows.length===1) bloom(cells[onRows[0]][col], noteFlower(onRows[0]));
     else if(onRows.length>=2) bloom(cells[onRows[0]][col], "💐");
     if(onRows.length) compReact();
@@ -292,7 +293,9 @@ const Transport={ timer:null,
     if(actx){ const ct=nowSec();                              // 120ms of sound is ALREADY booked; without this, ■ Stop
       for(const e of colGains) if(e.when>ct)                  // plays on for a beat and a level change bleeds the old
         e.g.forEach(g=>g.gain.setValueAtTime(0,ct));          // song over the new intro. Sounding notes still ring out.
-      endUnsoundedRings(ct); }                                // …and a vine painted before its silenced attack goes dark
+      endUnsoundedRings(ct);                                  // …and a vine painted before its silenced attack goes dark,
+      for(const p of paintQ) if(!(p.sounds>ct))               // while one that sounded before its paint came due still
+        for(const v of p.rings) ringVine(v.id, v.ms, p.sounds); }   // lights, for what is left of its ring
     paintQ.length=0; litEls.length=0; },
   // Tempo (per slider pixel) / groove mid-play: re-anchor at the next UNBOOKED column. Nothing past bookTick
   // is booked, so there is nothing to cancel, ticks stay integral, and no column can re-fire.

@@ -143,3 +143,71 @@ timing the glow by the live `secPerTick()` inside `bookedRings` — survives bec
 
 **Round 3 re-review: yes.** Round 2 found only Mediums, but dropping the `stemOf` guard changes behaviour beyond what
 GPT asked, and the owner's delegation for 2026-11-28 sends such a fix back to GPT.
+
+## PR review — round 3 (`gpt-6.2-astra`, head `830d43c`, delta `60095ce..830d43c`)
+
+**Verdict: CHANGES REQUESTED.** GPT: "Both round-two findings are fixed for their reported cases. The Scoop test would
+catch a paint that rereads the edited grid. The tempo test would catch a paint that recomputes the hold after
+`retime()`. The standing redraw test still checks the displayed stem before and after the original timeout."
+
+<details><summary>GPT's findings and missing tests, verbatim</summary>
+
+### Findings
+
+1. **Medium — A field shrink can still make Undo restore a sounding vine dark.** On a 32-column field, book a held vine at column 20, then remove the last 16 columns before paint. The audio booking survives. When the paint comes due, the `col>=COLS` guard returns before recording the ring. Undo the shrink while the note sounds and the original ID comes back dark. Dropping `stemOf` was correct for a dig, but recording the ring still depends on its old column being drawable. A related loss occurs if Undo runs after the audio attack but before a delayed paint callback. `Transport.end()` keeps the sounding gain and discards its unpainted queue entry. [js/playback.js:252](https://github.com/pad29/music-garden/blob/830d43c/js/playback.js#L252) · [js/playback.js:296](https://github.com/pad29/music-garden/blob/830d43c/js/playback.js#L296)
+
+2. **Medium — The sampled duration can be calculated for a different pitch from the one played.** `playRow` sounds `MIDI[r]`. `bookedRings` passes the stored `n.pitch` to `ringCeiling`. A valid v3 pentatonic song can store pitch 48, which projects to the bottom row at 60. For guitar, playback uses the C4 sample at its native rate, while the ceiling calculation treats that sample as playing an octave down and gives it twice the duration. With a sufficiently long hold, a redraw leaves the stem glowing after the recording ends. The test helper repeats the same `n.pitch` assumption. [js/playback.js:180](https://github.com/pad29/music-garden/blob/830d43c/js/playback.js#L180) · [js/audio.js:189](https://github.com/pad29/music-garden/blob/830d43c/js/audio.js#L189) · [tests/vine-glow-redraw.test.mjs:34](https://github.com/pad29/music-garden/blob/830d43c/tests/vine-glow-redraw.test.mjs#L34)
+
+3. **Medium — The timeout still expires relative to paint time.** The queue now knows both the attack time and the duration, but `ringVine` starts a full-duration timeout when paint runs. A paint 100 ms late therefore leaves the displayed stem lit 100 ms past the booked end. In the other direction, at 120 BPM a level-swung column painted at its straight time expires 250 ms early. This can be fixed while preserving the existing unswung column paint. The existing swung test stops before the attack, so it cannot detect early expiry during uninterrupted playback. [js/playback.js:263](https://github.com/pad29/music-garden/blob/830d43c/js/playback.js#L263) · [js/grid.js:303](https://github.com/pad29/music-garden/blob/830d43c/js/grid.js#L303)
+
+4. **Medium — A tempo increase can disconnect the booked sound while the preserved glow continues.** Book an eight-step music-box vine at 40 BPM, raise the tempo to 180 before paint, and keep playback running. The new ring correctly retains six seconds. Gain cleanup uses the live tempo, however, so it disconnects that column on the first pump after roughly 4.33 seconds. A plant at five seconds redraws a lit stem over silence. The added retime test slows the tempo, which only lengthens the cleanup window. [js/playback.js:237](https://github.com/pad29/music-garden/blob/830d43c/js/playback.js#L237)
+
+I found no row-selection mismatch for locked rows, `revealHarm`, Jam, or drums. `bookColumn` plays each occupied melody row, and the accompaniment calls add no vine IDs. The direct-call fallback still serves the stamp tests. I found no new re-render inside a pull.
+
+The surviving `secPerTick()` mutation is **not equivalent on every production path**. A `#song=` response can arrive after the player starts playback in the Studio. `applySong()` assigns the incoming tempo without calling `Transport.retime()`, so subsequent bookings can have a live slider value different from `anchorSPT`. The current use of `holdOf` correctly follows the audio booking in that case. [js/boot.js:51](https://github.com/pad29/music-garden/blob/830d43c/js/boot.js#L51) · [js/save-share.js:87](https://github.com/pad29/music-garden/blob/830d43c/js/save-share.js#L87)
+
+### Missing tests
+
+1. Book a vine, dig it up **before** paint, paint while its stem is absent, then undo after the attack. Check that the restored stem lights and clears at the booked end. Repeat with column 20 removed by a 32-to-16 shrink. The existing dig test starts after the ring has already been recorded.
+2. Book a vine, advance the audio clock just past its attack without running `paintDue`, then undo an unrelated plant. Check that the restored stem stays lit for the remaining hold and clears at the booked end.
+3. Load a held pitch-48 pentatonic note with a ready, one-second C4 guitar buffer. Book it at a slow tempo, redraw, and verify expiry at one second. Derive the expectation from the buffer and the row playback rate.
+4. Let a swung vine play through to expiry, and separately paint a straight vine 100 ms late. In both cases, advance the audio clock and verify the displayed stem clears at `sounds + booked duration`. Keep `actx.currentTime` consistent with the time passed to `paintDue`.
+5. Book the six-second vine at 40 BPM, retime to 180 before paint, and run the pump through five seconds with playback active. Verify that the booked column’s gains remain connected while its stem glows.
+6. Repeat the mixed-ring Stop test with the **sounding callback first**. The stem must go dark immediately, before the canceled callback runs. The current callback order lets an implementation that skips cancellation whenever an ID has two rings pass this test. [tests/vine-glow-redraw.test.mjs:245](https://github.com/pad29/music-garden/blob/830d43c/tests/vine-glow-redraw.test.mjs#L245)
+
+Static review only. I did not execute the PR code or edit files.
+
+</details>
+
+**My answers**
+
+1. **Agreed — fixed.** `paintCol()` records the booking's rings *before* its drawability guard (`col>=COLS`), so a
+   column the field shrank under still rings; and `Transport.end()` records the rings of queued entries whose attack
+   had already sounded (`!(p.sounds>ct)`) before it discards the queue.
+2. **Agreed — fixed** (it predates this PR): `bookedRings()` asks `ringCeiling()` for `MIDI[r]`, the pitch `playRow`
+   sounds, not the stored `n.pitch`.
+3. **Agreed — fixed** (it also predates this PR): `ringVine(id, ms, at)` counts the ring from its attack —
+   `ms + (at − nowSec())×1000`, at least 0 — so a swung column painted early runs to its swung attack + its hold,
+   and a late paint has less left to run. A ring with no attack time (a direct call) runs its full `ms`.
+4. **Agreed it is a bug; not fixed here — filed as TUN-146** ("Keep a held note sounding to its end when the tempo
+   is raised mid-song"). The gain cleanup's window uses the live tempo, which cuts the *sound* of a note booked at a
+   slower tempo; it is a scheduler bug that predates the PR, and the glow following the booked hold is right. Test 5
+   belongs to that ticket.
+- **The "equivalent" mutation:** GPT is right and I was wrong — `applySong()` sets the tempo without `retime()`, so
+  the slider and `anchorSPT` can disagree while booking. A test now covers it, and that mutation is caught.
+
+Missing tests — **added 1, 2, 3, 4 and 6** (5 goes with TUN-146): dug up, and cut off by a 32→16 shrink, before the
+paint → an undo while it sounds restores it lit until the booked end; the attack sounded before the paint came due,
+then an undo → lit for the rest of its ring; a sampled voice with a 0.3 s recording at the row's pitch and the note
+stored an octave down → the glow is the row's recording; a 100 ms late paint and a level-swung column painted at its
+straight time → the timer runs to attack + hold; the mixed rings with the sounding callback first → dark at once; and
+the tempo set without `retime()` → the booked tick length times the glow. `boot()` in the fixture now takes extra
+elements, for a Voice menu that remembers its choice.
+
+**Mutation audit, round 3 (Claude):** 18 mutations, all caught — the 14 before (the "equivalent" one now included)
+and the ceiling of the stored pitch, rings only for a drawable column, Stop dropping a sounded-but-unpainted ring, and
+a timer counted from the paint.
+
+**No round-4 re-review**, under the owner's delegation for 2026-11-28: round 3 found only Mediums, and each fix is the
+one GPT asked for. The head is therefore not GPT-approved: three rounds, each finding new Mediums further from the
+ticket's core. The owner decides whether to spend round 4 (the cap).

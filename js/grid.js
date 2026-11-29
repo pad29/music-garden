@@ -295,12 +295,15 @@ const gripLeft=(c,L)=>TRAY_PAD+(c+L-1)*TRAY_CW+24;
 // note keeps a LIST of live rings and goes dark when the last one ends, in whichever order they end.
 // Each ring remembers its attack's audio time: Transport.end() silences every attack not yet sounding, and a column
 // is painted up to 20ms early (a swung one at its straight time), so endUnsoundedRings() drops those rings with it.
+// And a ring ends at its attack + its duration, not its paint + its duration: a swung column paints early, a
+// throttled tab paints late.
 const vineRings=new Map();   // note id → its live rings, each {at}: the attack's audio time (undefined: already sounding)
 const stemOf=id=>vinesEl&&vinesEl.querySelector('.stem[data-id="'+id+'"]');
 function ringVine(id,ms,at){ const ring={at};
   if(!vineRings.has(id)) vineRings.set(id,[]); vineRings.get(id).push(ring);
   const st=stemOf(id); if(st) st.classList.add("ringing");
-  setTimeout(()=>endRing(id,ring), ms); }
+  const left = at===undefined || !actx ? ms : ms+(at-nowSec())*1000;   // ms is counted from the attack
+  setTimeout(()=>endRing(id,ring), Math.max(0,left)); }
 function endRing(id,ring){ const live=vineRings.get(id), i=live?live.indexOf(ring):-1; if(i<0) return;
   live.splice(i,1); if(live.length) return;
   vineRings.delete(id); const s=stemOf(id); if(s) s.classList.remove("ringing"); }

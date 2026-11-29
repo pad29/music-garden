@@ -13,7 +13,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert";
-import { boot, stems, grips, seedVine, trapTimers, noteById, gripPtr } from "./helpers/vine-grips-fixtures.mjs";
+import { boot, keep, stems, grips, seedVine, trapTimers, noteById, gripPtr } from "./helpers/vine-grips-fixtures.mjs";
 
 const PAIR = { offs: [0, 4], midis: [60, 64] };
 const rings = (el) => el.classList.contains("ringing") && el.className.split(" ").includes("ringing");
@@ -31,13 +31,15 @@ function clockAt(g, now) {
 // ({sounds, rings}, the rings taken by the game's own bookedRings). Returns the ring's own timer (the one whose ms is
 // the vine's duration) apart from every other timer paintCol set.
 function paint(g, n, sounds) {
-  const ms = Math.min(n.durationTicks * g.anchorSPT * 1000, g.ringCeiling(g.instrEl.value, n.pitch) * 1000);
+  const r = g.projRow(n.pitch);                            // the ceiling is the sound playRow makes: MIDI[r]
+  const ms = Math.min(n.durationTicks * g.anchorSPT * 1000, g.ringCeiling(g.instrEl.value, g.MIDI[r]) * 1000);
   assert.ok(ms > 0 && Number.isFinite(ms), "a positive, finite ring");
+  const left = Math.max(0, ms + (sounds - g.actx.currentTime) * 1000);   // counted from its ATTACK, not its paint
   const stop = trapTimers();
   let timers;
   try { g.paintCol(0, false, { sounds, rings: g.bookedRings(0) }); } finally { timers = stop(); }
-  const ring = timers.filter((x) => x.ms === ms);
-  assert.strictEqual(ring.length, 1, "paintCol set exactly one timer for the ring's own duration");
+  const ring = timers.filter((x) => Math.abs(x.ms - left) < 1e-6);
+  assert.strictEqual(ring.length, 1, "paintCol set exactly one timer: the ring's duration, from its attack");
   return { ms, ring: ring[0], others: timers.filter((x) => x !== ring[0]) };
 }
 // Boot, draw a 3-step vine, start "playback" as play() leaves it, and sound the vine — by default an attack that
@@ -298,6 +300,7 @@ test("a tempo change between booking and paint: the glow lasts as long as the BO
   tempo.value = Math.round(+tempo.value / 2);              // half the tempo, before the paint
   g.Transport.retime();
   assert.ok(g.anchorSPT > (1.9 * booked) / (n.durationTicks * 1000), "retime() doubled the tick length");
+  g.actx.currentTime = NOW;                                // the playhead reaches column 0 as its attack sounds
   const stop = trapTimers();
   let timers;
   try { g.paintDue(NOW); } finally { timers = stop(); }
@@ -310,4 +313,154 @@ test("a tempo change between booking and paint: the glow lasts as long as the BO
   assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "dark when the booked sound ends");
   g.renderVines();
   assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "and on another redraw");
+});
+
+// GPT round 3, test 6: the same mixed rings, the SOUNDING callback first — the cancelled ring is already gone, so
+// the stem goes dark at once (an implementation that skipped cancellation whenever an id had two rings would not).
+test("one vine, a sounding ring and an unsounded one, ■ Stop: the sounding ring's timer alone ends the glow", () => {
+  const t = soundVine(NOW - 0.05), { g, vines, n, ring } = t;
+  const ahead = paint(g, n, NOW + 0.08);
+  g.stop();
+  g.renderVines();
+  ring.fn();                                               // the sounding ring's own timer comes due first
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "dark at once: the other ring was cancelled");
+  ahead.ring.fn();
+  g.renderVines();
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "and stays dark");
+});
+
+// GPT round 3, finding 1 and test 1: the ring belongs to the booking, so it is recorded even when the paint finds no
+// stem (dug up before its paint) or no column to draw (the field shrank under it) — and an undo while it sounds
+// brings the vine back lit, until the booked end.
+test("a booked vine dug up, or cut off by a shrink, before its paint: an undo while it sounds restores it lit", () => {
+  for (const [how, edit] of [
+    ["dug up", (g) => g.setCell(g.ROWS - 1, 0, false)],
+    ["shrink", (g) => { g.modelSetCols(16); g.rebuildField(); }],
+  ]) {
+    const t = boot(), { g, vines } = t;
+    if (how === "shrink") { g.modelSetCols(32); g.rebuildField(); }
+    const c = how === "shrink" ? 20 : 0;
+    g.modelSetCell(g.ROWS - 1, c, true);
+    const n = g.melTrack().notes.find((q) => g.noteCol(q) === c);
+    n.durationTicks = 3 * g.TICKS_PER_COL;
+    g.reproject();
+    g.renderVines();
+    clockAt(g, NOW);
+    g.anchorSPT = g.secPerTick();
+    const at = bookAhead(g, c);
+    const ms = n.durationTicks * g.anchorSPT * 1000;
+    edit(g);                                               // before the paint
+    assert.strictEqual(stemOfNote(vines, n), undefined, `${how}: no stem is drawn`);
+    g.actx.currentTime = at;
+    const stop = trapTimers();
+    let timers;
+    try { g.paintDue(at); } finally { timers = stop(); }
+    const ringT = timers.filter((x) => Math.abs(x.ms - ms) < 1e-6);
+    assert.strictEqual(ringT.length, 1, `${how}: the paint recorded the booked ring`);
+    g.actx.currentTime = at + 0.1;                         // the note is sounding
+    g.undoEdit();
+    assert.strictEqual(rings(stemOfNote(vines, n)), true, `${how}: the undo restores it lit while it sounds`);
+    ringT[0].fn();
+    assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, `${how}: dark at the booked end`);
+  }
+});
+
+// GPT round 3, test 2: Stop discards the paint queue. A column whose attack has sounded but whose paint has not come
+// due (a late paint) still rings — so its vine lights for what is left of the ring.
+test("a vine whose attack sounded before its paint came due, then an undo: it lights for the rest of its ring", () => {
+  const t = soundVine(NOW - 1), { g, vines, n, ring } = t;
+  ring.fn();
+  const at = bookAhead(g, 0);
+  const ms = n.durationTicks * g.anchorSPT * 1000;
+  g.setCell(g.ROWS - 3, 8, true);
+  g.actx.currentTime = at + 0.05;                          // past the attack; paintDue has not run
+  const stop = trapTimers();
+  let timers;
+  try { g.undoEdit(); } finally { timers = stop(); }       // undo the plant: Stop, then the rebuild
+  assert.strictEqual(rings(stemOfNote(vines, n)), true, "the sounding vine is lit after the undo");
+  const ringT = timers.filter((x) => Math.abs(x.ms - (ms - 50)) < 1e-6);
+  assert.strictEqual(ringT.length, 1, "for what is left of its ring: the booked end");
+  ringT[0].fn();
+  assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "and dark then");
+});
+
+// GPT round 3, finding 2 and test 3: the glow's ceiling is the recording of the pitch playRow SOUNDS — MIDI[r] — not
+// the note's stored pitch, which may sit an octave off the row it projects to.
+test("a sampled voice's glow ends with the recording of the pitch the row plays, not the note's stored pitch", () => {
+  const { g } = boot({ instr: keep({ value: "musicbox" }) });   // a Voice menu that remembers its choice
+  const r = g.ROWS - 1;
+  g.modelSetCell(r, 0, true);
+  const n = g.melTrack().notes.find((q) => g.noteCol(q) === 0);
+  n.pitch = g.MIDI[r] - 12;                                // stored an octave down; it still projects to row r
+  assert.strictEqual(g.projRow(n.pitch), r, "the stored pitch projects to the bottom row");
+  n.durationTicks = 3 * g.TICKS_PER_COL;
+  g.reproject();
+  g.renderVines();
+  const instr = Object.keys(g.SAMPLED)[0];
+  g.instrEl.value = instr;                                 // the Voice menu
+  assert.strictEqual(g.instrEl.value, instr, "the sampled voice is chosen");
+  g.sampleBank[instr] = { ready: true, buffers: { [g.MIDI[r]]: { duration: 0.3 } } };   // a 0.3s recording at the row's pitch
+  const played = g.ringCeiling(instr, g.MIDI[r]) * 1000, stored = g.ringCeiling(instr, n.pitch) * 1000;
+  assert.ok(played < stored, "the stored pitch would claim a longer recording");
+  clockAt(g, NOW);
+  g.playing = true;
+  g.anchorSPT = g.secPerTick();
+  assert.ok(n.durationTicks * g.anchorSPT * 1000 > stored, "the vine outlasts both");
+  const [v] = g.bookedRings(0);
+  assert.ok(Math.abs(v.ms - played) < 1e-6, "the glow lasts as long as the recording the row plays");
+});
+
+// GPT round 3, finding 3 and test 4: a ring ends at its attack + its duration. A swung column paints at its straight
+// time, early; a throttled tab paints late — the timer is counted from the attack either way.
+test("a ring ends at its attack plus its duration, whether the paint came early (swing) or late", () => {
+  {
+    const t = soundVine(NOW - 1), { g, vines, n, ring } = t;
+    ring.fn();
+    const ms = n.durationTicks * g.anchorSPT * 1000;
+    const at = bookAhead(g, 0);
+    g.actx.currentTime = at + 0.1;                         // the paint comes 100ms late
+    const stop = trapTimers();
+    let timers;
+    try { g.paintDue(at + 0.1); } finally { timers = stop(); }
+    assert.strictEqual(timers.filter((x) => Math.abs(x.ms - (ms - 100)) < 1e-6).length, 1, "late paint: 100ms less to go");
+    assert.strictEqual(rings(stemOfNote(vines, n)), true);
+  }
+  {
+    const { g, vines } = boot();
+    g.modelSetCell(g.ROWS - 1, 2, true);
+    const n = g.melTrack().notes.find((q) => g.noteCol(q) === 2);
+    n.durationTicks = 3 * g.TICKS_PER_COL;
+    g.reproject();
+    g.renderVines();
+    g.levelSwing = true;
+    g.anchorSPT = g.secPerTick();
+    const col = g.TICKS_PER_COL * g.anchorSPT, straight = NOW + 2 * col, swung = NOW + 3 * col;
+    const ms = n.durationTicks * g.anchorSPT * 1000;
+    clockAt(g, straight);                                  // the straight time: the swung column paints now
+    g.actx.state = "running";
+    Object.assign(g, { playing: true, anchorTime: NOW, anchorTick: 0, bookTick: 2 * g.TICKS_PER_COL, bookCol: 2, endTime: Infinity });
+    const stop = trapTimers();
+    let timers;
+    try { g.pump(); } finally { timers = stop(); }
+    assert.strictEqual(rings(stemOfNote(vines, n)), true, "painted at its straight time");
+    const ringT = timers.filter((x) => Math.abs(x.ms - (ms + (swung - straight) * 1000)) < 1e-6);
+    assert.strictEqual(ringT.length, 1, "its ring runs to the swung attack + its duration");
+    g.renderVines();
+    assert.strictEqual(rings(stemOfNote(vines, n)), true, "lit through a redraw");
+    ringT[0].fn();
+    assert.strictEqual(stemOfNote(vines, n).classList.contains("ringing"), false, "and dark when it ends");
+  }
+});
+
+// GPT round 3: a tempo can change without retime() — a #song= link answered after ▶ sets the slider and books on —
+// so the glow must follow the tick length the sound is booked at (anchorSPT), not the slider's.
+test("a tempo set without retime(): the glow follows the tick length the sound is booked at", () => {
+  const t = soundVine(NOW - 1), { g, n, ring } = t;
+  ring.fn();
+  const tempo = g.__document.getElementById("tempo");
+  tempo.value = Math.round(+tempo.value / 2);              // the slider moves; nothing re-anchors
+  assert.ok(Math.abs(g.secPerTick() - g.anchorSPT) > 1e-9, "the slider and the booking disagree");
+  bookAhead(g, 0);
+  const entry = g.paintQ.find((p) => p.col === 0);
+  assert.ok(Math.abs(entry.rings[0].ms - n.durationTicks * g.anchorSPT * 1000) < 1e-6, "the booked tick length times the glow");
 });

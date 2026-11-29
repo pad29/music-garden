@@ -110,7 +110,8 @@ export function txLog(g) {
 let timerTrap = null;
 export function trapTimers() { timerTrap = []; return () => { const t = timerTrap; timerTrap = null; return t; }; }
 
-export function boot() {
+// `extra` adds elements of the test's own (a remembering #instr, say); every other element is as below.
+export function boot(extra = {}) {
   const vines = makeVines();
   const bag = makeVines();             // the same recording container serves the Toolbox
   const doc = listenerBag();          // the one keydown ladder (js/playback.js) registers on document
@@ -127,6 +128,7 @@ export function boot() {
       // A real, unzoomed 1000×600 field at the viewport's origin, so the pull's field coordinates are plain arithmetic.
       grid: new Proxy({ offsetWidth: 1000, getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 }) },
         { get: (o, p) => (p in o ? o[p] : noop()), set: () => true }),
+      ...extra,
     },
     setup: (w) => {
       w.setTimeout = (fn, ms) => (timerTrap ? (timerTrap.push({ fn, ms }), timerTrap.length) : setTimeout(fn, ms));
