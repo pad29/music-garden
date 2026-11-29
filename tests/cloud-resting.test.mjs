@@ -205,6 +205,56 @@ test("TUN-111: a sign-in lookup that throws while sharing is the cloud not reach
   } finally { g.userPool = signedIn; g.copyLink = realCopy; }
 });
 
+// TUN-145: the lookup before cloudSongCreate — signedIn()'s getCurrentUser() — can throw too. Here only its
+// first read throws, so a share that carried on into cloudSongCreate after it would succeed and copy a link.
+const SIGN_IN_LINE = "🌱 This song's too big for a link — sign in (🏡 Home) to share it from the cloud.";
+const bigSong = () => { const s = SONG(); s.tracks[0].notes = Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 })); return s; };
+test("TUN-145: a getCurrentUser() that throws while sharing a big song says the cloud is resting, raised, and keeps no link", async () => {
+  const pool = g.userPool, sent = [], copied = [], realCopy = g.copyLink; g.copyLink = url => copied.push(url);
+  try {
+    answerWith(() => reply(200, { id: "x" })); await g.cloudSongCreate(SONG(), "Hi", "unlisted");
+    assert.equal(g.cloudResting, false, "set-up: the cloud is awake");
+    let reads = 0;
+    g.userPool = { getCurrentUser: () => { if (reads++ === 0) throw new Error("storage unavailable"); return pool.getCurrentUser(); } };
+    answerWith(url => { sent.push(url); return reply(200, { id: "s1" }); });
+    const s = bigSong(); assert.ok(g.encodeSong(s).length > g.SHARE_MAX, "too big for a link, so it goes to the cloud");
+    toasts.length = 0; raised.length = 0;
+    await g.shareSong(s);   // resolves: a rejection would fail the test here
+    assert.deepEqual(toasts, [SHARE_RESTING_LINE], "the resting line alone: no sign-in line, no 'Saving…'");
+    assert.deepEqual(raised, [true], "raised above the Jukebox, which stays open while its row shares");
+    assert.equal(g.cloudResting, true, "a failed lookup is a failed cloud call");
+    assert.deepEqual([copied, sent, s.meta.cloudId], [[], [], undefined], "no request, no link, nothing kept");
+    assert.equal(reads, 1, "one lookup, and nothing after it");
+    // The next press asks again; once the lookup works, the share goes through and the cloud is awake.
+    toasts.length = 0; raised.length = 0;
+    await g.shareSong(s);
+    assert.deepEqual([copied, sent.length, s.meta.cloudId, g.cloudResting], [[g.cloudLink("s1")], 1, "s1", false]);
+    assert.deepEqual(toasts, ["☁️ Saving to the cloud…"]);
+  } finally { g.userPool = pool; g.copyLink = realCopy; }
+});
+
+test("TUN-145: a lookup that finds no one still asks the player to sign in, and asks the cloud nothing", async () => {
+  const pool = g.userPool, sent = [], copied = [], realCopy = g.copyLink; g.copyLink = url => copied.push(url);
+  try {
+    for (const [what, nobody] of [["no user", { getCurrentUser: () => null }], ["no pool (no cloud set up)", null]]) {
+      for (const before of [false, true]) {   // a lookup that answers is no cloud call: the panel's line stays as it was
+        g.userPool = pool;
+        answerWith(before ? () => { throw new TypeError("Failed to fetch"); } : () => reply(200, { id: "x" }));
+        await g.cloudSongCreate(SONG(), "Hi", "unlisted");
+        assert.equal(g.cloudResting, before, `${what}: set-up`);
+        g.userPool = nobody; sent.length = 0; copied.length = 0;
+        answerWith(url => { sent.push(url); return reply(200, { id: "s1" }); });
+        const s = bigSong(); toasts.length = 0; raised.length = 0;
+        await g.shareSong(s);
+        assert.deepEqual(toasts, [SIGN_IN_LINE], what);
+        assert.deepEqual(raised, [false], `${what}: today's sign-in line, as before`);
+        assert.deepEqual([copied, sent, s.meta.cloudId], [[], [], undefined], `${what}: no request, no link, nothing kept`);
+        assert.equal(g.cloudResting, before, `${what}, after ${before ? "a failure" : "a success"}`);
+      }
+    }
+  } finally { g.userPool = pool; g.copyLink = realCopy; }
+});
+
 // The Jukebox stays open while one of its rows shares: the toast must sit above it, or the refusal is unread.
 test("TUN-111: a raised toast shows above the Jukebox overlay; an ordinary one stays below", () => {
   const css = readFileSync(join(ROOT, "index.html"), "utf8");

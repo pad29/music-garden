@@ -510,7 +510,10 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   `413` or `409` from `POST /songs` is the cloud answering, so it has its own line instead and counts as
   an answer under the rule above — it never sets the panel to resting, and clears it like any success
   (TUN-111): "🌱 This song is too big to share, even from the cloud — try a shorter one."
-  and "☁️ Your cloud is full — delete a song under ☁️ In the cloud in the 🎵 Jukebox to make room." Loading
+  and "☁️ Your cloud is full — delete a song under ☁️ In the cloud in the 🎵 Jukebox to make room." A
+  sign-in lookup that throws before the share starts is the cloud not reached too: the resting line,
+  and the cloud is marked resting like any failed call; only a lookup that finds no one asks the
+  player to sign in (TUN-145). Loading
   or deleting one from Melodies: "☁️ The cloud is resting just now — try again later." A Melodies list
   that cannot be loaded says the cloud is resting and the songs are safe; only a list that loads empty
   says "Nothing here yet…" (TUN-107's fix, taken into TUN-87).
