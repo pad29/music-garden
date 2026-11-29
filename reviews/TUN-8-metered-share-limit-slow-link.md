@@ -208,3 +208,39 @@ I ran both focused tests and the probes through the repository’s in-memory hoo
   run time out and the slow test now boots six games.
 
 Audit after round 3: **25 faults caught across 2 green tests** (was 21). Nothing declined.
+
+## PR review — round 4, the last (`gpt-6.2-astra`, through `ask.sh`), on `1584016`
+
+**Verdict: CHANGES REQUESTED** — one Medium (material), one missing case; merge as tests-only: "NO" until it is
+fixed. All four of round 3's faults confirmed caught; no material gap left in the share-limit test.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**CHANGES REQUESTED** on `1584016ac99390b6ed4a2343b8a722fa61ff1561`.
+
+**(1) Ticketed behaviours**
+
+All four round-3 mutants are caught for the reasons claimed. I traced each to its assertion. The edit-history guard lets the stale song overwrite the clean Studio, failing the song snapshot. Applying the palette or voice early changes the edited level’s snapshot independently. Omitting `v` from the upload fails the explicit `v === 3` check. The 25/25 audit result is from your run. [Clean Studio return](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:225>) · [Snapshot assertion](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:170>) · [Upload assertion](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:127>)
+
+- **Metered share limit — no remaining material gap found.** The 1,799- and 1,800-character links reopen with the meter and pickup intact. The 1,802-character case checks the signed-out message and the signed-in upload and copied cloud link.
+- **Slow `#song=` load — one MATERIAL coverage gap.** A stale response can change the destination’s backing groove before the token check while every current assertion still passes. I confirmed this with an independent in-memory probe against the unchanged game and harness.
+
+**(2) Acceptable to merge as tests-only work? NO.** I require one change: use the actual 6/8 Jig groove in the existing slow response and add its pre-guard write to the mutation audit. The PR changes no game files.
+
+**Findings**
+
+1. **Medium — MATERIAL.** The late song carries groove `0` (Pop), which every stale destination already has. In the probe, the unchanged game kept the level at Pop for either response. With the response’s groove applied before the guard, the current fixture still produced `0 → 0`. Changing only the incoming groove to Jig produced `0 → 6` while the player remained in `intro`. That changes the backing rhythm in a level the player has already entered. Select the groove tagged `6/8` in the fixture. The existing song snapshot already compares `time.groove` and will catch the regression. [tests/share-limit-slow-link.test.mjs:157](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:157>)
+
+**MISSING TESTS**
+
+One missing case within the existing slow-link test: release a Jig response after entering the Pop level and require the level to retain Pop. No additional game boot or separate test is needed.
+
+</details>
+
+### What was done
+
+Round 4 was the last the ticket allows, so I stopped and asked. The coordinator decided at 19:27, under the
+owner's delegation, to **apply exactly the change GPT named, without a fifth GPT round**: the late song in the
+slow response carries the groove tagged 6/8 (the Jig), and the groove written before the guard is in the audit,
+caught. Nothing else changed. Audit: **26 faults caught across 2 green tests**. The head is not GPT-approved:
+round 4 asked for this change, and the fix has not been reviewed.

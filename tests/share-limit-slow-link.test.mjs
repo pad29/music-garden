@@ -154,7 +154,7 @@ async function slowLink() {
   // A friend's 6/8 kalimba song on the diatonic palette, so any part of it landing — bars, notes, the voice,
   // or the palette, which clears the field as it switches — changes what is on screen (GPT's round 3).
   const song = { v: 3, meta: { title: "Jig", created: 1, updated: 1, author: null }, palette: "diatonic",
-    time: { cols: 24, tempo: 120, groove: 0, meter: "6/8", origin: 0 },
+    time: { cols: 24, tempo: 120, groove: ref.GROOVES.findIndex(x => (x.meter || []).includes("6/8")), meter: "6/8", origin: 0 },
     tracks: [{ kind: "melody", voice: "kalimba", notes: [{ p: 81, c: 0, len: 1 }, { p: 79, c: 3, len: 1 }, { p: 76, c: 6, len: 2 }] },
       { kind: "drums", hits: [{ lane: 0, c: 0 }] }] };
   return { g, undoBtn, toasts, statuses, clears, asked,

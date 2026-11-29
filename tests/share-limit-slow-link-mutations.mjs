@@ -60,6 +60,8 @@ const faults = [
   // …and part of the late song applied before the guard: its palette, or its voice
   [SLOW, "cloudSongGet(id).then(res=>{", "cloudSongGet(id).then(res=>{ if(res&&res.song) setPalette(res.song.palette);"],
   [SLOW, "cloudSongGet(id).then(res=>{", "cloudSongGet(id).then(res=>{ if(res&&res.song&&res.song.tracks[0].voice) setVoice(res.song.tracks[0].voice);"],
+  // GPT's PR review, round 4: the late song's groove applied before the guard
+  [SLOW, "cloudSongGet(id).then(res=>{", "cloudSongGet(id).then(res=>{ if(res&&res.song) grooveIdx=res.song.time.groove;"],
   // …and an upload the API would reject: the song without its version
   [SHARE, 'body:JSON.stringify({song,title,visibility:visibility||"unlisted"})', 'body:JSON.stringify({song:{palette:song.palette,time:song.time,tracks:song.tracks},title,visibility:visibility||"unlisted"})'],
 ];
