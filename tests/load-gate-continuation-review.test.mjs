@@ -288,7 +288,7 @@ test('TUN-7 continuation: executed registrations expose computed and variable in
   verify(simulate());
   for (const fault of [
     'const reviewEvent="wheel"; document.addEventListener(reviewEvent,()=>{});',
-    'document["addEventListener"]("focus",()=>{});',
+    'document["addEventListener"]("focusin",()=>{});',
     'document.getElementById("play")["on"+"dblclick"]=()=>{};',
     'document.getElementById("play")[`on${"contextmenu"}`]=()=>{};',
   ]) {

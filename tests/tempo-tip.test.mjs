@@ -10,6 +10,8 @@ import { readFileSync } from "node:fs";
 import { loadGame } from "./harness.mjs";
 
 const PAUSE_SLACK = 200;   // ms past TIP_PAUSE_MS before a hover tip must be up
+const MOUSE = { pointerType: "mouse", button: 0, pointerId: 1 };
+const FINGER = { pointerType: "touch", button: 0, pointerId: 7 };
 
 function tipEl() { return { hidden: true, textContent: "", style: {} }; }
 
@@ -46,8 +48,18 @@ test("the tempo tip waits for the note-name tip's own pause", () => {
   const grid = readFileSync(new URL("../js/grid.js", import.meta.url), "utf8");
   assert.match(grid, /const TIP_PAUSE_MS=450;/, "the note tip's pause is the shared constant");
   assert.match(grid, /\}, TIP_PAUSE_MS\); \}\);/, "…and the note tip uses it");
-  const { g } = game();
-  assert.strictEqual(g.TIP_PAUSE_MS, 450);
+  // GPT's PR review, round 1, Low 7: a controlled timer, so a wrong delay cannot pass.
+  const timers = [];
+  const t = game(w => { const real = w.setTimeout;
+    w.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return real(() => {}, 0); }; });
+  assert.strictEqual(t.g.TIP_PAUSE_MS, 450);
+  const before = timers.length;
+  t.fire("pointerenter", MOUSE);
+  const mine = timers.slice(before);
+  assert.deepEqual(mine.map(x => x.ms), [450], "the hover schedules one timer, of the note tip's pause");
+  assert.strictEqual(t.tip.hidden, true, "nothing until it fires");
+  mine[0].fn();
+  shows(t.tip, t.tempo, "when it fires");
 });
 
 test("a mouse resting on the slider shows the number after the pause, not before", async () => {
@@ -79,34 +91,69 @@ test("leaving before the pause never shows the tip", async () => {
 
 test("a mouse drag shows the number at once, follows it, and outlives leaving the slider until release", () => {
   const t = game();
-  t.fire("pointerdown", { pointerType: "mouse" });
+  t.fire("pointerdown", MOUSE);
   shows(t.tip, t.tempo, "pressed");
   // A drag moves the slider natively — no JS setter runs — so it is "input" that must redraw.
   t.tip.textContent = "stale";
   t.tempo.oninput();
   shows(t.tip, t.tempo, "after an input event");
-  t.fire("pointerleave", { pointerType: "mouse" });
+  t.fire("pointerleave", MOUSE);
   shows(t.tip, t.tempo, "dragged off the slider, button still down");
-  t.fireWin("pointerup", { pointerType: "mouse" });
+  t.fireWin("pointerup", MOUSE);
   assert.strictEqual(t.tip.hidden, true, "released off the slider: hidden");
 });
 
 test("a released drag still under the pointer keeps the hover tip; a cancelled one ends the drag", async () => {
   const t = game();
-  t.fire("pointerenter", { pointerType: "mouse" });
+  t.fire("pointerenter", MOUSE);
   await wait(t.g.TIP_PAUSE_MS + PAUSE_SLACK);
-  t.fire("pointerdown", { pointerType: "mouse" });
-  t.fireWin("pointerup", { pointerType: "mouse" });
+  t.fire("pointerdown", MOUSE);
+  t.fireWin("pointerup", MOUSE);
   shows(t.tip, t.tempo, "released while hovering");
-  t.fire("pointerleave", { pointerType: "mouse" });
-  t.fire("pointerdown", { pointerType: "mouse" });
-  t.fireWin("pointercancel", {});
+  t.fire("pointerleave", MOUSE);
+  t.fire("pointerdown", MOUSE);
+  t.fireWin("pointercancel", MOUSE);
   assert.strictEqual(t.tip.hidden, true, "a cancelled drag hides it");
+});
+
+// GPT's PR review, round 1, Medium 2: a drag belongs to the pointer that began it.
+test("a drag ends only with its own pointer, a lost capture, or the window losing focus", async () => {
+  const t = game();
+  t.fire("pointerdown", MOUSE);
+  t.fireWin("pointerup", { pointerType: "mouse", pointerId: 2 });
+  t.tempo.value = 120; t.tempo.oninput();
+  shows(t.tip, t.tempo, "another pointer's release does not end the drag");
+  t.fire("lostpointercapture", { pointerId: 2 });
+  shows(t.tip, t.tempo, "nor another pointer's lost capture");
+  t.fire("lostpointercapture", MOUSE);
+  assert.strictEqual(t.tip.hidden, true, "its own lost capture does");
+
+  t.fire("pointerdown", MOUSE);
+  t.fire("pointerenter", MOUSE);                            // and a hover timer is pending
+  t.fireWin("blur");
+  assert.strictEqual(t.tip.hidden, true, "the window losing focus ends it, release unheard");
+  await wait(t.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  assert.strictEqual(t.tip.hidden, true, "and cancelled the pending hover");
+
+  t.fire("pointerleave", MOUSE);
+  t.fire("pointerdown", { pointerType: "mouse", button: 2, pointerId: 1 });
+  assert.strictEqual(t.tip.hidden, true, "a right-button press is no drag");
+});
+
+// GPT's PR review, round 1, Medium 4: a song load moves the row after it sets the tempo.
+test("the tip measures the slider again after the row has moved in the same task", async () => {
+  const t = game(); keyboardOn(t);
+  t.tempo.value = 40;
+  assert.strictEqual(t.tip.style.left, "108px");
+  t.tempo.getBoundingClientRect = () => ({ left: 160, top: 80, width: 216, height: 20, right: 376, bottom: 100 });   // Pick-up appeared
+  await wait(20);                                           // the harness's animation frame
+  assert.strictEqual(t.tip.style.left, "168px", "follows the slider to where the row put it");
+  assert.strictEqual(t.tip.style.top, "74px");
 });
 
 test("the tip sits over the thumb and follows it from 40 to 180", () => {
   const t = game();
-  t.fire("pointerdown", { pointerType: "mouse" });
+  t.fire("pointerdown", MOUSE);
   t.tempo.value = 40;
   assert.strictEqual(t.tip.textContent, "40");
   assert.strictEqual(t.tip.style.left, "108px", "left end: the rect's left plus half a thumb");
@@ -116,12 +163,11 @@ test("the tip sits over the thumb and follows it from 40 to 180", () => {
   assert.strictEqual(t.tip.style.left, "308px", "right end: the rect's right less half a thumb");
 });
 
-test("touch: a finger shows the number, it follows the drag, and lifting or cancelling hides it", async () => {
+test("touch through Touch Events: a finger shows the number, it follows the drag, and lifting or cancelling hides it", async () => {
   const t = game();
-  t.fire("pointerenter", { pointerType: "touch" });          // the browser's own events for a tap…
-  t.fire("pointerdown", { pointerType: "touch" });
+  t.fire("pointerenter", { pointerType: "touch" });          // a tap's own pointer events…
   await wait(t.g.TIP_PAUSE_MS + PAUSE_SLACK);
-  assert.strictEqual(t.tip.hidden, true, "…never start a hover or a mouse drag");
+  assert.strictEqual(t.tip.hidden, true, "…never start a hover");
   t.fire("touchstart");
   shows(t.tip, t.tempo, "finger down");
   t.tempo.value = 150; t.tempo.oninput();
@@ -129,10 +175,57 @@ test("touch: a finger shows the number, it follows the drag, and lifting or canc
   assert.strictEqual(t.tip.textContent, "150");
   t.fire("touchend");
   assert.strictEqual(t.tip.hidden, true, "finger lifted");
-  t.fireWin("pointerup", { pointerType: "touch" });
-  assert.strictEqual(t.tip.hidden, true, "and stays hidden");
   t.fire("touchstart"); t.fire("touchcancel");
   assert.strictEqual(t.tip.hidden, true, "a cancelled touch hides it too");
+});
+
+// GPT's PR review, round 1, Medium 3: a browser may send touch Pointer Events without Touch Events.
+test("touch through Pointer Events alone: shown on the press, follows input, hidden on that finger's release or cancel", () => {
+  const t = game();
+  t.fire("pointerdown", FINGER);
+  shows(t.tip, t.tempo, "finger down");
+  t.tempo.value = 64; t.tip.textContent = "stale"; t.tempo.oninput();
+  assert.strictEqual(t.tip.textContent, "64", "follows the native drag");
+  t.fireWin("pointerup", MOUSE);
+  shows(t.tip, t.tempo, "another pointer's release leaves it");
+  t.fireWin("pointerup", FINGER);
+  assert.strictEqual(t.tip.hidden, true, "lifted");
+  t.fire("pointerdown", FINGER); t.fireWin("pointercancel", FINGER);
+  assert.strictEqual(t.tip.hidden, true, "cancelled");
+  t.fire("pointerdown", FINGER); t.fire("touchstart"); t.fireWin("pointerup", FINGER);
+  shows(t.tip, t.tempo, "both APIs: up in one, still down in the other");
+  t.fire("touchend");
+  assert.strictEqual(t.tip.hidden, true, "up in both: hidden");
+});
+
+// GPT's PR review, round 1, High 1: a finger must not leave the keyboard's or a hover's number behind.
+test("a finger on a keyboard-focused slider leaves nothing on screen after it lifts; the next arrow brings it back", async () => {
+  const fingers = [                                          // Touch Events, Pointer Events, or both, as browsers send them
+    [t => t.fire("touchstart"), t => t.fire("touchend")],
+    [t => t.fire("pointerdown", FINGER), t => t.fireWin("pointerup", FINGER)],
+    [t => { t.fire("pointerdown", FINGER); t.fire("touchstart"); }, t => { t.fireWin("pointerup", FINGER); t.fire("touchend"); }],
+  ];
+  for (const [down, up] of fingers) {
+    {
+      const t = game();
+      t.fire("keydown", { key: "ArrowRight" });
+      shows(t.tip, t.tempo, "precondition: the arrow key's number");
+      down(t);
+      t.tempo.value = 90; t.tempo.oninput();
+      assert.strictEqual(t.tip.textContent, "90", "follows the finger");
+      up(t);
+      assert.strictEqual(t.tip.hidden, true, "lifted: hidden, though focus never moved");
+      await wait(t.g.TIP_PAUSE_MS + PAUSE_SLACK);
+      assert.strictEqual(t.tip.hidden, true, "and still hidden after the hover pause");
+      t.fire("keydown", { key: "ArrowLeft" });
+      shows(t.tip, t.tempo, "the next arrow shows it again");
+    }
+  }
+  const t = game();                                          // a hybrid device: a mouse hover pending at the touch
+  t.fire("pointerenter", MOUSE);
+  t.fire("touchstart"); t.fire("touchend");
+  await wait(t.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  assert.strictEqual(t.tip.hidden, true, "the touch cancelled the pending hover");
 });
 
 test("keyboard: Tab onto the slider or an arrow key shows the number; a click's focus does not; blur hides it", () => {
@@ -162,6 +255,29 @@ test("the slider announces its own number: the tip is aria-hidden and outside th
   assert.doesNotMatch(label, /tempoTip/, "inside the label it would join the slider's accessible name");
   assert.match(label, /<input type="range" id="tempo"/, "a native range: a screen reader reads its value");
   assert.doesNotMatch(label, /aria-valuetext/, "no second copy of the number for a screen reader either");
+});
+
+// GPT's PR review, round 1, Medium 5: the tip must not paint over a card or an overlay.
+test("the tip paints over the toolbar band but under every toast, card and overlay", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const z = sel => {
+    const m = html.match(new RegExp("(?:^|[\\s}])" + sel.replace(/[.#]/g, "\\$&") + "\\{[^}]*z-index:(\\d+)", "m"));
+    assert.ok(m, sel + " has a z-index"); return +m[1];
+  };
+  const tip = z("#tempoTip");
+  assert.ok(tip > z("#topband") && tip > z("#sidetools"), "above the band it sits in");
+  for (const sel of [".confetti", ".toast", ".overlay", "#cardoverlay"]) assert.ok(tip < z(sel), "under " + sel);
+});
+
+// GPT's PR review, round 1, Medium 6: a focus or a press during loading must not reach the tip's handlers.
+test("every event the tip listens for on the slider is held back by the load gate", () => {
+  const { g, tempo } = game();
+  const gated = new Set(g.LOAD_GATE_EVENTS);
+  for (const type of Object.keys(tempo.__listeners)) {
+    if (type === "blur") continue;                          // not input (load-gate.test.mjs's NOT_INPUT), and it only ever hides the tip
+    assert.ok(gated.has(type), type + " is gated");
+  }
+  assert.ok(gated.has("focus"), "focus among them: Tab still moves focus during loading, but no handler hears it");
 });
 
 // ---- every way the tempo moves without the player touching the slider ----

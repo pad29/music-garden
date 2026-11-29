@@ -397,33 +397,50 @@ tempoEl.oninput=()=>{ tempoOnLoan=null; Transport.retime(); drawTempoTip(); };  
 // (after the note tip's pause), while it is dragged, while a finger is on it (touch has no hover: owner,
 // 2026-11-29), and while the keyboard is on it. aria-hidden in the page: the slider announces its own value.
 const tempoTipEl=document.getElementById("tempoTip");
-const tempoTip={ hover:false, drag:false, touch:false, key:false, timer:null };
-function drawTempoTip(){ const t=tempoTip;
-  if(!(t.hover||t.drag||t.touch||t.key)){ tempoTipEl.hidden=true; return; }
-  const b=tempoEl.getBoundingClientRect(), lo=+tempoEl.min, hi=+tempoEl.max, THUMB=16;   // ~ the native thumb's width
+// drag: the pointerId of the primary-button mouse or pen press that began a drag (null: none). A finger is seen
+// through Pointer Events (touchP, its pointerId) or Touch Events (touchT), or both: a browser may send either.
+const tempoTip={ hover:false, drag:null, touchP:null, touchT:false, key:false, timer:null, raf:0 };
+const tempoTipOn=()=>{ const t=tempoTip; return t.hover || t.drag!==null || t.touchP!==null || t.touchT || t.key; };
+function placeTempoTip(){ const b=tempoEl.getBoundingClientRect(), lo=+tempoEl.min, hi=+tempoEl.max, THUMB=16;   // ~ the native thumb
   const at=hi>lo ? (+tempoEl.value-lo)/(hi-lo) : 0;
+  tempoTipEl.style.left=(b.left+THUMB/2+at*(b.width-THUMB))+"px"; tempoTipEl.style.top=(b.top-6)+"px"; }   // over the thumb
+function drawTempoTip(){
+  if(!tempoTipOn()){ tempoTipEl.hidden=true; return; }
   tempoTipEl.textContent=tempoEl.value;                                         // the number alone (owner, 2026-11-29)
-  tempoTipEl.style.left=(b.left+THUMB/2+at*(b.width-THUMB))+"px"; tempoTipEl.style.top=(b.top-6)+"px";   // over the thumb
-  tempoTipEl.hidden=false; }
+  placeTempoTip(); tempoTipEl.hidden=false;
+  // The row can still move in this same task — a song load sets the tempo, then reveals Pick-up beside it — so
+  // measure once more after it has (one frame, never a loop).
+  if(!tempoTip.raf) tempoTip.raf=requestAnimationFrame(()=>{ tempoTip.raf=0; if(tempoTipOn()) placeTempoTip(); }); }
 (()=>{ let o=tempoEl, d; while(o && !(d=Object.getOwnPropertyDescriptor(o,"value"))) o=Object.getPrototypeOf(o);
   if(!d || !d.set) return;                                                      // wrap the inherited setter, keep its clamping
   Object.defineProperty(tempoEl,"value",{ configurable:true, enumerable:d.enumerable,
     get(){ return d.get.call(this); }, set(v){ d.set.call(this,v); drawTempoTip(); } }); })();
-const notTouch=e=>e.pointerType!=="touch";   // a tap's compatibility events must never start a hover tip on a phone
-tempoEl.addEventListener("pointerenter",e=>{ if(!notTouch(e)) return; clearTimeout(tempoTip.timer);
-  tempoTip.timer=setTimeout(()=>{ tempoTip.timer=null; tempoTip.hover=true; drawTempoTip(); }, TIP_PAUSE_MS); });
-tempoEl.addEventListener("pointerleave",e=>{ if(!notTouch(e)) return; clearTimeout(tempoTip.timer); tempoTip.timer=null;
-  tempoTip.hover=false; drawTempoTip(); });
-tempoEl.addEventListener("pointerdown",e=>{ if(notTouch(e)){ tempoTip.drag=true; drawTempoTip(); } });   // a press shows it at once
-const endTempoDrag=()=>{ if(tempoTip.drag){ tempoTip.drag=false; drawTempoTip(); } };   // released anywhere, even off the slider
-addEventListener("pointerup",endTempoDrag); addEventListener("pointercancel",endTempoDrag);
-tempoEl.addEventListener("touchstart",()=>{ tempoTip.touch=true; drawTempoTip(); },{passive:true});
-const endTempoTouch=()=>{ tempoTip.touch=false; drawTempoTip(); };   // a lifted finger hides it: nothing left stuck on a phone
+function stopTempoHover(){ clearTimeout(tempoTip.timer); tempoTip.timer=null; tempoTip.hover=false; }
+// A finger takes over the slider: no hover, mouse drag or keyboard state may outlive its lift (the next arrow key
+// brings the keyboard's number back).
+function fingerOnTempo(){ stopTempoHover(); tempoTip.drag=null; tempoTip.key=false; }
+tempoEl.addEventListener("pointerenter",e=>{ if(e.pointerType==="touch") return;   // a tap's own events never start a hover
+  clearTimeout(tempoTip.timer); tempoTip.timer=setTimeout(()=>{ tempoTip.timer=null; tempoTip.hover=true; drawTempoTip(); }, TIP_PAUSE_MS); });
+tempoEl.addEventListener("pointerleave",e=>{ if(e.pointerType==="touch") return; stopTempoHover(); drawTempoTip(); });
+tempoEl.addEventListener("pointerdown",e=>{
+  if(e.pointerType==="touch"){ fingerOnTempo(); tempoTip.touchP=e.pointerId; }
+  else if(e.button===0) tempoTip.drag=e.pointerId;                              // a press shows it at once
+  drawTempoTip(); });
+const endTempoPointer=e=>{ const t=tempoTip;   // that pointer's release, wherever it lands (another pointer's is not)
+  if(e.pointerId===t.drag) t.drag=null; if(e.pointerId===t.touchP) t.touchP=null; drawTempoTip(); };
+addEventListener("pointerup",endTempoPointer); addEventListener("pointercancel",endTempoPointer);
+tempoEl.addEventListener("lostpointercapture",e=>{ if(e.pointerId===tempoTip.drag){ tempoTip.drag=null; drawTempoTip(); } });
+tempoEl.addEventListener("touchstart",()=>{ fingerOnTempo(); tempoTip.touchT=true; drawTempoTip(); },{passive:true});
+const endTempoTouch=()=>{ tempoTip.touchT=false; drawTempoTip(); };   // a lifted finger hides it: nothing left stuck on a phone
 tempoEl.addEventListener("touchend",endTempoTouch); tempoEl.addEventListener("touchcancel",endTempoTouch);
 tempoEl.addEventListener("focus",()=>{ let kb=false; try{ kb=tempoEl.matches(":focus-visible"); }catch(e){}   // Tab, not a click
   if(kb){ tempoTip.key=true; drawTempoTip(); } });
 tempoEl.addEventListener("keydown",e=>{ if(/^(Arrow|Page)|^(Home|End)$/.test(e.key)){ tempoTip.key=true; drawTempoTip(); } });
 tempoEl.addEventListener("blur",()=>{ tempoTip.key=false; drawTempoTip(); });
+// The window losing focus or the page hiding can swallow a release: nothing survives either.
+const dropTempoTip=()=>{ stopTempoHover(); Object.assign(tempoTip,{ drag:null, touchP:null, touchT:false, key:false }); drawTempoTip(); };
+addEventListener("blur",dropTempoTip);
+document.addEventListener("visibilitychange",()=>{ if(document.hidden) dropTempoTip(); });
 addEventListener("scroll",drawTempoTip); addEventListener("resize",drawTempoTip);   // fixed-position: follow the slider
 tempoEl.onchange=()=>{ saveUserSettings(); questCommitSetting("tempo"); };   // "change", not "input": a deliberate set, not a drag
 instrEl.onchange=()=>{ if(SAMPLED[instrEl.value]) loadSamples(instrEl.value); saveUserSettings(); questCommitSetting("voice"); };

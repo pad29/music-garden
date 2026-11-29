@@ -15,7 +15,7 @@
 // ignored here.
 // Every kind of player input the game listens for (tests/load-gate.test.mjs fails if a new one is wired unlisted).
 const LOAD_GATE_EVENTS=["pointerdown","pointermove","pointerup","pointercancel","lostpointercapture","pointerenter","pointerleave","mousedown","mouseup",
-  "mouseover","mouseleave","click","touchstart","touchmove","touchend","touchcancel","keydown","keyup","input","change"];
+  "mouseover","mouseleave","click","touchstart","touchmove","touchend","touchcancel","keydown","keyup","focus","input","change"];
 let gameScriptFailed=false, gameScriptsChecked=false, loadGateOpen=false;
 function loadGateSwallow(e){ e.stopImmediatePropagation(); }
 for(const t of LOAD_GATE_EVENTS) window.addEventListener(t, loadGateSwallow, {capture:true, passive:true});
