@@ -124,6 +124,7 @@ test("TUN-8: a metered song at 1,799 and 1,800 encoded characters shares as a li
   assert.equal(requests[0].body.song.time.meter, "3/4", "with its meter");
   assert.equal(requests[0].body.song.time.origin, 2, "and its pickup");
   assert.equal(bare(requests[0].body.song), bare(over()), "and the whole song, every note");
+  assert.equal(requests[0].body.song.v, 3, "as a v3 song the API accepts");
   assert.deepEqual(copied, [GAME + "#song=cloud-1"], "and the player gets its #song= link, back to the game");
   assert.deepEqual(toasts, ["☁️ Saving to the cloud…", "🔗 Link copied — paste it to a friend!"]);
   // Last, as for the links above: the game's own encoding of the song past the limit is the documented one.
@@ -137,7 +138,7 @@ test("TUN-8: a metered song at 1,799 and 1,800 encoded characters shares as a li
 async function slowLink() {
   const undoBtn = {}, toasts = [], statuses = [], clears = [], asked = [];
   let send = null;
-  const g = loadGame({ fresh: true, elements: { undoBtn }, setup: w => {
+  const g = loadGame({ fresh: true, elements: { undoBtn, instr: instrSelect() }, setup: w => {
     atGame(w, "#song=slow1", []);
     w.fetch = (url, opts = {}) => {   // the cloud API's GET /songs/slow1, recorded, answered when the test says
       asked.push([String(url), opts.method || "GET"]);
@@ -150,10 +151,11 @@ async function slowLink() {
   await ticks();
   assert.equal(g.isStudioScope(), true, "fixture: the link opened the Studio at once");
   assert.deepEqual(asked, [[API + "/songs/slow1", "GET"]], "fixture: the song is being fetched, once, from the cloud API");
-  // A friend's 6/8 song, so a landing would bring bars and notes neither the level nor the Studio has.
-  const song = { v: 3, meta: { title: "Jig", created: 1, updated: 1, author: null }, palette: "pentatonic",
+  // A friend's 6/8 kalimba song on the diatonic palette, so any part of it landing — bars, notes, the voice,
+  // or the palette, which clears the field as it switches — changes what is on screen (GPT's round 3).
+  const song = { v: 3, meta: { title: "Jig", created: 1, updated: 1, author: null }, palette: "diatonic",
     time: { cols: 24, tempo: 120, groove: 0, meter: "6/8", origin: 0 },
-    tracks: [{ kind: "melody", voice: "", notes: [{ p: 81, c: 0, len: 1 }, { p: 79, c: 3, len: 1 }, { p: 76, c: 6, len: 2 }] },
+    tracks: [{ kind: "melody", voice: "kalimba", notes: [{ p: 81, c: 0, len: 1 }, { p: 79, c: 3, len: 1 }, { p: 76, c: 6, len: 2 }] },
       { kind: "drums", hits: [{ lane: 0, c: 0 }] }] };
   return { g, undoBtn, toasts, statuses, clears, asked,
     answer: async (status = 200) => { send(status === 200 ? reply(200, { id: "slow1", song }) : reply(status, { message: "Service Unavailable" }));
@@ -178,10 +180,12 @@ function untouched(b, was, what) {
 // back to is overwritten; both checks removed — the song lands in the level; renderLevel no longer bumping the
 // token — the Studio the player walked back to is overwritten; the token read before the link's own Studio entry
 // — the control's song never lands; a guard that only spares an edited level, a guard skipped for a failed
-// answer, a second request after the song lands (GPT's PR review, round 2). The last order is the control:
+// answer, a second request after the song lands (GPT's PR review, round 2); a guard that spares only an edited
+// Studio, and the song's palette or voice applied before the guard (round 3). The last order is the control:
 // without it, a fixture whose answer never landed anywhere would pass the others.
 test("TUN-8: a slow #song= answer never lands in a level the player walked into, nor in a Studio they walked back to", async () => {
-  // The player walks into the first package while the song is in flight, and edits the level.
+  // The player walks into the first package while the song is in flight, and edits the level. (Its palette and
+  // voice are in the snapshot `untouched` compares: the late song's diatonic kalimba would change both.)
   const a = await slowLink();
   a.g.openPkg("intro", 0); a.edit();
   assert.equal(a.g.isPackageScope(), true, "fixture: in the level");
@@ -216,6 +220,15 @@ test("TUN-8: a slow #song= answer never lands in a level the player walked into,
   await b.answer();
   assert.equal(b.g.isStudioScope(), true);
   untouched(b, ownSong, "the Studio walked back to");
+
+  // The same walk, and back in the Studio the player only looks: a fresh Studio, nothing to undo.
+  const back = await slowLink();
+  back.g.openPkg("intro", 0); back.g.openStudio();
+  assert.equal(back.g.isStudioScope(), true, "fixture: back in the Studio");
+  const fresh = before(back);
+  assert.equal(fresh.undo, true, "fixture: nothing to undo");
+  await back.answer();
+  untouched(back, fresh, "a fresh Studio walked back to");
 
   // Control: the player waits in the Studio the link opened, and the song lands there, bars and all.
   const c = await slowLink();

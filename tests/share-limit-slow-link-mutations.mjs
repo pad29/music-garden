@@ -55,6 +55,13 @@ const faults = [
   [SLOW, "if(tok!==songLoadToken || !isStudioScope()) return;", "if(res && (tok!==songLoadToken || !isStudioScope())) return;"],
   // …and a second request once the song has landed
   [SLOW, 'journalClear();   // the async load', 'journalClear(); cloudSongGet(id);   // the async load'],
+  // GPT's PR review, round 3: a guard that spares only an edited Studio
+  [SLOW, "if(tok!==songLoadToken || !isStudioScope()) return;", "if(!isStudioScope() || journal.length) return;"],
+  // …and part of the late song applied before the guard: its palette, or its voice
+  [SLOW, "cloudSongGet(id).then(res=>{", "cloudSongGet(id).then(res=>{ if(res&&res.song) setPalette(res.song.palette);"],
+  [SLOW, "cloudSongGet(id).then(res=>{", "cloudSongGet(id).then(res=>{ if(res&&res.song&&res.song.tracks[0].voice) setVoice(res.song.tracks[0].voice);"],
+  // …and an upload the API would reject: the song without its version
+  [SHARE, 'body:JSON.stringify({song,title,visibility:visibility||"unlisted"})', 'body:JSON.stringify({song:{palette:song.palette,time:song.time,tracks:song.tracks},title,visibility:visibility||"unlisted"})'],
 ];
 function run(name, patches = []) {
   let candidate = scripts;
@@ -67,7 +74,7 @@ function run(name, patches = []) {
   const result = spawnSync(process.execPath, ["--import", "./tests/helpers/questsetup-mutation-hook.mjs",
     "--test", "--test-reporter=tap", "--test-name-pattern=" + pattern,
     "tests/share-limit-slow-link.test.mjs"], {
-    cwd: root, encoding: "utf8", timeout: 30000,
+    cwd: root, encoding: "utf8", timeout: 60000,   // the slow test boots six games
     env: { ...process.env, QUEST_SETUP_MUTATIONS: JSON.stringify(patches) },
   });
   assert.ifError(result.error);

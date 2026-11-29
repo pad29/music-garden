@@ -160,3 +160,51 @@ I ran the focused tests, the audit and the additional in-memory probes on Node 2
 
 Audit after round 2: **21 faults caught across 2 green tests** (was 14). Nothing declined. No round 3 run
 yet: only Medium and Low again, and the fixes do just what GPT asked.
+
+## PR review — round 3 (`gpt-6.2-astra`, through `ask.sh`), on `0dc6a0b`
+
+Asked for by the coordinator under the owner's delegation, with its two questions: is any fault on the two
+ticketed paths left, material or a refinement; and is the PR acceptable to merge as tests-only work. The call
+took two hours (17:16–19:16). **Verdict: CHANGES REQUESTED** — two Medium (material), one Low (refinement);
+merge as tests-only: "NO" until the two Mediums are fixed.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**CHANGES REQUESTED** on `0dc6a0b43d10a15286c39d8eeed12e85bd8c486d`.
+
+**(1) Remaining faults.** Four independent game-code mutations passed both focused tests. Three are **MATERIAL** to the slow-link behavior. A stale response can overwrite a Studio the player returned to without editing, change the instrument in a level, or change its palette and clear the player’s melody. The fourth is a **FURTHER REFINEMENT** for the share test. Its upload stub accepts a song missing `v`, but two existing backend tests catch that regression. I found no material gap in the 1,799 / 1,800 / 1,802 cutoff or the fitting song’s meter and origin round trip.
+
+**(2) Acceptable to merge as tests-only work? NO.** I would require two changes to the slow-link test: exercise a clean return to the Studio, and give the late song a voice and palette that would visibly change the destination level. The PR changes no game files.
+
+### Findings
+
+1. **Medium · MATERIAL — A clean return to the Studio can accept the stale song.** The return-to-Studio case always makes an edit. I replaced the token/scope guard with `if (!isStudioScope() || journal.length) return;`. Both tests passed. In the same run setup, removing only `b.edit()` made the unchanged-game baseline pass and the mutant fail: the friend’s 6/8 song replaced the fresh Studio. Keep the edited case and add the clean return. [tests/share-limit-slow-link.test.mjs:213](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:213>)
+
+2. **Medium · MATERIAL — Part of the stale song can land in the level before the guard runs.** The response uses the level’s pentatonic palette and an empty voice, and the slow fixture’s instrument selector does not retain writes. I independently applied the response’s palette and its nonempty voice before the guard. Both mutants passed both tests. Changing the response to diatonic exposed the first mutant: switching palettes clears the edited melody. Giving it a kalimba voice and using the existing stateful selector exposed the second: the level’s instrument changed. Each stronger fixture passed against the unchanged game and failed the corresponding mutant at the existing song-snapshot assertion. Use both distinguishing values in the slow fixture. [tests/share-limit-slow-link.test.mjs:140](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:140>) · [Response fixture:154](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:154>)
+
+3. **Low · FURTHER REFINEMENT — The upload stub can issue a link for a song the API rejects.** I changed the Share path to upload only `palette`, `time` and `tracks`. Both focused tests passed and the stub issued `cloud-1`. The backend validator rejected that exact body with `why: "v"`, and two existing backend-handler tests failed under the mutation. An optional local improvement is to validate the posted song before returning the fake ID. Existing coverage makes this unnecessary for merge. [tests/share-limit-slow-link.test.mjs:71](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/tests/share-limit-slow-link.test.mjs:71>) · [backend/src/validate.mjs:89](<C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-70/backend/src/validate.mjs:89>)
+
+### MISSING TESTS
+
+- **Clean Studio return.** Hold the GET, enter `intro`, return to the Studio, make no edit, then release the valid response. Require the same Studio song, empty Undo and no new status or toast. This catches the scope-plus-edit-history guard.
+- **Late song with a different palette and voice.** Enter `intro` and plant a note while the GET is pending. Return a diatonic kalimba song with a stateful instrument selector installed. Require the original palette, planted note and level voice after release. This catches both pre-guard mutations independently and can strengthen the existing edited-level case.
+
+I ran both focused tests and the probes through the repository’s in-memory hook on Node 24.15.0. The declared audit timed out once and passed **21/21** on rerun. I made no edits and did not run the full suite.
+
+</details>
+
+### My answers
+
+1. **Medium — a clean return to the Studio.** Agreed: walking into a level and back into the Studio, with no
+   edit, is added beside the edited return. `if(!isStudioScope() || journal.length) return;` is in the audit,
+   caught.
+2. **Medium — part of the late song landing before the guard.** Agreed: the late song is a diatonic kalimba
+   song, and the slow-link games have the select that keeps its value, so a palette switch (which clears the
+   field) or a voice change shows in the snapshot every stale case compares. Both of GPT's pre-guard faults
+   are in the audit, caught; the control still lands the song.
+3. **Low — the upload stub accepts a song without `v`.** Agreed, though GPT says the backend tests already
+   catch it: one assertion, `v === 3`, and the fault in the audit, caught.
+- **Missing tests:** both added, as above. The audit's per-test timeout is raised to 60 s, since GPT saw one
+  run time out and the slow test now boots six games.
+
+Audit after round 3: **25 faults caught across 2 green tests** (was 21). Nothing declined.

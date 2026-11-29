@@ -627,13 +627,15 @@ cloud API with its meter and comes back as `#song=cloud-1`, uploaded with the pl
 link. `#instr` is a select that keeps its value: the harness's stub reads back `""`, which for these guitar
 fixtures makes the payload eight characters shorter than the Studio's (other voices differ). A **slow
 `#song=` answer**, held open by a per-test `fetch` that answers only `GET <API>/songs/slow1`: it does not land
-in a level the player walked into (edited or only looked at), nor in a Studio they walked back to, and adds
-no status or toast there, a late 503 included; the control lands when the player waits, from that one request.
-The audit re-runs each against 21 in-memory faults (slot 8 dropped, dropped only for a voiced melody, or its
+in a level the player walked into, nor in a Studio they walked back to — edited or only looked at — and adds
+no status or toast there, a late 503 included; the late song is a diatonic kalimba song, so its palette or
+voice landing ahead of the guard would show too. The control lands when the player waits, from that one
+request. The audit re-runs each against 25 in-memory faults (slot 8 dropped, dropped only for a voiced melody, or its
 origin lost; `<` or `===` for `<=`; `SHARE_MAX` moved; `unpackSong` ignoring slot 8; a broken `#song=` fragment;
 a signed-in fitting song uploaded; an upload without the token or the notes; a padding character kept; the
 token check or the whole guard removed, or replaced by one that spares only an edited level or skips failed
-answers; `renderLevel` not bumping the token; the token read before the Studio opens; a stale answer that
+answers or spares only an edited Studio; the song's palette or voice applied before the guard; an upload
+without the song's version; `renderLevel` not bumping the token; the token read before the Studio opens; a stale answer that
 still toasts; the song asked for at the wrong place, or asked for twice) and requires an assertion failure,
 not a crash. Not audited: removing only the
 `isStudioScope()` half of the guard survives, since every level entry these tests drive also bumps the token.
