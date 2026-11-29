@@ -33,14 +33,18 @@
 # it only once the holder is gone from `ao session ls` and `ao review ls <holder>` shows none of its
 # review runs still going: a run can outlive the session that asked for it. The command releases the
 # lock as its holder (`AO_SESSION_ID=<holder> … release`), so if the lock has changed hands since it was
-# printed, it refuses. Only a lock no session can release as its holder — one whose claim names no one,
-# or names an ID this script refuses — gets `rm -rf`, to run once no lock command or GPT job is running.
+# printed, it refuses. It is the only command the script ever prints: a lock no session can release as
+# its holder — one whose claim names no one, or names an ID this script refuses — gets its path and what
+# to check before deleting it by hand, once no lock command or GPT job is running; never a command.
 set -u
 umask 022
 lock="${GPT_LOCK_DIR:-$HOME/.music-garden-gpt-lock}"
 given="$lock"
 self="$0"
 path_error() { echo "error: $1" >&2; exit 1; }
+# The path as given, before any conversion (cygpath folds a .. away), with \ read as / too.
+g="${given//\\//}"
+case "/$g/" in */./*|*/../*) path_error "GPT_LOCK_DIR \"$given\" has a . or .. part: not a lock path" ;; esac
 # Every conversion is checked: a path that silently became empty would become the current directory.
 if command -v cygpath >/dev/null 2>&1; then                         # Git Bash: C:\x → /c/x
   lock=$(cygpath -u -- "$lock") && [ -n "$lock" ] || path_error "could not convert the lock path \"$given\""
@@ -177,24 +181,24 @@ lockop() {
 
 # After the result: a guard this command could not remove stops this session's next lock commands.
 warn_guardleft() {   # warn_guardleft <what this command did>
-  [ -z "$guardleft" ] || echo "warning: $1, but could not delete this command's guard ($guardleft); this session's next lock commands stop until it is deleted: rm -f $(shq "$guard")" >&2
+  [ -z "$guardleft" ] || echo "warning: $1, but could not delete this command's guard ($guardleft); this session's next lock commands stop until that file is deleted by hand: $(shq "$guard")" >&2
 }
 
-# How to clear a stuck lock by hand, for status and busy messages. A named holder's lock is cleared by
-# releasing it as that holder: that removes only a claim that is still the holder's own, never a successor's
-# that took the lock after this message was printed. A lock with no complete claim names no one, so it
-# can only be removed outright — once no lock command runs anywhere.
+# How to clear a stuck lock by hand, for status and busy messages. The only command ever printed is a
+# release as the named holder: it removes only a claim that is still that holder's own, never a successor's
+# that took the lock after this message was printed. A lock no session can release by name — no complete
+# claim, or a claim by an ID this script refuses — gets no command at all: its path, and what to check.
 how_to_clear() {
   local h="$1"
   case "$h" in
-    "") echo "  stuck? once no session is running a gpt-lock command or a GPT job, clear it:" ;;
-    [!a-z0-9]*|*[!a-z0-9._-]*)   # an old-format claim by an ID this script refuses: it cannot release as it
-      echo "  stuck? no session can release as $h; once no session is running a gpt-lock command or a GPT job, clear it:" ;;
+    ""|[!a-z0-9]*|*[!a-z0-9._-]*)
+      echo "  stuck? no session can release this lock by name${h:+ (it names $h, which no session can release as)}."
+      echo "  Once no session is running a gpt-lock command or a GPT job, check by hand that this path is a GPT lock"
+      echo "  — a one-line claim file, or an old-format directory holding only an owner file — and delete it:"
+      echo "  path: $(shq "$lock")" ;;
     *) echo "  stuck? once $h is gone from \`ao session ls\` and \`ao review ls $h\` shows no run still going, clear it:"
-       echo "  GPT_LOCK_DIR=$(shq "$lock") AO_SESSION_ID=$h bash $(shq "$self") release"
-       return ;;
+       echo "  GPT_LOCK_DIR=$(shq "$lock") AO_SESSION_ID=$h bash $(shq "$self") release" ;;
   esac
-  echo "  rm -rf $(shq "$lock")"
 }
 
 # held <prefix> <res> <detail>: the busy or status lines for a lock read found, both from that one read.
@@ -218,7 +222,7 @@ lock_error() {   # lock_error "<step> <code>[<TAB><empty private directory left 
   [ -z "$left" ] || echo "warning: could not delete $left, which holds nothing" >&2
 }
 guarded_error() {
-  echo "error: another gpt-lock command of $me is running; if none is, delete its guard: rm -f $(shq "$guard")" >&2
+  echo "error: another gpt-lock command of $me is running; if none is, delete its guard file by hand: $(shq "$guard")" >&2
 }
 
 # displayName <id>: the session's AO name, or nothing if ao can't say.

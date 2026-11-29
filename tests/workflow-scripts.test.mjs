@@ -212,7 +212,10 @@ test("gpt-lock: release gives it back, renames restore, and only the holder may 
 // A lock left by a session that died holding it, as its acquire wrote it.
 const deadLock = (sb, holder) => writeFileSync(lockFile(sb), `${holder} 2026-11-11T00:00:00Z\n`);
 // The hand-clear line: a release as the named holder, or (no holder named) removing the lock outright.
-const clearCommand = out => (out.match(/^ {2}(GPT_LOCK_DIR='.*' AO_SESSION_ID=[a-z0-9._-]+ bash '.*' release|rm -rf '.*')$/m) || [])[1];
+const clearCommand = out => (out.match(/^ {2}(GPT_LOCK_DIR='.*' AO_SESSION_ID=[a-z0-9._-]+ bash '.*' release)$/m) || [])[1];
+// A lock no session can release by name gets no command, only its path and what to check (owner, D11-A).
+const pathLine = out => (out.match(/^ {2}path: '(.*)'$/m) || [])[1];
+const noRemoval = /\brm -|\brmdir\b|\bdel\b/;
 // Run a printed hand-clear line as the owner would, with the fakes first on PATH.
 const runClear = (sb, cmd) => spawnSync(bash, ["-c", PRELUDE + cmd], { env: sb.env, encoding: "utf8" });
 
@@ -249,7 +252,7 @@ test("gpt-lock: a lock whose claim is not whole reads as held, never free, is no
   try {
     sb.sessions(["music-garden-6", "music-garden-7"]);
     writeFileSync(lockFile(sb), "");                                  // made by hand, or by a writer cut off
-    assert.match(lock(sb, "music-garden-6", "status").out, /^held by a session still writing its claim\n  stuck\? once no session is running a gpt-lock command/);
+    assert.match(lock(sb, "music-garden-6", "status").out, /^held by a session still writing its claim\n  stuck\? no session can release this lock by name\.\n/);
     const busy = lock(sb, "music-garden-6", "acquire");
     assert.strictEqual(busy.code, 75, busy.out);
     assert.match(busy.out, /^busy: held by a session still writing its claim\n/);
@@ -270,7 +273,7 @@ test("gpt-lock: a claim cut short names nobody — never \"already yours\", neve
       writeFileSync(lockFile(sb), partial);
       const a = lock(sb, reader, "acquire");
       assert.strictEqual(a.code, 75, `${JSON.stringify(partial)}: ${a.out}`);
-      assert.match(a.out, /^busy: held by a session still writing its claim\n  stuck\? once no session is running a gpt-lock command or a GPT job, clear it:\n  rm -rf '/);
+      assert.match(a.out, /^busy: held by a session still writing its claim\n  stuck\? no session can release this lock by name\.\n/);
       assert.strictEqual(lock(sb, reader, "release").code, 1, partial);
       assert.match(lock(sb, reader, "status").out, /^held by a session still writing its claim\n/);
       assert.strictEqual(claimOf(sb), partial, "left as it was");
@@ -403,7 +406,7 @@ test("gpt-lock: while a command of the same session holds its guard, release, ac
     for (const cmd of ["release", "acquire", "wait"]) {
       const r = lock(sb, "music-garden-6", cmd);
       assert.strictEqual(r.code, 1, `${cmd}: ${r.out}`);
-      assert.match(r.out, /^error: another gpt-lock command of music-garden-6 is running; if none is, delete its guard: rm -f '.*\.cmd\.music-garden-6'$/);
+      assert.match(r.out, /^error: another gpt-lock command of music-garden-6 is running; if none is, delete its guard file by hand: '.*\.cmd\.music-garden-6'$/);
       assert.strictEqual(claimOf(sb), claim, `${cmd} left the claim as it was`);
       assert.ok(existsSync(guardOf(sb, "music-garden-6")), `${cmd} left the other command's guard alone`);
     }
@@ -582,11 +585,13 @@ test("gpt-lock: a hand-clear line printed for one holder, run after another took
     assert.strictEqual(r.stdout.trim(), "not yours: held by music-garden-9");
     assert.strictEqual(claimOf(sb), claim, "9's claim, byte for byte");
     assert.strictEqual(lock(sb, "music-garden-11", "acquire").code, 75);
-    // a lock with no complete claim names no one: its line removes it outright
+    // a lock with no complete claim names no one: no command at all, only its path and what to check
     rmSync(lockFile(sb)); writeFileSync(lockFile(sb), "");
-    const anon = clearCommand(lock(sb, "music-garden-6", "status").out);
-    assert.match(anon, /^rm -rf '.*'$/);
-    assert.strictEqual(runClear(sb, anon).status, 0);
+    const anon = lock(sb, "music-garden-6", "status").out;
+    assert.strictEqual(clearCommand(anon), undefined, anon);
+    assert.doesNotMatch(anon, noRemoval);
+    assert.strictEqual(pathLine(anon), posix(lockFile(sb)));
+    rmSync(lockFile(sb));                                             // the owner deletes it by hand
     assert.strictEqual(lock(sb, "music-garden-6", "status").out, "free");
   } finally { sb.cleanup(); }
 });
@@ -677,38 +682,118 @@ test("gpt-lock: a hand-clear line printed by a script run by its bare name works
 });
 
 // PR review round 2 (Medium): an old-format claim by an ID this script refuses cannot be released as
-// that ID, so its line is the outright removal, under the drain condition — and it works.
-test("gpt-lock: a legacy claim by an ID no session can release as gets the drain line, which clears it", { skip }, () => {
+// that ID, so it gets its path and what to check, under the drain condition — and no command.
+test("gpt-lock: a legacy claim by an ID no session can release as gets its path and what to check, and no command", { skip }, () => {
   const sb = sandbox();
   try {
     sb.sessions(["music-garden-6"]);
     mkdirSync(lockFile(sb));
     writeFileSync(join(lockFile(sb), "owner"), "Music-Garden-3 2026-11-11T00:00:00Z\n");
     const st = lock(sb, "music-garden-6", "status");
-    assert.match(st.out, /^held by Music-Garden-3 2026-11-11T00:00:00Z\n  stuck\? no session can release as Music-Garden-3; once no session is running a gpt-lock command or a GPT job, clear it:\n  rm -rf '.*'$/);
-    assert.strictEqual(runClear(sb, clearCommand(st.out)).status, 0);
+    assert.match(st.out, /^held by Music-Garden-3 2026-11-11T00:00:00Z\n  stuck\? no session can release this lock by name \(it names Music-Garden-3, which no session can release as\)\.\n  Once no session is running a gpt-lock command or a GPT job, check by hand that this path is a GPT lock\n  — a one-line claim file, or an old-format directory holding only an owner file — and delete it:\n  path: '.*'$/);
+    assert.doesNotMatch(st.out, noRemoval);
+    assert.strictEqual(clearCommand(st.out), undefined);
+    assert.strictEqual(pathLine(st.out), posix(lockFile(sb)));
+    rmSync(lockFile(sb), { recursive: true });                        // the owner deletes it by hand
     assert.strictEqual(lock(sb, "music-garden-6", "status").out, "free");
   } finally { sb.cleanup(); }
 });
 
-// PR review rounds 2 and 3 (Medium): a root is never a lock path — refused before any lock I/O, so no
-// command and no hand-clear line ever names it; by the host's own path rules, so /x on Linux is a path.
-// Only `status` runs on these: it reads and never writes, so even a regression could not touch a root.
-test("gpt-lock: a GPT_LOCK_DIR that is a root, or has a . or .. part, is refused before anything else", { skip }, () => {
+// Every fs call of the lock's Node program throws ESTUB and is logged (to $FAKE_STATE/stub.log): a path
+// test then knows whether the script got as far as lock I/O, and can never touch the real path.
+function stubFs(sb) {
+  const preload = join(sb.dir, "stubfs.cjs");
+  writeFileSync(preload, `
+const fs = require("fs"), path = require("path"), append = fs.appendFileSync;
+if (["acquire", "release", "read"].includes(process.argv[1]))
+  for (const fn of ["readFileSync", "openSync", "linkSync", "unlinkSync", "renameSync", "mkdtempSync", "rmSync", "rmdirSync", "statSync", "writeSync", "closeSync"])
+    fs[fn] = function (p) { append(path.join(process.env.FAKE_STATE, "stub.log"), fn + " " + p + "\\n"); const e = new Error("stubbed"); e.code = "ESTUB"; throw e; };
+`);
+  sb.env.NODE_OPTIONS = '--require "' + preload.replace(/\\/g, "/") + '"';
+}
+const stubReached = sb => existsSync(join(sb.state, "stub.log")) ? readFileSync(join(sb.state, "stub.log"), "utf8").trim().split("\n") : [];
+
+// PR review rounds 2–4: a root is never a lock path — refused before any lock I/O, by the host's own path
+// rules, so /x on Linux is a lock path. Lock I/O is stubbed: even a regression could not touch a root.
+test("gpt-lock: a GPT_LOCK_DIR that is a root, or has a . or .. part, is refused before any lock I/O; /x is a path", { skip }, () => {
   const sb = sandbox();
   try {
     sb.sessions(["music-garden-6"]);
+    stubFs(sb);
     const roots = ["/", "///", "/tmp/..", "/tmp/./x"].concat(process.platform === "win32"
       ? ["/c", "/c/", "C:\\", "C:/", "//no-such-server.invalid/share"] : []);
-    for (const root of roots) {
-      sb.env.GPT_LOCK_DIR = root;
-      const r = lock(sb, "music-garden-6", "status");
-      assert.strictEqual(r.code, 1, root + ": " + r.out);
-      assert.match(r.out, /^error: GPT_LOCK_DIR ".*" is a root, or has a \. or \.\. part: not a lock path$/, root);
-      assert.doesNotMatch(r.out, /rm -rf/);
-    }
-    sb.env.GPT_LOCK_DIR = "/gpt-lock-no-such-file-x";                // an ordinary path one level down
-    assert.strictEqual(lock(sb, "music-garden-6", "status").out, "free");
+    for (const root of roots)
+      for (const cmd of ["status", "acquire", "release"]) {
+        sb.env.GPT_LOCK_DIR = root;
+        const r = lock(sb, "music-garden-6", cmd);
+        assert.strictEqual(r.code, 1, root + " " + cmd + ": " + r.out);
+        assert.match(r.out, /^error: GPT_LOCK_DIR ".*" (is a root, or )?has a \. or \.\. part: not a lock path$/, root + " " + cmd);
+        assert.doesNotMatch(r.out, noRemoval);
+      }
+    assert.deepStrictEqual(stubReached(sb), [], "no lock I/O was attempted for any of them");
+    // an ordinary path one level down: /x on Linux (on Git Bash, /x is drive X:, a root, refused above
+    // as /c is; there the same check is made with /xy, which is C:\Git\xy)
+    const plain = process.platform === "win32" ? "/xy" : "/x";
+    sb.env.GPT_LOCK_DIR = plain;
+    const r = lock(sb, "music-garden-6", "status");
+    assert.strictEqual(r.code, 1, r.out);
+    assert.strictEqual(r.out, "error: could not read " + plain + ": ESTUB", "validation passed, and the stub took the read");
+    assert.match(stubReached(sb)[0], /^readFileSync .*xy?$/);
+    noFaults(sb);
+    assert.deepStrictEqual(renamesOf(sb), []);
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 4 (High): a .. in the path as given is refused before cygpath can fold it away — with
+// either separator — so no parent directory is ever read as a lock or named for deletion.
+test("gpt-lock: a GPT_LOCK_DIR ending in .. is refused before any conversion, with either separator", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6"]);
+    stubFs(sb);
+    const locks = join(sb.dir, "work", "locks");
+    mkdirSync(locks, { recursive: true });
+    const given = process.platform === "win32" ? [locks + "\\..", locks.replace(/\\/g, "/") + "/..", locks + "\\..\\"] : [locks + "/..", locks + "/../"];
+    for (const g of given)
+      for (const cmd of ["status", "acquire", "release"]) {
+        sb.env.GPT_LOCK_DIR = g;
+        const r = lock(sb, "music-garden-6", cmd);
+        assert.strictEqual(r.code, 1, g + " " + cmd + ": " + r.out);
+        assert.match(r.out, /^error: GPT_LOCK_DIR ".*" has a \. or \.\. part: not a lock path$/, g + " " + cmd);
+        assert.doesNotMatch(r.out, noRemoval);
+      }
+    assert.deepStrictEqual(stubReached(sb), []);
+    noFaults(sb);
+    assert.deepStrictEqual(readdirSync(join(sb.dir, "work")), ["locks"], "the parent is untouched");
+  } finally { sb.cleanup(); }
+});
+
+// PR review round 4 (Low): a failure at the second or third conversion — the script's path, the lock's
+// native path — stops the command too, before any lock I/O.
+test("gpt-lock: a cygpath that fails or prints nothing at its second or third call stops every command too", { skip }, () => {
+  const sb = sandbox();
+  try {
+    sb.sessions(["music-garden-6"]);
+    stubFs(sb);
+    writeFileSync(join(sb.dir, "bin", "cygpath"), `#!/usr/bin/env bash
+n=$(( $(cat "$FAKE_STATE/cygpath.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_STATE/cygpath.n"
+[ "$n" = "$FAIL_AT" ] && eval "$FAIL_HOW"
+real=$(PATH="\${PATH#"$FAKE_BIN:"}" command -v cygpath) && exec "$real" "$@"
+for a in "$@"; do last=$a; done; printf '%s\n' "$last"
+`, { mode: 0o755 });
+    for (const at of ["2", "3"])
+      for (const how of ["exit 1", "exit 0"])
+        for (const cmd of ["status", "acquire"]) {
+          rmSync(join(sb.state, "cygpath.n"), { force: true });
+          const r = spawnSync(bash, runScript(lockScript, cmd), { cwd: sb.state,
+            env: { ...sb.env, AO_SESSION_ID: "music-garden-6", FAIL_AT: at, FAIL_HOW: how }, encoding: "utf8" });
+          const out = (r.stdout + r.stderr).trim();
+          assert.strictEqual(r.status, 1, at + " " + how + " " + cmd + ": " + out);
+          assert.match(out, /^error: could not convert /, at + " " + how + " " + cmd);
+          assert.strictEqual(readFileSync(join(sb.state, "cygpath.n"), "utf8").trim(), at, "stopped at that call");
+        }
+    assert.deepStrictEqual(stubReached(sb), []);
+    noFaults(sb);
   } finally { sb.cleanup(); }
 });
 

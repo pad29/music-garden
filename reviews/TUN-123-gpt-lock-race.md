@@ -955,3 +955,33 @@ handoff", round 4).
   or `..` part (both `/` and `\` separators); add GPT round 4's three tests; re-run the gpt-lock tests of
   both files, merge `origin/main`, push, the Windows 200-round loop on the CRLF checkout, then one GPT
   re-review quoting round 4. **On B:** file the High with `file-ticket` and hand off READY. **On C:** stop.
+
+## Owner's answer, and what was done (option A)
+
+- **D-next — answered (owner, Review 2, through the coordinator, 2026-11-28): A.** One more GPT round
+  (round 5, authorised for this plan) on a smaller surface.
+
+### Round 4's findings, answered under A
+
+1. **High — `..` folded by `cygpath` before the check. Agreed; fixed:** the path *as given* is checked for
+   a `.` or `..` part before any conversion, with `\` read as `/` too. The later check stays. Test: `…\work\locks\..`,
+   `…/work/locks/..` and `…\work\locks\..\` on Windows, `…/work/locks/..` and `…/../` on Linux, for
+   status, acquire and release — exit 1, nothing removed or named, no lock I/O (stubbed), the parent intact.
+2. **Low — `/x` and the roots with lock I/O stubbed. Agreed; added:** a sandbox preload makes every fs
+   call of the lock's Node program throw `ESTUB` and log itself; roots get exit 1 with no lock I/O at all;
+   `/x` on Linux passes validation and reaches the (stubbed) read. On Git Bash `/x` is drive `X:` — a
+   root, rightly refused — so there the same check uses `/xy` (`C:\Git\xy`).
+3. **Low — a failure at the second and third `cygpath` call. Agreed; added** (stubbed I/O): both stop at
+   that call with exit 1. This passes on `90e92b8` too: round 3's fix already checked every conversion;
+   the finding was missing coverage.
+
+**The smaller surface (the owner's A):** the script never prints a pasteable removal command. The only
+command it prints is the guarded release as a named holder. A lock no session can release by name (no
+complete claim, or a claim by an ID the script refuses) gets: "no session can release this lock by name
+… Once no session is running a gpt-lock command or a GPT job, check by hand that this path is a GPT lock
+— a one-line claim file, or an old-format directory holding only an owner file — and delete it:" and
+`path: '<lock>'`. The two guard messages name the guard file to delete by hand instead of printing
+`rm -f`. Tests: the anonymous and refused-ID cases assert no removal command and the exact path; GPT's
+`$` test now checks the `path:` line.
+
+The new tests for 1 and the surface fail on `90e92b8`'s script and pass on this one (Git Bash, checked).

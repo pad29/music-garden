@@ -204,8 +204,8 @@ extra("absent, empty and truncated legacy owner records confer no authority, eve
   const owner = join(sb.lock, "owner");
   for (const contents of [null, "", claim("a").trimEnd(), "a\t2026-11-28T12:00:00Z\n"]) {
     if (contents !== null) write(owner, contents);
-    check(sb.run("a", "status"), 0, /^held by a session still writing its claim\n  stuck\? once no session is running /);
-    check(sb.run("a", "acquire"), 75, /^busy: held by a session still writing its claim\n  stuck\? once no session is running /);
+    check(sb.run("a", "status"), 0, /^held by a session still writing its claim\n  stuck\? no session can release this lock by name\.\n/);
+    check(sb.run("a", "acquire"), 75, /^busy: held by a session still writing its claim\n  stuck\? no session can release this lock by name\.\n/);
     check(sb.run("a", "release"), 1, "not yours: held by a session still writing its claim");
     assert.equal(fs.existsSync(owner) ? read(owner) : null, contents);
     assert.ok(fs.statSync(sb.lock).isDirectory());
@@ -316,13 +316,14 @@ extra("the hand-clear instruction preserves a literal dollar sign in the sandbox
   write(sb.lock, "");                                     // names no one: the line removes it outright
   const status = sb.run("b", "status");
   assert.equal(status.code, 0, status.out);
-  const line = status.out.split("\n").find(l => l.trimStart().startsWith("rm -rf "));
+  const line = status.out.split("\n").find(l => l.trimStart().startsWith("path: "));
   assert.ok(line, status.out);
   // Inspect the printed argument. Never execute the printed deletion command.
   // With exactly this spelling Bash substitutes YEAR when the operator copies it.
-  assert.notEqual(line.trim(), 'rm -rf "' + sb.env.LOCK_POSIX + '"',
+  assert.notEqual(line.trim(), 'path: "' + sb.env.LOCK_POSIX + '"',
     "the printed command expands $YEAR instead of preserving the filename: " + line);
-  assert.equal(line.trim(), "rm -rf '" + sb.env.LOCK_POSIX + "'");
+  assert.equal(line.trim(), "path: '" + sb.env.LOCK_POSIX + "'");
+  assert.doesNotMatch(status.out, /\brm -/, "no removal command is printed");
 });
 
 extra("a failed legacy rename reports the private directory if undoing its creation also fails", t => {
