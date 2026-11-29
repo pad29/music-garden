@@ -141,8 +141,9 @@ let countInGain=null, countInTimers=[];
 function clearCountIn(){
   if(countInGain){ try{ countInGain.gain.setValueAtTime(0, nowSec()); }catch(e){} countInGain=null; }
   countInTimers.forEach(clearTimeout); countInTimers.length=0; }
-// Booked through ONE gain of its own rather than pushed into colGains: appending an entry whose `when` is
-// earlier than a stale hidden-tab booking would break that ledger's FIFO order, and this needs no ledger.
+// Booked through ONE gain of its own rather than pushed into colGains: this needs no ledger. (It was also kept out
+// because the ledger was once freed from its head only, which an early-`when` entry would have disordered; pump()
+// now checks every entry — TUN-146.)
 function bookCountIn(pre){
   countInGain=actx.createGain(); countInGain.connect(clickBus);
   const was=clickBus; clickBus=countInGain;                     // clickAt reads clickBus at call time
@@ -200,7 +201,9 @@ function bookColumn(col,tk){
       if(h<ROWS) bTone(t+0.02, midiToFreq(MIDI[h]), 0.5, "triangle", 0.14, 0.03); }
     if(drumsOn) for(let d=0;d<DRUMS.length;d++) if(drumG[d][col]) DRUMS[d].play(t);
   } finally{ voiceBus=V; jamBus=J; drumBus=D; reverb=R; clickBus=C; }   // ALWAYS restore: applyMix and every preview read these live
-  colGains.push({when:t, g:[gv,gj,gd,gr,gc]});
+  // `until`: when this column's gains may be disconnected (pump). Every hold above is capped at MAX_VINE columns of
+  // THIS booking's frozen anchorSPT, so that is the longest note the column can sound, whatever the tempo does next.
+  colGains.push({when:t, until:t+MAX_VINE*TICKS_PER_COL*anchorSPT+GC_TAIL, g:[gv,gj,gd,gr,gc]});
 }
 
 function pump(){
@@ -234,9 +237,15 @@ function pump(){
   // — which happened to be EXACTLY an 8-column vine at 60 BPM, the old tempo floor, so the bug sat on the
   // boundary and never fired. Dropping that floor to 40 for Taps made the same vine 6s and the cut audible.
   // Derived now, so the two ceilings can never drift apart again: 8 columns below 60 BPM, 6 below 53.
-  const gcLag=MAX_VINE*stepDur()/1000+GC_TAIL;
-  while(colGains.length && colGains[0].when<ct-gcLag){ const e=colGains.shift();
-    e.g.forEach(g=>{ try{ g.disconnect(); }catch(x){} }); }   // or a ten-minute loop grows the graph forever
+  // And derived from the tempo each column was BOOKED at (its `until`, bookColumn), never the live slider: a note
+  // booked at 40 BPM keeps its 6s hold when the tempo is raised to 180, and a 180 window would cut it at 4.3s
+  // (TUN-146). Every entry is checked, and each column goes when its own window ends, so after a raise the faster
+  // columns booked behind a slow one are not held back by it.
+  let keep=0;
+  for(const e of colGains){
+    if(e.until<ct) e.g.forEach(g=>{ try{ g.disconnect(); }catch(x){} });   // or a ten-minute loop grows the graph forever
+    else colGains[keep++]=e; }
+  colGains.length=keep;
   if(ct>=endTime){ stop(); return; }
   Transport.timer=setTimeout(pump,wake);
 }
