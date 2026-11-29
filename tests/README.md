@@ -12,7 +12,8 @@ with Node 24 (`.github/workflows/checks.yml`, TUN-90; `ci-workflow.test.mjs` pin
 suite needs Node 22.15+ or 23.5+, for `node:module`'s `registerHooks`. So a
 test must pass on Linux as well as on the owner's Windows machine: no Windows paths or CRLF assumptions,
 and a test that only means something on one OS says so in its `skip` reason, which the run prints — today
-`workflow-scripts.test.mjs`'s busy-directory test, Windows-only. That file runs the workflow scripts under
+the GPT lock's busy-directory test, Windows-only, and its tests that need POSIX permissions, `ulimit -f` or
+a tab in a file name, Linux/macOS-only (`workflow-scripts.test.mjs`, `gpt-lock-extra.test.mjs`). That file runs the workflow scripts under
 the runner's own `bash`, with fake `ao`, `gh`, `sleep` and `codex` first on PATH: no real one is needed.
 
 ## What this can and can't test
@@ -260,8 +261,12 @@ PRs) and the test-output recipe in `CLAUDE.md` § Working lean — the last thre
 the docs are what is tested — under Git Bash (or bash), with fake `ao`,
 `gh` and `sleep` first on PATH: of six sessions acquiring at once exactly one wins; a dead holder's lock
 is never broken automatically, and `status`, a busy `acquire` and `wait` print the command that clears
-it by hand, which works; a lock it can't create, or (on Windows, where a busy directory can't be
-removed) can't release, is an error that keeps the holder's name on the lock, not "busy" or "released";
+it by hand, which works; a lock it can't create, or can't release, is an error that keeps the holder's
+name on the lock, not "busy" or "released". TUN-123 added the lock's races and failures, staged at exact
+steps by a sandbox-only Node preload (`NODE_OPTIONS=--require`) that wraps one `fs` call: a mkdir that
+exits 0 on an existing directory (the cause), a successor acquiring inside a release, write and unlink
+failures, one session's commands at once, legacy directory locks; `gpt-lock-extra.test.mjs` is GPT's
+test pass, more of the same;
 the poller exits 1 after two failed or unreadable reads in a row; the recipe prints every diagnostic line
 of a failure and fails with it. Skipped where no bash is found. `workflow-refs.test.mjs` checks that the workflow docs'
 file paths, `§` references and step numbers resolve, so a cold worker never follows a dead pointer.
