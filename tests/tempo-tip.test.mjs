@@ -140,27 +140,38 @@ test("a drag ends only with its own pointer, a lost capture, or the window losin
   assert.strictEqual(t.tip.hidden, true, "a right-button press is no drag");
 });
 
-// GPT's PR review, round 1, Medium 4: a song load moves the row after it sets the tempo.
-test("the tip measures the slider again after the row has moved in the same task", async () => {
-  const t = game(); keyboardOn(t);
-  t.tempo.value = 40;
-  assert.strictEqual(t.tip.style.left, "108px");
-  t.tempo.getBoundingClientRect = () => ({ left: 160, top: 80, width: 216, height: 20, right: 376, bottom: 100 });   // Pick-up appeared
-  await wait(20);                                           // the harness's animation frame
-  assert.strictEqual(t.tip.style.left, "168px", "follows the slider to where the row put it");
-  assert.strictEqual(t.tip.style.top, "74px");
-});
-
-test("the tip sits over the thumb and follows it from 40 to 180", () => {
+test("the tip sits over the thumb, in the slider's own box, and follows it from 40 to 180", () => {
   const t = game();
+  t.tempo.getBoundingClientRect = () => { throw new Error("the tip must not measure: layout places it"); };
   t.fire("pointerdown", MOUSE);
   t.tempo.value = 40;
   assert.strictEqual(t.tip.textContent, "40");
-  assert.strictEqual(t.tip.style.left, "108px", "left end: the rect's left plus half a thumb");
-  assert.strictEqual(t.tip.style.top, "44px", "just above the slider, as the note tip sits above its cell");
+  assert.strictEqual(t.tip.style.left, "calc(8px + 0% - 0px)", "left end: half a thumb in");
+  t.tempo.value = 110;
+  assert.strictEqual(t.tip.style.left, "calc(8px + 50% - 8px)", "the middle");
   t.tempo.value = 180;
   assert.strictEqual(t.tip.textContent, "180");
-  assert.strictEqual(t.tip.style.left, "308px", "right end: the rect's right less half a thumb");
+  assert.strictEqual(t.tip.style.left, "calc(8px + 100% - 16px)", "right end: half a thumb short of the box's edge");
+});
+
+// GPT's PR review, round 1 Medium 4 and round 2 Medium 3: a song load can move the row without moving the tempo.
+// The tip is now inside the slider's positioned box, so the browser moves it with the slider; nothing re-measures.
+test("the tip rides in a positioned box beside the slider, and the page no longer re-measures it", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /<span id="tempoBox"><input type="range" id="tempo" [^>]*\/><span id="tempoTip" class="notetip" hidden aria-hidden="true"><\/span><\/span>/,
+    "the range and the tip are siblings in #tempoBox");
+  assert.match(html, /#tempoBox\{ position:relative;/, "the box is the tip's containing block");
+  assert.match(html, /#tempoTip\{ position:absolute;/, "anchored to it, not to the viewport");
+  const pb = readFileSync(new URL("../js/playback.js", import.meta.url), "utf8");
+  const block = pb.slice(pb.indexOf('const tempoTipEl='), pb.indexOf('function tempoTipAfterGate'));
+  assert.doesNotMatch(block, /getBoundingClientRect|requestAnimationFrame|"scroll"|"resize"/, "no measuring code is left");
+
+  const t = game(); keyboardOn(t);                           // a metered song that keeps the tempo the slider has
+  t.tempo.value = 96;
+  const song = t.g.currentSong(); delete song.time.tempo; song.time.meter = "3/4";
+  t.g.applySong(song);
+  shows(t.tip, t.tempo, "after the load");
+  assert.strictEqual(t.tip.textContent, "96");
 });
 
 test("touch through Touch Events: a finger shows the number, it follows the drag, and lifting or cancelling hides it", async () => {
@@ -228,6 +239,89 @@ test("a finger on a keyboard-focused slider leaves nothing on screen after it li
   assert.strictEqual(t.tip.hidden, true, "the touch cancelled the pending hover");
 });
 
+// GPT's PR review, round 2, Medium 1: a second contact neither takes the first one's drag over nor ends it.
+test("a second finger or a pen on the slider leaves the first contact's number until that contact ends", () => {
+  const touch = id => ({ changedTouches: [{ identifier: id }] });
+  const B = { pointerType: "touch", button: 0, pointerId: 8 };
+  const PEN = { pointerType: "pen", button: 0, pointerId: 3 };
+  const cases = {
+    "Pointer Events alone": [t => t.fire("pointerdown", FINGER), t => t.fire("pointerdown", B),
+      t => t.fireWin("pointerup", B), t => t.fireWin("pointerup", FINGER)],
+    "Touch Events alone": [t => t.fire("touchstart", touch(1)), t => t.fire("touchstart", touch(2)),
+      t => t.fire("touchend", touch(2)), t => t.fire("touchend", touch(1))],
+    "both": [t => { t.fire("pointerdown", FINGER); t.fire("touchstart", touch(1)); },
+      t => { t.fire("pointerdown", B); t.fire("touchstart", touch(2)); },
+      t => { t.fireWin("pointerup", B); t.fire("touchend", touch(2)); },
+      t => { t.fireWin("pointerup", FINGER); t.fire("touchend", touch(1)); }],
+    "mouse, then a pen": [t => t.fire("pointerdown", MOUSE), t => t.fire("pointerdown", PEN),
+      t => t.fireWin("pointerup", PEN), t => t.fireWin("pointerup", MOUSE)],
+    "a second finger cancelled": [t => t.fire("touchstart", touch(1)), t => t.fire("touchstart", touch(2)),
+      t => t.fire("touchcancel", touch(2)), t => t.fire("touchend", touch(1))],
+  };
+  for (const [name, [aDown, bDown, bUp, aUp]] of Object.entries(cases)) {
+    const t = game();
+    aDown(t); bDown(t); bUp(t);
+    t.tempo.value = 77; t.tip.textContent = "stale"; t.tempo.oninput();
+    shows(t.tip, t.tempo, name + ": the first contact is still dragging");
+    assert.strictEqual(t.tip.textContent, "77", name);
+    aUp(t);
+    assert.strictEqual(t.tip.hidden, true, name + ": hidden once the first contact ends");
+  }
+});
+
+// GPT's PR review, round 2, missing test 2: a release the page never hears.
+test("a hidden page or a lost capture off the slider ends a drag, and a pending hover with it", async () => {
+  const t = game();
+  t.fire("pointerenter", MOUSE); t.fire("pointerdown", MOUSE);
+  t.fireWin("visibilitychange");                             // the harness's document.hidden is truthy
+  assert.strictEqual(t.tip.hidden, true, "page hidden mid-drag, release unheard");
+  await wait(t.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  assert.strictEqual(t.tip.hidden, true, "and the hover it had pending never shows");
+
+  const u = game();
+  u.fire("pointerenter", MOUSE); u.fire("pointerdown", MOUSE);
+  u.fire("pointerleave", MOUSE); u.fire("lostpointercapture", MOUSE);
+  await wait(u.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  assert.strictEqual(u.tip.hidden, true, "capture lost off the slider: hidden through the hover deadline");
+});
+
+// GPT's PR review, round 2, Medium 2: a focus a tap causes is not the keyboard's, even with focus rings always shown.
+test("a focus that comes from a touch never shows the keyboard's number; a key press makes the next one count", () => {
+  const t = game();
+  t.tempo.matches = sel => sel === ":focus-visible";         // a browser that matches :focus-visible on every focus
+  t.fire("touchstart"); t.fire("focus"); t.fire("touchend");
+  assert.strictEqual(t.tip.hidden, true, "focus during the gesture");
+  t.fire("blur");
+  t.fire("pointerdown", FINGER); t.fireWin("pointerup", FINGER); t.fire("focus");
+  assert.strictEqual(t.tip.hidden, true, "a delayed focus after the lift");
+  t.fireWin("keydown", { key: "ArrowRight" }); t.fire("keydown", { key: "ArrowRight" });
+  shows(t.tip, t.tempo, "keyboard navigation shows it again");
+  t.fire("blur");
+  t.fireWin("keydown", { key: "Tab" }); t.fire("focus");
+  shows(t.tip, t.tempo, "after a key press, a Tab onto the slider counts");
+});
+
+// GPT's PR review, round 1 Medium 6 and round 2 Medium 4: a Tab during loading reaches no handler (the gate
+// swallows "focus"); when the gate opens, a slider the keyboard holds shows its number without another key.
+test("when the load gate opens, a slider the keyboard already holds shows its number; a shut gate shows nothing", () => {
+  const t = game(w => w.localStorage.setItem("mg_progress", JSON.stringify({ settings: { tempo: 96 } })));
+  t.tempo.matches = sel => sel === ":focus-visible";
+  t.g.loadGateOpen = false;                                  // a script failed: the gate stays shut
+  t.g.tempoTipAfterGate(t.tempo);
+  assert.strictEqual(t.tip.hidden, true, "shut gate: hidden");
+  t.g.loadGateOpen = true;
+  t.g.tempoTipAfterGate({});
+  assert.strictEqual(t.tip.hidden, true, "focus elsewhere: hidden");
+  t.g.tempoTipAfterGate(t.tempo);
+  shows(t.tip, t.tempo, "open gate, slider focused");
+  assert.strictEqual(t.tip.textContent, "96", "the saved tempo, with no key pressed");
+  const pb = readFileSync(new URL("../js/playback.js", import.meta.url), "utf8");
+  assert.match(pb, /document\.addEventListener\("DOMContentLoaded",\(\)=>tempoTipAfterGate\(\)\);/, "run when the gate opens");
+  const gate = readFileSync(new URL("../js/load-gate.js", import.meta.url), "utf8");
+  assert.match(gate, /document\.addEventListener\("DOMContentLoaded", \(\)=>\{ if\(gameScriptsChecked && !gameScriptFailed\) openLoadGate\(\); \}\);/,
+    "the gate's own listener is added first (load-gate.js is the first script), so it has opened by then");
+});
+
 test("keyboard: Tab onto the slider or an arrow key shows the number; a click's focus does not; blur hides it", () => {
   const t = game();
   t.fire("focus");                                         // matches() → false: focus from a click or a tap
@@ -248,24 +342,28 @@ test("keyboard: Tab onto the slider or an arrow key shows the number; a click's 
   assert.strictEqual(t.tip.textContent, "120");
 });
 
-test("the slider announces its own number: the tip is aria-hidden and outside the slider's label", () => {
+test("the slider announces its own number: named \"Tempo\" by its label, the tip aria-hidden and outside it", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /<span id="tempoTip" class="notetip" hidden aria-hidden="true"><\/span>/);
-  const label = html.match(/<label class="ctl">Tempo [^\n]*<\/label>/)[0];
-  assert.doesNotMatch(label, /tempoTip/, "inside the label it would join the slider's accessible name");
-  assert.match(label, /<input type="range" id="tempo"/, "a native range: a screen reader reads its value");
-  assert.doesNotMatch(label, /aria-valuetext/, "no second copy of the number for a screen reader either");
+  const ctl = html.match(/<div class="ctl" id="tempoCtl">[^\n]*<\/div>/)[0];
+  assert.match(ctl, /<label for="tempo">Tempo<\/label>/, "the accessible name is the label's one word");
+  assert.strictEqual((html.match(/<label[^>]*>[^<]*<input type="range" id="tempo"/g) || []).length, 0,
+    "no label wraps the range: one holding the tip would add its number to the name");
+  assert.strictEqual((html.match(/for="tempo"/g) || []).length, 1, "exactly one label names it");
+  assert.match(ctl, /<span id="tempoTip" class="notetip" hidden aria-hidden="true"><\/span>/);
+  assert.match(ctl, /<input type="range" id="tempo"/, "a native range: a screen reader reads its value");
+  assert.doesNotMatch(html, /aria-valuetext/, "no second copy of the number for a screen reader either");
+  assert.match(html, /label\.ctl, #tempoCtl\{ display:flex; align-items:center; gap:6px;/,
+    "the control keeps the other settings' layout, so the row is as wide as before");
 });
 
 // GPT's PR review, round 1, Medium 5: the tip must not paint over a card or an overlay.
-test("the tip paints over the toolbar band but under every toast, card and overlay", () => {
+test("the tip paints under every toast, card and overlay", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const z = sel => {
     const m = html.match(new RegExp("(?:^|[\\s}])" + sel.replace(/[.#]/g, "\\$&") + "\\{[^}]*z-index:(\\d+)", "m"));
     assert.ok(m, sel + " has a z-index"); return +m[1];
   };
   const tip = z("#tempoTip");
-  assert.ok(tip > z("#topband") && tip > z("#sidetools"), "above the band it sits in");
   for (const sel of [".confetti", ".toast", ".overlay", "#cardoverlay"]) assert.ok(tip < z(sel), "under " + sel);
 });
 

@@ -398,19 +398,19 @@ tempoEl.oninput=()=>{ tempoOnLoan=null; Transport.retime(); drawTempoTip(); };  
 // 2026-11-29), and while the keyboard is on it. aria-hidden in the page: the slider announces its own value.
 const tempoTipEl=document.getElementById("tempoTip");
 // drag: the pointerId of the primary-button mouse or pen press that began a drag (null: none). A finger is seen
-// through Pointer Events (touchP, its pointerId) or Touch Events (touchT), or both: a browser may send either.
-const tempoTip={ hover:false, drag:null, touchP:null, touchT:false, key:false, timer:null, raf:0 };
-const tempoTipOn=()=>{ const t=tempoTip; return t.hover || t.drag!==null || t.touchP!==null || t.touchT || t.key; };
-function placeTempoTip(){ const b=tempoEl.getBoundingClientRect(), lo=+tempoEl.min, hi=+tempoEl.max, THUMB=16;   // ~ the native thumb
-  const at=hi>lo ? (+tempoEl.value-lo)/(hi-lo) : 0;
-  tempoTipEl.style.left=(b.left+THUMB/2+at*(b.width-THUMB))+"px"; tempoTipEl.style.top=(b.top-6)+"px"; }   // over the thumb
+// through Pointer Events (touchP, its pointerId) or Touch Events (touchT, its touch identifier), or both: a browser
+// may send either. Each belongs to the contact that began it, until that contact ends: a second finger or a pen
+// neither takes it over nor ends it. pointerFocus: the slider was last pressed, not reached by a key, so a
+// focus that follows (a tap's own, even after the lift) is not the keyboard's; any key press clears it.
+const tempoTip={ hover:false, drag:null, touchP:null, touchT:null, key:false, timer:null, pointerFocus:false };
+const tempoTipOn=()=>{ const t=tempoTip; return t.hover || t.drag!==null || t.touchP!==null || t.touchT!==null || t.key; };
 function drawTempoTip(){
   if(!tempoTipOn()){ tempoTipEl.hidden=true; return; }
+  const lo=+tempoEl.min, hi=+tempoEl.max, at=hi>lo ? (+tempoEl.value-lo)/(hi-lo) : 0, THUMB=16;   // ~ the native thumb
   tempoTipEl.textContent=tempoEl.value;                                         // the number alone (owner, 2026-11-29)
-  placeTempoTip(); tempoTipEl.hidden=false;
-  // The row can still move in this same task — a song load sets the tempo, then reveals Pick-up beside it — so
-  // measure once more after it has (one frame, never a loop).
-  if(!tempoTip.raf) tempoTip.raf=requestAnimationFrame(()=>{ tempoTip.raf=0; if(tempoTipOn()) placeTempoTip(); }); }
+  // over the thumb, in the slider's own box (#tempoBox): layout carries it wherever the row moves, so nothing measures
+  tempoTipEl.style.left=`calc(${THUMB/2}px + ${+(at*100).toFixed(3)}% - ${+(at*THUMB).toFixed(3)}px)`;
+  tempoTipEl.hidden=false; }
 (()=>{ let o=tempoEl, d; while(o && !(d=Object.getOwnPropertyDescriptor(o,"value"))) o=Object.getPrototypeOf(o);
   if(!d || !d.set) return;                                                      // wrap the inherited setter, keep its clamping
   Object.defineProperty(tempoEl,"value",{ configurable:true, enumerable:d.enumerable,
@@ -418,30 +418,40 @@ function drawTempoTip(){
 function stopTempoHover(){ clearTimeout(tempoTip.timer); tempoTip.timer=null; tempoTip.hover=false; }
 // A finger takes over the slider: no hover, mouse drag or keyboard state may outlive its lift (the next arrow key
 // brings the keyboard's number back).
-function fingerOnTempo(){ stopTempoHover(); tempoTip.drag=null; tempoTip.key=false; }
+function fingerOnTempo(){ stopTempoHover(); tempoTip.drag=null; tempoTip.key=false; tempoTip.pointerFocus=true; }
+const keyboardOnTempo=()=>{ let kb=false; try{ kb=tempoEl.matches(":focus-visible"); }catch(e){} return kb && !tempoTip.pointerFocus; };
 tempoEl.addEventListener("pointerenter",e=>{ if(e.pointerType==="touch") return;   // a tap's own events never start a hover
   clearTimeout(tempoTip.timer); tempoTip.timer=setTimeout(()=>{ tempoTip.timer=null; tempoTip.hover=true; drawTempoTip(); }, TIP_PAUSE_MS); });
 tempoEl.addEventListener("pointerleave",e=>{ if(e.pointerType==="touch") return; stopTempoHover(); drawTempoTip(); });
-tempoEl.addEventListener("pointerdown",e=>{
-  if(e.pointerType==="touch"){ fingerOnTempo(); tempoTip.touchP=e.pointerId; }
-  else if(e.button===0) tempoTip.drag=e.pointerId;                              // a press shows it at once
+tempoEl.addEventListener("pointerdown",e=>{ const t=tempoTip; t.pointerFocus=true;
+  if(e.pointerType==="touch"){ fingerOnTempo(); if(t.touchP===null) t.touchP=e.pointerId; }
+  else if(e.button===0 && t.drag===null) t.drag=e.pointerId;                    // a press shows it at once
   drawTempoTip(); });
 const endTempoPointer=e=>{ const t=tempoTip;   // that pointer's release, wherever it lands (another pointer's is not)
   if(e.pointerId===t.drag) t.drag=null; if(e.pointerId===t.touchP) t.touchP=null; drawTempoTip(); };
 addEventListener("pointerup",endTempoPointer); addEventListener("pointercancel",endTempoPointer);
 tempoEl.addEventListener("lostpointercapture",e=>{ if(e.pointerId===tempoTip.drag){ tempoTip.drag=null; drawTempoTip(); } });
-tempoEl.addEventListener("touchstart",()=>{ fingerOnTempo(); tempoTip.touchT=true; drawTempoTip(); },{passive:true});
-const endTempoTouch=()=>{ tempoTip.touchT=false; drawTempoTip(); };   // a lifted finger hides it: nothing left stuck on a phone
+const touchIds=e=>{ const ts=e.changedTouches, ids=[]; for(let i=0; ts && i<ts.length; i++) ids.push(ts[i].identifier); return ids; };
+tempoEl.addEventListener("touchstart",e=>{ fingerOnTempo();
+  if(tempoTip.touchT===null){ const ids=touchIds(e); tempoTip.touchT=ids.length ? ids[0] : 0; }
+  drawTempoTip(); },{passive:true});
+const endTempoTouch=e=>{ const ids=touchIds(e);   // a lifted finger hides it: nothing left stuck on a phone
+  if(!ids.length || ids.includes(tempoTip.touchT)){ tempoTip.touchT=null; drawTempoTip(); } };
 tempoEl.addEventListener("touchend",endTempoTouch); tempoEl.addEventListener("touchcancel",endTempoTouch);
-tempoEl.addEventListener("focus",()=>{ let kb=false; try{ kb=tempoEl.matches(":focus-visible"); }catch(e){}   // Tab, not a click
-  if(kb){ tempoTip.key=true; drawTempoTip(); } });
+addEventListener("keydown",()=>{ tempoTip.pointerFocus=false; },true);         // a key, anywhere: the next focus may be the keyboard's
+tempoEl.addEventListener("focus",()=>{ if(keyboardOnTempo()){ tempoTip.key=true; drawTempoTip(); } });   // Tab, not a click or a tap
 tempoEl.addEventListener("keydown",e=>{ if(/^(Arrow|Page)|^(Home|End)$/.test(e.key)){ tempoTip.key=true; drawTempoTip(); } });
 tempoEl.addEventListener("blur",()=>{ tempoTip.key=false; drawTempoTip(); });
 // The window losing focus or the page hiding can swallow a release: nothing survives either.
-const dropTempoTip=()=>{ stopTempoHover(); Object.assign(tempoTip,{ drag:null, touchP:null, touchT:false, key:false }); drawTempoTip(); };
+const dropTempoTip=()=>{ stopTempoHover(); Object.assign(tempoTip,{ drag:null, touchP:null, touchT:null, key:false }); drawTempoTip(); };
 addEventListener("blur",dropTempoTip);
-document.addEventListener("visibilitychange",()=>{ if(document.hidden) dropTempoTip(); });
-addEventListener("scroll",drawTempoTip); addEventListener("resize",drawTempoTip);   // fixed-position: follow the slider
+addEventListener("visibilitychange",()=>{ if(document.hidden) dropTempoTip(); });   // the document's event, bubbled to the window
+// The load gate holds back the focus a Tab gives the slider while the page is loading. js/load-gate.js opens the
+// gate on DOMContentLoaded, in a listener added before this one; then a slider the keyboard already holds shows
+// its number without another key. A gate that stays shut (a script failed) shows nothing.
+function tempoTipAfterGate(active=document.activeElement){
+  if(loadGateOpen && active===tempoEl && keyboardOnTempo()){ tempoTip.key=true; drawTempoTip(); } }
+document.addEventListener("DOMContentLoaded",()=>tempoTipAfterGate());
 tempoEl.onchange=()=>{ saveUserSettings(); questCommitSetting("tempo"); };   // "change", not "input": a deliberate set, not a drag
 instrEl.onchange=()=>{ if(SAMPLED[instrEl.value]) loadSamples(instrEl.value); saveUserSettings(); questCommitSetting("voice"); };
 document.getElementById("clear").onclick=()=>{ tx("clear",()=>{ wipe(); if(drumsOn) wipeDrums(); }); checkLevel(); };   // one press = one undo step

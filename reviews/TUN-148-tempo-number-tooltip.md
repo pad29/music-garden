@@ -59,9 +59,12 @@ Branch `ao/tempo-tooltip/root` · PR (pending) · Size S
   game-scripts, load-order-review, hostile-links, vine-glow-redraw, famous-meter, signin-song-load, vendor,
   load-gate, contributing, packages-detailed, workflow-refs — all pass. The full suite is CI's (over 30
   minutes on this machine).
-- **Not verified:** the browser check. AO's browser refused to start ("A daemon … started concurrently with
-  different daemon configuration", `AGENT_BROWSER_START_FAILED`) on the first try and the one retry, so the
-  look, placement and the touch behaviour on a real page are the owner's playtest.
+- After round 2: 27 tests in `tempo-tip.test.mjs`; the browser check is in round 2's section (headless
+  Chrome, as AO's browser would not start).
+- **Not verified** (GPT's round-2 missing test 6): iOS Safari (drag to 40, lift, wait past 450ms), Firefox's
+  native capture (hover, drag off the slider, release with no further movement), and a screen reader
+  speaking each number once (focus at 40, step to 41). No such device or reader here; the screen reader is
+  an optional step on the owner's checklist.
 
 ## PR review, round 1 (`gpt-6.2-astra`, through `ask.sh`, on `f71d52a`)
 
@@ -122,3 +125,91 @@ event the tip hears on the slider is gated (blur excepted: it only hides); the f
 load gate's own tests. 6: the iOS Safari, Firefox and screen-reader checks are not available here — the
 screen reader is an optional playtest step, iOS and Firefox stay under *Not verified*. Mutation-checked:
 dropping the keyboard reset from `fingerOnTempo`, or ending a drag on any pointer's release, fails its test.
+
+## PR review, round 2 (`gpt-6.2-astra`, through `ask.sh`, on `6341c2d`)
+
+<details><summary>GPT's review, verbatim — CHANGES REQUESTED</summary>
+
+Round‑1 findings **1, 3 and 5 are fixed** for the reported cases. **2, 4 and 6 are partially fixed.** I reviewed the delta and the full PR at `6341c2d` as source. I did not edit files or execute the PR.
+
+| Round‑1 finding | Result at `6341c2d` |
+|---|---|
+| 1. Finger release after keyboard use or pending hover | **Fixed for both sequences.** `fingerOnTempo()` clears the previous key state, hover state and timer. The next arrow shows the number again. |
+| 2. Drag ownership and cleanup | **Partial.** A secondary button cannot start a drag. An unrelated release leaves the owner alone, and window blur or document hide clears state. A second qualifying press can still overwrite the owner. Native off-slider release remains unverified. |
+| 3. Pointer Events without Touch Events | **Fixed for a single finger.** Touch `pointerdown`, native `input`, and matching `pointerup` or `pointercancel` now suffice. The handlers preserve native range manipulation. |
+| 4. Position after song load | **Partial.** The queued frame catches `syncMeterUI()` after a tempo assignment. An accepted song can also change meter while preserving tempo, which skips that assignment entirely. |
+| 5. Painting over a reward card | **Fixed in CSS.** `#tempoTip` is at 50, below `.overlay` at 70. The real-browser paint check is still outstanding. |
+| 6. Focus during loading | **Partial.** Window capture now suppresses the focus handler while the gate is closed and preserves native focus. Opening the gate does not reconcile a slider that already has keyboard focus. |
+
+### Findings and decisions on the declines
+
+1. **Medium — `js/playback.js:426`, `js/playback.js:434` — A second contact can end the first drag’s tip.** Put finger A on Tempo, put finger B on the same slider, then lift B. B overwrites `touchP`, and its `touchend` clears `touchT`. The next `input` from A finds no reason to show the number. A mouse drag followed by a pen press has the same overwrite at line 427. Preserve the initiating pointer ID until its matching end. On the Touch Events path, track the initiating touch identifier and inspect `changedTouches` on release or cancellation.
+
+2. **Medium — `js/playback.js:436` — Focus caused by a touch can restore the keyboard flag.** Starting a finger gesture clears `key`, but a focus event from that gesture can set it again when `:focus-visible` matches. This can happen with an always-show-focus preference. A compatibility focus arriving after lift can also reopen the tip. Track the input that caused focus through the touch interaction, including delayed focus, and let genuine keyboard navigation show the number again. Keep the native focus indicator. [Selectors Level 4](https://www.w3.org/TR/selectors-4/#the-focus-visible-pseudo) · [Touch Events and compatibility mouse events](https://www.w3.org/TR/touch-events/#mouse-events)
+
+3. **Medium — `js/playback.js:413` — A metered song can still move Tempo away from its number.** Let the focus frame finish in an unmetered Studio, then load a metered v3 song with `time.tempo` omitted. `js/save-share.js:87` preserves the slider value, while line 96 still reveals Pick-up. No tempo draw schedules another measurement. **I contest the wrapper decline.** A positioned container can hold an explicit `<label for="tempo">`, the range and an `aria-hidden` tip as siblings. That keeps the accessible name “Tempo” and lets layout carry the number with the thumb. [Accessible Name Computation](https://www.w3.org/TR/accname-1.2/#computation-steps)
+
+4. **Medium — `js/load-gate.js:35` — Reading an already-focused tempo requires another action after boot.** A player can Tab to Tempo while scripts load and leave focus there. Successful boot restores the saved tempo, removes the gate and emits no new focus event. **I contest the focus-reconciliation decline.** An arrow changes the setting the player came to read. When the gate opens successfully, check whether Tempo is the active, keyboard-focused control and draw its current value without moving focus or changing tempo.
+
+### Tests still missing
+
+1. **Medium — `tests/tempo-tip.test.mjs:119`.** Press with A, press with B on Tempo, release or cancel B, then deliver native `input` from A. Assert the number follows A until A ends. Cover two fingers through Pointer Events alone, Touch Events alone and both together, plus mouse A and pen B.
+2. **Medium — `tests/tempo-tip.test.mjs:119`.** Start a drag with hover pending, hide the document, and omit `pointerup`. After the hover deadline, restore visibility and assert the tip stays hidden. Also check capture loss off-slider with hover pending through the deadline.
+3. **Medium — `tests/tempo-tip.test.mjs:200`.** Start with Tempo unfocused and `:focus-visible` matching. Deliver touch-caused focus during the gesture and, separately, just after release. Assert the number stays hidden after lift and returns on keyboard navigation.
+4. **Medium — `tests/tempo-tip.test.mjs:145`.** In a real browser, focus Tempo in an unmetered Studio, let the first frame finish, then load a metered song at a width where Pick-up moves the range. Run once with a tempo and once without. Check the number against the final thumb without scrolling or resizing. With focus retained, open a power card and verify it paints above the number.
+5. **Medium — `tests/tempo-tip.test.mjs:274`.** Focus Tempo after its handler is installed while the gate is still closed. Assert native focus succeeds and the tip stays hidden. With a saved tempo of 96, successful boot should display `96` without a keypress. A later script failure should leave it hidden. The current test only checks event-name membership.
+6. **Medium — `reviews/TUN-148-tempo-number-tooltip.md:62`.** Record the native checks still outstanding. On iOS Safari, drag to 40, lift and wait past 450 ms. In Firefox, hover long enough to show the tip, drag outside and release under native capture with no further mouse movement. With a screen reader, focus at 40 and increment to 41, confirming each actual number is spoken once. The recording-timer test resolves round‑1’s separate hover-delay request. [Pointer Events capture-release ordering](https://www.w3.org/TR/pointerevents/#implicit-release-of-pointer-capture)
+
+CHANGES REQUESTED
+
+</details>
+
+### Decision and my answers (fixed in the next head)
+
+No High; four Mediums; GPT contested both of my round-1 declines. Under the coordinator's stop rule nothing
+was fixed until a decision. I then agreed with GPT on all four, so no disagreement was left for the owner,
+and the coordinator chose my option A (2026-11-29, about 4:20 PM): fix all four, then round 3.
+
+1. **Medium — a second contact ends the first drag's tip.** Agreed, fixed: each of `drag`, `touchP`
+   (pointerId) and `touchT` (the touch identifier, matched in `changedTouches` on end) belongs to the
+   contact that began it until that contact ends; a second finger, a pen or a second finger's cancel
+   changes nothing.
+2. **Medium — a touch-caused focus restores the keyboard flag.** Agreed, fixed: any press on the slider
+   sets `pointerFocus`; a focus counts as the keyboard's only with `:focus-visible` and no press since the
+   last key press anywhere (a window `keydown` capture listener clears it). An arrow still shows the number.
+3. **Medium — a metered song moves Tempo away from its number; GPT contests my wrapper decline.** GPT was
+   right: an explicit `<label for="tempo">Tempo</label>` and a positioned `#tempoBox` holding the range
+   and the `aria-hidden` tip as siblings keep the accessible name "Tempo". Built that way: the tip is
+   `position:absolute` in the box, its `left` a `calc()` of the value alone, so layout carries it wherever
+   the row moves. The measuring code it replaces — `getBoundingClientRect`, the next-frame re-measure and the
+   scroll and resize listeners — is gone. `label.ctl`'s rule now also covers `#tempoCtl`, so the control
+   keeps the row's layout.
+4. **Medium — an already-focused slider needs a key after boot; GPT contests my decline.** Agreed, fixed:
+   `tempoTipAfterGate()` runs on `DOMContentLoaded`, after the gate's own listener has opened it, and shows
+   the number if the gate is open and Tempo has the keyboard's focus. A shut gate (a script failed) shows
+   nothing.
+
+Missing tests: 1, 2, 3 and 5 added in harness form (two contacts in Pointer Events, Touch Events, both,
+mouse-then-pen and a cancelled second finger; a hidden page and a lost capture off the slider, each through
+the hover deadline; a touch-caused focus during and after the gesture, then a key; the gate opening on a
+focused slider at the saved 96, and a shut gate). 4: the browser check below, plus a harness test that a
+metered song with no tempo keeps the number and that no measuring code is left. 6: still *Not verified*
+(below). Mutation-checked: letting a second finger overwrite `touchP` or `touchT`, dropping the
+`pointerFocus` check, or dropping the gate check, each fails its test.
+
+### Browser check (on the round-3 head's files, before commit)
+
+AO's browser failed again (`AGENT_BROWSER_START_FAILED`, one attempt). Instead, headless Chrome 
+through the DevTools protocol, with a throwaway profile, on this worktree's preview server, and on
+production (`tunegarden.game`, without the fix) for comparison; the Studio's first-visit cards dismissed
+by their own buttons.
+
+- **Accessible name:** the slider is role `slider`, name **"Tempo"**, value 108, on both builds.
+- **Layout unchanged:** at 360px the Tempo control is 181px wide, the settings row 324×158px, and the
+  action row 262px in two lines — identical on both builds. At 1280px the settings row is one 36px line.
+- **1280px:** no tip at 150ms of hover, "108" at 650ms; drag to the ends reads 40 and 180; released off the
+  slider, hidden; after picking 💗 Ballad, hover reads 78; Tab-focus shows 78, → shows 79, blur hides it.
+  The tip's centre is within 2px of the thumb's every time.
+- **360px with touch emulation:** finger down shows the number, dragging to the left end reads 40, and
+  after the lift and the hover pause nothing is left. Every other step as at 1280px.
+- Production shows no number at any step (no `#tempoTip`).
