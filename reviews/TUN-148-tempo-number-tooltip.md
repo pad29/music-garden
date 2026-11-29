@@ -291,3 +291,64 @@ source fixes, removed, fails its test. `tempo-tip.test.mjs` now has 32 tests.
 Headless Chrome as before, 1280 and 360px, against production: the name is "Tempo" and the row layout is
 identical; every checklist step behaves as before (touch included at 360px); clicking the word "Tempo"
 focuses the slider and shows no number; the tip's effective opacity is 1.
+
+## PR review, round 4 — the last (`gpt-6.2-astra`, through `ask.sh`, on `06c7b0a`)
+
+<details><summary>GPT's review, verbatim — CHANGES REQUESTED</summary>
+
+**F1, F2 and F4 are fixed for their reported cases. F3 is fixed for a label tap from another control. I accept the owner’s load-time exception.** One post-load label case remains, and the opacity fix introduced a layering regression. I found no Blocker or High issue.
+
+I reviewed `648384d..06c7b0a` and the full change against `f1a3c99` as source. I made no edits and did not execute the PR. Browser measurements below are the author’s. The full diff preserves the native range as the tempo source and leaves the scheduling, save and share paths intact.
+
+| Round-3 finding | Ruling at `06c7b0a` |
+|---|---|
+| F1 · Pen enters or presses during a finger drag | **Fixed.** Both non-touch entry points check `fingerHoldsTempo()`. Lifting the finger leaves neither a pen drag nor a pending hover in the reported sequence. `js/playback.js:423–430` |
+| F2 · Mouse drag retains the keyboard number | **Fixed.** A primary mouse or pen press that acquires the drag clears `key`. Off-slider release can now hide the tip while the range retains focus. The next arrow restores it. `js/playback.js:429–430` |
+| F3 · Label or load-time tap counts as keyboard focus | **Label tap from another control fixed.** The label records the press before activation focuses the range. **Load-time behavior remains.** The gate suppresses the press, and successful boot can show the current value until blur. `js/playback.js:433–434`, `js/playback.js:457–459` |
+| F4 · Tip dimmed by its ancestors | **Fixed.** Dimming now applies to the label and range. The author measured effective tip opacity `1` in Chrome. `index.html:71–76` |
+
+**Decline accepted, Low residual impact.** The load-time tap can happen any time after the range is rendered, including before `playback.js` runs. The consequence is still limited to showing the correct number on a focused control until blur. I would keep the gate as implemented. The as-built statement that a press *never* counts as keyboard focus should say “after the load gate opens.” `DESIGN.md:194`
+
+### Remaining source findings
+
+1. **Medium — Tapping the label can preserve an existing keyboard tip.** Tab to Tempo so its number is visible, then tap the word **Tempo** on a platform that keeps the associated range focused throughout label activation. `pressedTempoLabel` sets `pointerFocus`, but the already-true `key` flag survives. With no blur or fresh focus event, the number stays visible after lift. Clear `key` and redraw on a primary label press. Preserve native label activation and let the next arrow restore the tip. `js/playback.js:433–434`
+
+2. **Low — The number can paint over the open side menu.** Removing opacity from `.settings` and `#tempoCtl` also removed their stacking contexts. The tip’s `z-index:50` now outranks the fixed menu at `40` and the narrow-screen transport band at `30` wherever they overlap. The power card at `70` still wins. Add `isolation:isolate` to `.settings` to retain full opacity and contain the tip’s paint order. `index.html:71`, `index.html:86`, `index.html:130`, `index.html:585`
+
+3. **Low — One hovering device can cancel another’s tip.** Rest a mouse over Tempo until the number appears, then move a hovering pen onto and off the range while the mouse stays still. The pen’s `pointerleave` clears the single shared hover flag and timer. The stationary mouse gets no new enter event, so its number stays hidden. Track qualifying hover pointers by ID and clear their shared display only when the last one leaves. `js/playback.js:424–426`
+
+4. **Low — A stylus reported through Touch Events can end a mouse drag’s tip.** Start a mouse drag, move outside the range while holding the button, then touch Tempo with a pen on a browser that emits both pen Pointer Events and stylus Touch Events. The pen `pointerdown` respects the existing owner, but its `touchstart` unconditionally runs `fingerOnTempo()`, clearing the mouse drag. Lifting the pen then hides the number while the mouse is still dragging. Keep a `touchType:"stylus"` contact from taking the finger path when the pen is already handled through Pointer Events. `js/playback.js:421`, `js/playback.js:440–442`. [Touch Events `touchType`](https://www.w3.org/community/reports/touchevents/CG-FINAL-touch-events-20240704/#dom-touch-touchtype)
+
+### Tests still missing
+
+| Severity | Location | Concrete case |
+|---|---|---|
+| Medium · test-only | `tests/tempo-tip.test.mjs:361` | With always-visible focus enabled, tap the label from another control, then repeat with Tempo already keyboard-focused and its tip visible. Verify native range focus, hidden after lift and after 450 ms, then an actual increment from `40` to `41` with `41` visible. The harness supplies `focus` itself and never increments the value. The Chrome record covers a label **click**. |
+| Medium · test-only | `tests/tempo-tip.test.mjs:308` | Delay a script after `playback.js`. With saved tempo `96`, Tab to Tempo, verify native focus and a hidden tip, then release the script and verify `96` appears without another key. Repeat with a failed script and verify it stays hidden. For the accepted touch exception, verify blur clears any number shown after successful boot. The existing test opens the gate in setup, changes a boolean and calls the helper directly. |
+| Medium · test-only | `reviews/TUN-148-tempo-number-tooltip.md:200` | Keyboard-focus Tempo in unmetered Studio at a width where Pick-up moves it. Load a metered song once with tempo and once without. Check the number over the **final** thumb without scrolling or resizing. Open a power card with focus retained and verify the card paints above the number. |
+| Medium · test-only | `reviews/TUN-148-tempo-number-tooltip.md:64` | **iOS Safari:** drag to `40`, lift and wait past 450 ms. **Firefox:** hover until visible, drag outside under native capture, release and hold the pointer still. The tip should stay hidden. **Screen reader:** focus at `40`, increment to `41`, and verify each actual value is spoken once. |
+| Low · test-only | `index.html:585`, `js/playback.js:426`, `js/playback.js:440` | Exercise the three Low source cases above. At a narrow width, overlap a focused tip with the open menu and check paint order. With mouse and pen hovering, remove the pen and check that the mouse retains the number. During an off-slider mouse drag, deliver a pen press plus stylus `touchstart`/`touchend` and verify subsequent mouse input still displays the value until mouse release. |
+
+The hide-and-restore harness case is covered. I also accept the two capture-loss harness cases. Hover may continue when the pointer remains over the slider, and the new test delivers `lostpointercapture` **before** the off-slider `pointerleave`. The outstanding Firefox check establishes which boundary events the native range actually delivers without further movement. [Pointer Events capture-release ordering](https://www.w3.org/TR/pointerevents3/#implicit-release-of-pointer-capture)
+
+CHANGES REQUESTED
+
+</details>
+
+### Outcome
+
+No Blocker or High. GPT accepted the owner's decline (a tap during page load) as a Low leftover, and asked
+for one wording change in `DESIGN.md`. It left one Medium (a tap on the word "Tempo" keeps the keyboard's
+number) and three Lows (the number over the open ☰ menu on narrow screens; two hovering devices; a stylus
+through Touch Events during a mouse drag). By the owner's instruction nothing was fixed after round 4, the
+cap.
+
+## Owner's decisions (continued)
+
+5. *Round 2, both of my declines contested* — **A**: accept GPT's wrapper and the gate-open number, fix all
+   four, round 3 (the coordinator, 2026-11-29, about 4:20 PM, once no disagreement was left).
+6. *Round 3* — **A**: fix F1, F2, F3's label part and F4; decline F3's load-time part; round 4 as the last
+   (the owner, 2026-11-29, about 5:00 PM).
+7. *Round 4 (D6)* — **A**: playtest `06c7b0a` as it is and merge if it passes; the open items go to one
+   Backlog ticket, **TUN-150** "Hide the tempo number when the word Tempo is tapped, and keep it under the
+   open side menu" (the owner, 2026-11-29, 4:57 PM).
