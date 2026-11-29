@@ -1411,30 +1411,52 @@ test("TUN-128 round 3: a lookup that saw nobody, or another sub, stays lost even
   }
 });
 
-// TUN-145 (GPT round 1): with Home's signed-in row showing, a share whose account lookup keeps throwing marks the
-// cloud resting, which redraws the panel, which reads the account again. That second throw must silence nothing.
-test("TUN-145: a big share while every account lookup throws says the cloud is resting, raised, and leaves Home's panel as it was", async () => {
-  const { g, net, panel } = cloudGame();
-  net.answer = answers(() => reply(200, clone(CLOUD)));
+// TUN-145 (GPT rounds 1 and 2): with Home's signed-in row showing, a share whose account lookup keeps throwing
+// marks the cloud resting, which redraws the panel, which reads the account again and throws too. That second
+// throw must silence nothing; and the redraw clears the panel and its flags BEFORE it reads (as on main), so
+// what comes after — a progress save, closing Home — never meets a stale "saved to cloud" or a left-over form.
+const throwingPool = () => { const p = { reads: 0, getCurrentUser() { p.reads++; throw new Error("storage unavailable"); } }; return p; };
+const bigShare = () => ({ v: 3, meta: { title: "Hi", created: 1, updated: 1 }, palette: "pentatonic", time: { cols: 16, tempo: 108, groove: 0 },
+  tracks: [{ kind: "melody", voice: "musicbox", notes: Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 })) }, { kind: "drums", hits: [] }] });
+test("TUN-145: a big share while every account lookup throws says the cloud is resting, raised; local saves after it go on", async () => {
+  const { g, net, panel, queuedSaves } = cloudGame();
+  net.answer = answers(() => reply(200, null));
   await g.onSignedIn(false);
-  const shown = panel();
-  assert.match(shown, /Signed in as ann — progress syncs across your devices\./, "set-up: the signed-in row");
+  assert.match(panel(), /Signed in as ann — progress syncs across your devices\. — saved to cloud/, "set-up: the saved row");
   assert.equal(g.cloudResting, false, "set-up: the cloud is awake");
-  const toasts = [], raised = [], copied = [], pool = g.userPool; let reads = 0;
+  const toasts = [], raised = [], copied = [], pool = g.userPool, broken = throwingPool();
   g.toast = (t, above) => { toasts.push(String(t)); raised.push(above === true); };
   g.copyLink = url => copied.push(url);
-  const s = { v: 3, meta: { title: "Hi", created: 1, updated: 1 }, palette: "pentatonic", time: { cols: 16, tempo: 108, groove: 0 },
-    tracks: [{ kind: "melody", voice: "musicbox", notes: Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 })) }, { kind: "drums", hits: [] }] };
-  assert.ok(g.encodeSong(s).length > g.SHARE_MAX, "too big for a link, so it goes to the cloud");
+  const s = bigShare(); assert.ok(g.encodeSong(s).length > g.SHARE_MAX, "too big for a link, so it goes to the cloud");
   const sent = net.requests.length;
-  g.userPool = { getCurrentUser: () => { reads++; throw new Error("storage unavailable"); } };
+  g.userPool = broken;
   try {
     await g.shareSong(s);   // resolves: a rejection would fail the test here
     assert.deepEqual(toasts, ["☁️ The cloud is resting just now — try sharing this song again later."]);
     assert.deepEqual(raised, [true], "raised above the Jukebox");
     assert.equal(g.cloudResting, true, "a failed lookup is a failed cloud call");
-    assert.ok(reads >= 2, "the panel's redraw read the account again, and that read threw too");
-    assert.equal(panel(), shown, "Home's panel is left as it was, never blank");
+    assert.ok(broken.reads >= 2, "the panel's redraw read the account again, and that read threw too");
     assert.deepEqual([net.requests.length - sent, copied, s.meta.cloudId], [0, [], undefined], "no request, no link, nothing kept");
+    assert.doesNotMatch(panel(), /saved to cloud/, "no stale claim that the progress is in the cloud");
+    // Round 2, finding 1: finishing a level saves progress, and that save must not throw on a stale "saved" row.
+    const reads = broken.reads;
+    g.progress.packages.intro.level = 5;
+    g.commitProgress();   // a throw here would stop stageComplete before "Next level"
+    assert.equal(lvl(JSON.parse(g.__window.localStorage.getItem("mg_progress"))), 5, "the level is kept on this device");
+    assert.equal(broken.reads, reads, "the save redrew nothing, so it read no account");
+    assert.equal(queuedSaves(), 1, "and its cloud save is queued as usual");
+  } finally { g.userPool = pool; }
+});
+
+test("TUN-145: closing Home while the account lookup throws still empties the panel, so no passphrase stays in it", async () => {
+  const homeoverlay = { style: { display: "flex" } }, { g, net, authbox } = cloudGame({ elements: { homeoverlay } });
+  net.answer = answers(() => reply(200, null));
+  await g.onSignedIn(false);
+  authbox.appendChild({ textContent: "", value: "acorn map tulip wren" });   // stands for a sign-in form with its words typed in
+  const pool = g.userPool; g.userPool = throwingPool();
+  try {
+    try { g.closeHome(); } catch (e) { assert.match(String(e), /storage unavailable/, "only the lookup's own error"); }
+    assert.equal(homeoverlay.style.display, "none", "Home is closed");
+    assert.deepEqual(authbox.kids, [], "the hidden panel holds nothing: the form and its words are gone");
   } finally { g.userPool = pool; }
 });

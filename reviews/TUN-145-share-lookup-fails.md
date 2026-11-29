@@ -64,3 +64,54 @@ it on the panel; the round-0 `shareSong` fails it too (the share rejects).
 
 Only a Medium and a Low, so by the owner's delegation for 2026-11-29 no re-review is required — but the
 `renderAuth` reorder changes behaviour beyond `shareSong`, so a re-review is run (round 2).
+
+## PR review — round 2 (`gpt-6.2-astra`, through `ask.sh`), on `badc986`
+
+Verdict: **Changes requested.** GPT's findings, verbatim:
+
+<details><summary>GPT's round-2 review</summary>
+
+**Changes requested** on `badc98686a046eeff29e3ba77a4cbe56826a4075`. The oversized share now resolves and shows exactly the raised resting line when both account reads throw. I reproduced two regressions in other `renderAuth` callers.
+
+1. **Medium — A failed share can interrupt level completion.** Sign in to an empty cloud account so Home shows “saved to cloud,” then make account reads throw and share an oversized song. The failed redraw preserves `_authSaysSaved` and `_authShowsSignedIn`. Every subsequent local progress save calls `renderAuth()` through `scheduleCloud()` and throws after the local write. I reproduced this twice in succession, then reproduced `stageComplete()` throwing after setting `levelDone` and before revealing **Next level**. A status refresh must let local play continue and retire the “saved to cloud” claim once newer progress is queued. [js/cloud.js:247] · [js/cloud.js:130] · [js/level-engine.js:182]
+
+   **Missing test:** Start with the “saved to cloud” row, fail the oversized share with persistent lookup errors, then complete a previously unfinished level. Assert that completion returns, local progress records the level, **Next level** appears, and the stale saved claim is gone.
+
+2. **Medium — Closing Home can leave the filled passphrase attached to the hidden panel.** Submit Home’s sign-in form and make account reads start throwing while the progress GET is in flight. The sign-in settles with `authBusy` zero, `cloudOn` true, and the form available for retry. Pressing **Close** hides Home before `renderAuth()` reads the account. I verified that the throw now leaves the filled input attached to the hidden panel. The previous render order detached it. Home’s exit cleanup must still remove or clear the passphrase when the account is unreadable. [js/home.js:11] · [js/cloud.js:247]
+
+   **Missing test:** Hold the sign-in progress GET, make subsequent account reads throw, release the GET, and wait for the form to become usable again. Press **Close** and assert that Home is hidden and contains no filled passphrase input.
+
+The syntax check and all seven targeted test files passed. I found no behavior change in the `renderAuth` callers when the lookup succeeds. No files were edited.
+
+</details>
+
+My answers:
+
+1. **and 2. Agree — fixed by undoing round 1's `renderAuth` reorder.** Both regressions came from it: the
+   old order clears the panel and resets its flags before it reads the account, which is what retires the
+   "saved to cloud" claim and detaches the form. `js/cloud.js` is now identical to `main`; the PR changes
+   only `shareSong` again, as the ticket's constraint asks. `shareSong` keeps its round-1 fix (the line
+   first, the redraw's throw contained), so the share still resolves with the raised resting line.
+   **This partly reverses my round-1 answer:** I now decline round 1's "keep the panel usable" for the
+   panel itself. With a lookup that keeps throwing, Home's panel goes blank, as it does on `main` after
+   *any* cloud call's redraw — saves, loads, lists — not only a share. Fixing it means deciding what the
+   panel says when the account can't be read, a TUN-128 question with more than one defensible answer:
+   filed as **TUN-149** (Backlog, `needs-owner`, M), with both of these findings as its traps.
+
+**Missing tests — added**, in `tests/cloud-sync.test.mjs`:
+- Finding 1: the round-1 test now starts from the "saved to cloud" row, and after the failed share asserts
+  no stale "saved to cloud", then a progress save (`commitProgress()`, the call `stageComplete()` reaches
+  through `markPackageLevelDone()`) does not throw, keeps the level on this device, redraws nothing, and
+  queues its cloud save. I drive `commitProgress()` directly instead of a whole level: it is the call that
+  threw, and the cloud-sync harness has no level on screen.
+- Finding 2: "closing Home while the account lookup throws still empties the panel, so no passphrase stays
+  in it" — a stand-in filled form in the signed-in panel, every lookup throwing, `closeHome()`: Home is
+  hidden and the panel holds nothing. Simpler than GPT's held-GET sign-in: what matters is the order inside
+  `renderAuth`, which this reaches directly. (`closeHome()` still throws there, as on `main`: TUN-149.)
+
+Mutation audit: with round 1's `renderAuth` put back, both tests fail; with the round-0 `shareSong`, the
+share test fails. 97/97 in `tests/cloud-resting.test.mjs` + `tests/cloud-sync.test.mjs`.
+
+**Re-review skipped:** round 2 found only Mediums, and the fix returns `renderAuth` to `main` rather than
+changing behaviour beyond what GPT asked (owner's delegation, 2026-11-29). So the head is **not
+GPT-approved**: round 2's findings are answered above, unreviewed by GPT.

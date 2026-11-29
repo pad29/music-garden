@@ -240,14 +240,12 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
   const saved=ok && _pushSeq===push;
   return finish(saved ? "saved to cloud" : undefined,{ signedIn:true, saved }); }
 const authbox=document.getElementById("authbox");
-function renderAuth(status){ if(!authbox) return;
-  // This tab's sync is shown only while the shared session still names its account (TUN-128). One found gone or
-  // replaced here ends, as a save would find it: the row never names another account, and nothing stays writable.
-  // Read before the panel is cleared (TUN-145): an account lookup that throws leaves the panel as it was, never blank.
-  if(cognitoReady() && cloudOn && !accountIs(_syncUser,_syncSub)) dropSync();
-  authbox.innerHTML=""; _authShowsSignedIn=false; _authSaysSaved=false; _authForm=null;
+function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authShowsSignedIn=false; _authSaysSaved=false; _authForm=null;
   if(!cognitoReady()){ const d=document.createElement("div"); d.className="hint";
     d.textContent="Cloud sign-in unavailable right now — your progress is still saved on this device."; authbox.appendChild(d); return; }
+  // This tab's sync is shown only while the shared session still names its account (TUN-128). One found gone or
+  // replaced here ends, as a save would find it: the row never names another account, and nothing stays writable.
+  if(cloudOn && !accountIs(_syncUser,_syncSub)) dropSync();
   if(cloudOn){ _authShowsSignedIn=true; _authSaysSaved=status==="saved to cloud"; const row=document.createElement("div"); row.className="authrow";
     row.appendChild(document.createTextNode("☁️ Signed in as ")); const b=document.createElement("b"); b.textContent=gardenDisplayName(_syncUser);
     row.appendChild(b); row.appendChild(document.createTextNode(
