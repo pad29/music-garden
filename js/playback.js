@@ -240,18 +240,22 @@ function pump(){
   if(ct>=endTime){ stop(); return; }
   Transport.timer=setTimeout(pump,wake);
 }
+// A booked column's vines ring whether or not its picture is ever drawn: paintDue coalesces a backlog (a hidden tab
+// waking, two columns due in one frame) into ONE paint, and Stop discards what is queued — but every one of those
+// attacks was booked and sounds (TUN-143). ringVine itself skips a ring with no time left.
+const ringBooked=p=>{ for(const v of p.rings) ringVine(v.id, v.ms, p.sounds); };
 function paintDue(ct){
   let last=null, stale=false;
-  while(paintQ.length && paintQ[0].at<=ct+0.02){ const p=paintQ.shift();
+  while(paintQ.length && paintQ[0].at<=ct+0.02){ const p=paintQ.shift(); ringBooked(p);
     if(paintQ.length && paintQ[0].at<=ct-0.12) stale=true;    // back from a hidden tab: coalesce the backlog
     last=p; }
   if(last) paintCol(last.col, stale, last);
 }
-// `booked` is the paint-queue entry ({sounds, rings}); a paint with none (a direct call) reads the column as it is now.
+// `booked` is the paint-queue entry; its vines were rung by paintDue (ringBooked). ringVine (js/grid.js) keeps the
+// glow by note id, so a redraw while it sounds keeps it (TUN-143). A paint with no booking (a direct call) reads
+// the column as it is now.
 function paintCol(col,stale,booked){
-  // ringVine (js/grid.js) keeps the glow by note id, so a redraw while it sounds keeps it (TUN-143). The ring is the
-  // BOOKING's, not the picture's: recorded even when the column can no longer be drawn (the field shrank under it).
-  if(!stale) for(const v of booked ? booked.rings : bookedRings(col)) ringVine(v.id, v.ms, booked && booked.sounds);
+  if(!booked && !stale) for(const v of bookedRings(col)) ringVine(v.id, v.ms);
   if(col>=COLS || !cells[0] || col>=cells[0].length) return;  // a queued paint can outlive a rebuildField (song load,
   for(const el of litEls) el.classList.remove("col-playing"); // palette swap) — the old tick() was atomic against that
   litEls.length=0;
@@ -294,8 +298,8 @@ const Transport={ timer:null,
       for(const e of colGains) if(e.when>ct)                  // plays on for a beat and a level change bleeds the old
         e.g.forEach(g=>g.gain.setValueAtTime(0,ct));          // song over the new intro. Sounding notes still ring out.
       endUnsoundedRings(ct);                                  // …and a vine painted before its silenced attack goes dark,
-      for(const p of paintQ) if(!(p.sounds>ct))               // while one that sounded before its paint came due still
-        for(const v of p.rings) ringVine(v.id, v.ms, p.sounds); }   // lights, for what is left of its ring
+      for(const p of paintQ) if(!(p.sounds>ct)) ringBooked(p); }   // while one that sounded before its paint came due
+                                                              // still lights, for what is left of its ring
     paintQ.length=0; litEls.length=0; },
   // Tempo (per slider pixel) / groove mid-play: re-anchor at the next UNBOOKED column. Nothing past bookTick
   // is booked, so there is nothing to cancel, ticks stay integral, and no column can re-fire.
