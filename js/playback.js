@@ -141,8 +141,9 @@ let countInGain=null, countInTimers=[];
 function clearCountIn(){
   if(countInGain){ try{ countInGain.gain.setValueAtTime(0, nowSec()); }catch(e){} countInGain=null; }
   countInTimers.forEach(clearTimeout); countInTimers.length=0; }
-// Booked through ONE gain of its own rather than pushed into colGains: appending an entry whose `when` is
-// earlier than a stale hidden-tab booking would break that ledger's FIFO order, and this needs no ledger.
+// Booked through ONE gain of its own rather than pushed into colGains: this needs no ledger. (It was also kept out
+// because the ledger was once freed from its head only, which an early-`when` entry would have disordered; pump()
+// now checks every entry — TUN-146.)
 function bookCountIn(pre){
   countInGain=actx.createGain(); countInGain.connect(clickBus);
   const was=clickBus; clickBus=countInGain;                     // clickAt reads clickBus at call time
@@ -238,8 +239,8 @@ function pump(){
   // Derived now, so the two ceilings can never drift apart again: 8 columns below 60 BPM, 6 below 53.
   // And derived from the tempo each column was BOOKED at (its `until`, bookColumn), never the live slider: a note
   // booked at 40 BPM keeps its 6s hold when the tempo is raised to 180, and a 180 window would cut it at 4.3s
-  // (TUN-146). Each column goes when its own window ends, so after a raise the faster columns booked behind a slow
-  // one are not held back by it; the rest keep their booking order, which Transport.end() and bookCountIn rely on.
+  // (TUN-146). Every entry is checked, and each column goes when its own window ends, so after a raise the faster
+  // columns booked behind a slow one are not held back by it.
   let keep=0;
   for(const e of colGains){
     if(e.until<ct) e.g.forEach(g=>{ try{ g.disconnect(); }catch(x){} });   // or a ten-minute loop grows the graph forever

@@ -32,3 +32,38 @@ Branch `ao/held-note-tempo/root` · Size S · filed from TUN-143's round-3 PR re
   slider's handlers (TUN-148 is in them today) are not touched.
 
 Design checkpoint: S, not `needs-owner`, no open questions — build.
+
+## PR review — round 1 (`gpt-6.2-astra`, head `318142c`, PR #216)
+
+**Verdict: changes requested.** *"I found no production path on `318142c` where cleanup cuts a supported note short.
+The new test would catch the original 4.33-second cutoff, but it can also pass without booking a six-second note."*
+
+### Findings
+1. **Medium — Make the regression test observe the booking and raise the tempo during the hold.** *"`playRow` is a
+   no-op, and the test obtains its six-second expectation by calling `holdOf` separately. If `bookColumn` dropped the
+   hold argument, the music box would play a short note and every new cleanup assertion would still pass. Also,
+   `retime()` runs with the audio clock 60 ms before the attack."* — **Agreed.** `playRow` now records the row,
+   attack and hold `bookColumn` hands it, and the tempo is raised 100 ms after the attack.
+2. **Medium — Cover the case where the slider and booking anchor already disagree.** *"Replacing
+   `TICKS_PER_COL * anchorSPT` in the new deadline with `stepDur() / 1000` would pass all three new tests. A shared
+   cloud song can finish loading during playback and set the slider to 180 while the anchor still books at 40."* —
+   **Agreed.** New test; the code already used `anchorSPT`, so no code change.
+3. **Low — Correct the claimed ordering dependency.** *"`Transport.end()` checks every entry's `when`, and
+   `bookCountIn()` uses a separate gain. … Remove that claim."* — **Agreed.** Removed from `pump()`'s comment and the
+   test; the FIFO rationale above `bookCountIn` and in EDITOR-DESIGN §16's click paragraph, which this change made
+   historical, now says so.
+
+### Missing tests (all three added, `tests/held-note-tempo.test.mjs`)
+1. Record the row, attack and 6 s hold passed to `playRow`; pump to attack + 0.10 s, raise to 180 and retime; all
+   five gains connected through attack + 9 s, cut on the next pump — the first test, strengthened.
+2. 40 BPM anchor, slider at 180 without retiming, then book the vine: survives attack + 4.5 s, cut after
+   attack + 9 s — new test.
+3. An eight-step vine on level-swung column 2 at 40 BPM: connected between straight + 9 s and attack + 9 s, then
+   cut — new test.
+
+Mutations run by me after the fixes (each fails the file): the unfixed `js/playback.js` (3 tests fail; cut at
+4.35 s), `until` from `stepDur()` (fails the slider/anchor test at 4.34 s), `until` from the straight tick (fails
+the swing test at 8.27 s), the hold dropped from `playRow` (4 fail).
+
+**Re-review: skipped** — the round found only Medium and Low, and the fixes are tests and comments with no change in
+behaviour (the delegation of 2026-11-29). The head after this round is therefore **not** GPT-approved.
