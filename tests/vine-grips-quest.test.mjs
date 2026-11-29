@@ -13,6 +13,7 @@ import { boot, grips, seedVine } from "./helpers/vine-grips-fixtures.mjs";
 
 const shipped = (g) => Object.keys(g.QUEST_DEFINITIONS);
 const growing = (body) => body.classList.contains("growing");
+const gripOf = (vines, n) => grips(vines).find((k) => String(k.dataset.id) === String(n.id));
 // A seed on the current field, drawn the way an edit draws it — so a grip has something to sit on.
 const plantAndDraw = (g) => { g.modelSetCell(g.ROWS - 1, 0, true); g.reproject(); g.renderVines(); };
 
@@ -39,9 +40,15 @@ test("entering a shipped quest from the Studio drops body.growing and draws no g
     assert.strictEqual(growing(body), false, `${id}: body.growing is not carried in from the Studio`);
     assert.strictEqual(grips(vines).length, 0, `${id}: no grip on the quest's starting field`);
     assert.strictEqual(g.growOn(), false, `${id}: and the pull itself is refused (growOn reads body.growing too)`);
-    plantAndDraw(g);
-    assert.ok(g.melTrack().notes.length > 0, `${id}: the field has seeds`);
-    assert.strictEqual(grips(vines).length, 0, `${id}: and none on a seed planted in the quest`);
+    // A real edit, the player's own click, repainting itself (GPT's PR review, round 1): a click that restored
+    // body.growing on the way would pass a test that redraws the field by hand.
+    const before = g.melTrack().notes.length;
+    const c = [...Array(g.COLS).keys()].find((k) => !g.grid[0][k]);
+    assert.ok(c !== undefined && !g.isLockedRow(0), `${id}: an empty square on the top row to click`);
+    g.cellClick(0, c, g.cells[0][c]);
+    assert.strictEqual(g.melTrack().notes.length, before + 1, `${id}: the click planted a seed`);
+    assert.strictEqual(growing(body), false, `${id}: body.growing stays off after an edit`);
+    assert.strictEqual(grips(vines).length, 0, `${id}: and no grip appears on any seed`);
   }
 });
 
@@ -60,8 +67,10 @@ test("Two Kinds of Walking still grows after a quest", () => {
   g.openPkg("two-kinds-of-walking", 0);    // One Long Step: the level that unlocks grow
   assert.strictEqual(g.isQuestScope(), false, "out of the quest");
   assert.strictEqual(growing(body), true, "the package that teaches growing grows");
-  plantAndDraw(g);
-  assert.ok(grips(vines).length > 0, "and draws grips");
+  // Its starter seed's grip, as the level drew it — before anything here redraws (GPT's PR review, round 1).
+  const starters = g.melTrack().notes;
+  assert.ok(starters.length > 0, "One Long Step opens with a seed planted");
+  for (const n of starters) assert.ok(gripOf(vines, n), `the starter seed ${n.id} has its grip`);
 });
 
 test("a quest scope that grants grow does grow (the class follows the workspace, not the Studio)", () => {
@@ -74,6 +83,7 @@ test("a quest scope that grants grow does grow (the class follows the workspace,
     palette: def.workspace.paletteId, features: [...def.workspace.controlIds, "grow"] });
   g.renderStage();
   assert.strictEqual(growing(body), true, "a quest granting grow sets body.growing");
-  plantAndDraw(g);
-  assert.ok(grips(vines).length > 0, "and its seeds carry grips");
+  const starters = g.melTrack().notes;    // as renderStage drew them, before anything here redraws
+  assert.ok(starters.length > 0, "the quest opens with seeds on its field");
+  for (const n of starters) assert.ok(gripOf(vines, n), `its starter seed ${n.id} has a grip`);
 });
