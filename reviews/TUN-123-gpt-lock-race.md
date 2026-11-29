@@ -1039,3 +1039,17 @@ lock itself — hard-link acquire, guarded release, the handoff — was confirme
   collision without advising deletion; give the zero-byte and ownerless-directory cases a next step), GPT
   design review, build, one PR review. **On B:** file round 5 with `file-ticket`, hand off READY with the
   open Highs stated.
+
+## Owner's decision on round 5, and the follow-up
+
+- **D16 (owner, 2026-11-28, Review 3, through the coordinator): B — merge #205 tonight, under the strict
+  drain (D5).** Informed by a GPT comparison of `origin/main`'s script with `2fc3ec6` (posted verbatim on
+  PR #205), whose verdict was "Safer tonight: 2fc3ec6".
+- **Follow-up: TUN-147** — "Make the GPT lock's stuck-lock recovery safe for every lock shape and every
+  operator" (Backlog; M; design review first). It carries round 5's two Highs and two Mediums verbatim,
+  the comparison's points where #205 is worse than `main` (a lock file with trailing data, the guard-name
+  collision, the two stale states without a usable instruction, a leftover guard on the default path),
+  and GPT's advice for a stuck-lock incident until then: "pause new acquisitions through cleanup, obtain
+  fresh status, and establish what the path contains before acting on recovery output."
+- **Windows 200 rounds on the final script `2fc3ec6`** (CRLF checkout, Git Bash): 200/200, 10 batches of
+  20, 8:45–9:14 PM.
