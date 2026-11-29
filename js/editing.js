@@ -16,8 +16,9 @@ if(vinesEl){
     e.preventDefault(); e.stopPropagation();
     try{ g.setPointerCapture(e.pointerId); }catch(x){}
     const r=projRow(n.pitch), c=noteCol(n), L=vineLen(n);
-    let s=vinesEl.querySelector('.stem[data-id="'+n.id+'"]');       // pre-make the stem so the drag can grow it
-    if(!s){ s=document.createElement("div"); s.className="stem"; s.dataset.id=n.id;   // WITHOUT a re-render, which would
+    let s=vinesEl.querySelector('.stem[data-id="'+n.id+'"]');       // pre-make the stem so the drag can grow it — lit
+    // if its note is still ringing (vineRings, js/grid.js — TUN-143); the ring's own timer clears it in place
+    if(!s){ s=document.createElement("div"); s.className="stem"+(vineRings.has(n.id)?" ringing":""); s.dataset.id=n.id;   // WITHOUT a re-render, which would
       s.style.left=stemLeft(c)+"px"; s.style.top=stemTop(r)+"px";                     // destroy the element holding capture
       s.style.width="0px"; s.style.display="none"; vinesEl.appendChild(s); }
     // Anchor in FIELD coordinates, re-read per event the way trayGridPos and cursorFromEvent already do. A raw

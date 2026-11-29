@@ -286,13 +286,36 @@ const vinesEl=document.getElementById("vines");
 const vineLen=n=>Math.max(1,Math.round(n.durationTicks/TICKS_PER_COL));
 const stemLeft=c=>TRAY_PAD+c*TRAY_CW+26, stemTop=r=>TRAY_PAD+r*TRAY_CH+8, stemW=L=>(L-1)*TRAY_CW+8;
 const gripLeft=(c,L)=>TRAY_PAD+(c+L-1)*TRAY_CW+24;
+// A sounding vine's glow belongs to its NOTE, not to the stem element that happened to be drawn when it started
+// (TUN-143): renderVines() replaces every stem — a plant, a dig, the Scoop, an undo — and a glow kept on the old
+// element went dark mid-note while its timer cleared a detached one. So the ring is recorded by note id with its
+// own timer, and the timer clears whichever stem is displayed when the ring ENDS. The end time travels with the
+// id, so a redrawn stem keeps the glow exactly until the original ring would have ended, and never past it. A note
+// can ring twice at once (a loop shorter than the vine, or a trim and a replay before the first sound ends), so a
+// note keeps a LIST of live rings and goes dark when the last one ends, in whichever order they end.
+// Each ring remembers its attack's audio time: Transport.end() silences every attack not yet sounding, and a column
+// is painted up to 20ms early (a swung one at its straight time), so endUnsoundedRings() drops those rings with it.
+// And a ring ends at its attack + its duration, not its paint + its duration: a swung column paints early, a
+// throttled tab paints late.
+const vineRings=new Map();   // note id → its live rings, each {at}: the attack's audio time (undefined: already sounding)
+const stemOf=id=>vinesEl&&vinesEl.querySelector('.stem[data-id="'+id+'"]');
+function ringVine(id,ms,at){ const ring={at};
+  if(!vineRings.has(id)) vineRings.set(id,[]); vineRings.get(id).push(ring);
+  const st=stemOf(id); if(st) st.classList.add("ringing");
+  const left = at===undefined || !actx ? ms : ms+(at-nowSec())*1000;   // ms is counted from the attack
+  setTimeout(()=>endRing(id,ring), Math.max(0,left)); }
+function endRing(id,ring){ const live=vineRings.get(id), i=live?live.indexOf(ring):-1; if(i<0) return;
+  live.splice(i,1); if(live.length) return;
+  vineRings.delete(id); const s=stemOf(id); if(s) s.classList.remove("ringing"); }
+function endUnsoundedRings(now){
+  for(const [id,live] of [...vineRings]) for(const ring of [...live]) if(ring.at>now) endRing(id,ring); }
 function renderVines(){ if(!vinesEl) return; vinesEl.innerHTML="";
   const grow=document.body.classList.contains("growing");
   for(const n of melTrack().notes){
     const r=projRow(n.pitch), c=noteCol(n); if(r==null||c<0||c>=COLS) continue;
     const L=Math.min(vineLen(n), COLS-c);
     if(L>1){ const s=document.createElement("div");                 // a plain seed has no stem
-      s.className="stem"+(traySel.includes(n.id)?" tsel":""); s.dataset.id=n.id;
+      s.className="stem"+(traySel.includes(n.id)?" tsel":"")+(vineRings.has(n.id)?" ringing":""); s.dataset.id=n.id;
       s.style.left=stemLeft(c)+"px";                                // starts inside the seed's right edge, so it reads as growing OUT of it
       s.style.top=stemTop(r)+"px"; s.style.width=stemW(L)+"px";
       vinesEl.appendChild(s); }
