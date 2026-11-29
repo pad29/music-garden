@@ -115,3 +115,27 @@ share test fails. 97/97 in `tests/cloud-resting.test.mjs` + `tests/cloud-sync.te
 **Re-review skipped:** round 2 found only Mediums, and the fix returns `renderAuth` to `main` rather than
 changing behaviour beyond what GPT asked (owner's delegation, 2026-11-29). So the head is **not
 GPT-approved**: round 2's findings are answered above, unreviewed by GPT.
+
+## PR review — round 3 (`gpt-6.2-astra`, through `ask.sh`), on `5304ff3`
+
+Run at the coordinator's request (2026-11-29), in place of the skip above: so that the final head has a
+verdict, and GPT could rule on round 2's partial decline and the TUN-149 deferral. Verdict: **Approved**,
+and GPT **accepts** the deferral. Verbatim:
+
+<details><summary>GPT's round-3 review</summary>
+
+**Approved** PR #214 at `5304ff36e884c28cf3b839de9f2fe5fdf7e5a566`. TUN-145 is complete. No required changes or missing tests.
+
+An oversized, uncached share resolves when the lookup throws, including when Home’s redraw throws on a second lookup. It shows exactly the raised resting line, marks the cloud resting, sends no request, copies no link, and leaves `meta.cloudId` unset. A lookup that returns no user keeps the existing sign-in line and preserves the prior resting state. The backend README describes both outcomes accurately.
+
+I verified that an older in-flight request succeeding after the failed share cannot clear the resting state, both within the same sign-in run and after that run was replaced. Small songs and cached cloud IDs still produce their links without reading the account.
+
+**I accept deferral of the blank panel to TUN-149.** This share can now trigger the existing redraw failure, but `js/cloud.js` is byte-for-byte identical to the base. The regression tests cover the two concrete consequences from round 2: local progress is stored and its cloud save queued after the failed share, and closing Home detaches the filled form. Choosing what Home should display while the account is unreadable belongs in the shared panel fix.
+
+The syntax check and all **97 targeted tests** passed. No files were edited.
+
+</details>
+
+No changes, no missing tests. **`5304ff3` is GPT-approved, in round 3 of at most 4.** This entry is the
+only change after it, and by the coordinator's decision it gets no GPT round of its own: it only records
+the round.
