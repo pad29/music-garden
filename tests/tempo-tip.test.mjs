@@ -17,8 +17,9 @@ function tipEl() { return { hidden: true, textContent: "", style: {} }; }
 
 /** A fresh game with a recording tip; `setup` as loadGame's. Window listeners are recorded too. */
 function game(setup = null) {
-  const tip = tipEl(), win = {};
-  const g = loadGame({ fresh: true, elements: { tempoTip: tip }, setup: w => {
+  const tip = tipEl(), win = {}, labelHeard = {};
+  const label = { addEventListener(type, fn) { (labelHeard[type] ||= []).push(fn); }, removeEventListener() {} };
+  const g = loadGame({ fresh: true, elements: { tempoTip: tip, tempoLabel: label }, setup: w => {
     w.addEventListener = (type, fn) => { (win[type] ||= []).push(fn); };
     w.removeEventListener = (type, fn) => { win[type] = (win[type] || []).filter(f => f !== fn); };
     if (setup) setup(w);
@@ -28,7 +29,8 @@ function game(setup = null) {
   tempo.getBoundingClientRect = () => ({ left: 100, top: 50, width: 216, height: 20, right: 316, bottom: 70 });
   const fire = (type, ev = {}) => (tempo.__listeners[type] || []).forEach(fn => fn(ev));
   const fireWin = (type, ev = {}) => (win[type] || []).forEach(fn => fn(ev));
-  return { g, tempo, tip, fire, fireWin };
+  const fireLabel = (type, ev = {}) => (labelHeard[type] || []).forEach(fn => fn(ev));
+  return { g, tempo, tip, fire, fireWin, fireLabel };
 }
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -322,6 +324,84 @@ test("when the load gate opens, a slider the keyboard already holds shows its nu
     "the gate's own listener is added first (load-gate.js is the first script), so it has opened by then");
 });
 
+// GPT's PR review, round 3, Medium 1: a pen or mouse starts nothing while a finger holds the slider.
+test("a pen pressed or resting on the slider during a finger drag leaves nothing once the finger lifts", async () => {
+  const PEN = { pointerType: "pen", button: 0, pointerId: 3 };
+  const lifts = { "Pointer Events": [t => t.fire("pointerdown", FINGER), t => t.fireWin("pointerup", FINGER)],
+    "Touch Events": [t => t.fire("touchstart"), t => t.fire("touchend")] };
+  for (const [name, [down, up]] of Object.entries(lifts)) {
+    const t = game();
+    down(t);
+    t.fire("pointerenter", PEN); t.fire("pointerdown", PEN);
+    up(t);
+    assert.strictEqual(t.tip.hidden, true, name + ": the finger lifted first");
+    await wait(t.g.TIP_PAUSE_MS + PAUSE_SLACK);
+    assert.strictEqual(t.tip.hidden, true, name + ": and the pen's hover never arms");
+    t.fireWin("pointerup", PEN);
+    assert.strictEqual(t.tip.hidden, true, name + ": the pen's own release changes nothing");
+  }
+});
+
+// GPT's PR review, round 3, Medium 2: a mouse press takes over from the keyboard's number, as a finger does.
+test("a mouse drag on a keyboard-focused slider, released off it, leaves nothing; the next arrow brings it back", () => {
+  const t = game(); keyboardOn(t);
+  t.fire("pointerdown", MOUSE);
+  t.tempo.value = 150; t.tempo.oninput();
+  shows(t.tip, t.tempo, "dragging");
+  t.fire("pointerleave", MOUSE); t.fireWin("pointerup", MOUSE);
+  assert.strictEqual(t.tip.hidden, true, "released off the slider, focus still on it");
+  t.fire("keydown", { key: "ArrowRight" });
+  shows(t.tip, t.tempo, "the next arrow");
+  t.fire("keydown", { key: "ArrowLeft" }); t.fire("pointerdown", { pointerType: "mouse", button: 2, pointerId: 1 });
+  shows(t.tip, t.tempo, "a right-button press is no drag and takes nothing over");
+});
+
+// GPT's PR review, round 3, Medium 3 (its label part): a press on the word "Tempo" focuses the slider, and that
+// focus is the press's. Its load-time part is declined (reviews file, round 3).
+test("a tap or click on the word Tempo never shows the keyboard's number; a key press makes the next focus count", () => {
+  for (const press of ["pointerdown", "touchstart"]) {
+    const t = game();
+    t.tempo.matches = sel => sel === ":focus-visible";       // focus rings always shown
+    t.fireLabel(press); t.fire("focus");
+    assert.strictEqual(t.tip.hidden, true, press + " on the label, then the slider's focus");
+    t.fireWin("keydown", { key: "ArrowUp" }); t.fire("keydown", { key: "ArrowUp" });
+    shows(t.tip, t.tempo, press + ": a keyboard step shows the new value");
+  }
+});
+
+// GPT's PR review, round 3, missing test 4: hide and restore the page mid-drag; capture lost with hover pending.
+test("a page hidden and shown again mid-drag stays clear; a capture lost with a hover pending follows the pointer", async () => {
+  let hidden = false;
+  const t = game(w => { const doc = w.document;
+    w.document = new Proxy(doc, { get: (_, p) => p === "hidden" ? hidden : doc[p] }); });
+  t.fire("pointerenter", MOUSE); t.fire("pointerdown", MOUSE);
+  hidden = true;  t.fireWin("visibilitychange");
+  hidden = false; t.fireWin("visibilitychange");
+  assert.strictEqual(t.tip.hidden, true, "hidden, then shown: the drag is over");
+  await wait(t.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  assert.strictEqual(t.tip.hidden, true, "and the hover it had pending never fired");
+
+  const u = game();   // the boundary event comes after the capture is released (Pointer Events § implicit release)
+  u.fire("pointerenter", MOUSE); u.fire("pointerdown", MOUSE); u.fire("lostpointercapture", MOUSE);
+  u.fire("pointerleave", MOUSE);
+  await wait(u.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  assert.strictEqual(u.tip.hidden, true, "off the slider: nothing through the hover deadline");
+  const v = game();
+  v.fire("pointerenter", MOUSE); v.fire("pointerdown", MOUSE); v.fire("lostpointercapture", MOUSE);
+  await wait(v.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  shows(v.tip, v.tempo, "no leave: the pointer is still resting on the slider, so its hover shows");
+});
+
+// GPT's PR review, round 3, Low 4: the tip is not dimmed by the row it sits in.
+test("the tip paints at the note tip's strength: the row's dimming is on each control, not on the row or Tempo's box", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /\.settings\{ margin-top:-2px; \}/, "the row itself is not dimmed");
+  assert.match(html, /label\.ctl, #tempoCtl\{ display:flex; align-items:center; gap:6px; font-size:\.85rem; \}/, "nor the Tempo control");
+  assert.match(html, /\.settings > label\.ctl, #tempoCtl > label, #tempoBox > input\{ opacity:\.874; \}/,
+    "the other controls and Tempo's word and slider keep their old .95 × .92");
+  assert.doesNotMatch(html, /#tempoTip\{[^}]*opacity/, "the tip itself is never dimmed");
+});
+
 test("keyboard: Tab onto the slider or an arrow key shows the number; a click's focus does not; blur hides it", () => {
   const t = game();
   t.fire("focus");                                         // matches() → false: focus from a click or a tap
@@ -345,7 +425,7 @@ test("keyboard: Tab onto the slider or an arrow key shows the number; a click's 
 test("the slider announces its own number: named \"Tempo\" by its label, the tip aria-hidden and outside it", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const ctl = html.match(/<div class="ctl" id="tempoCtl">[^\n]*<\/div>/)[0];
-  assert.match(ctl, /<label for="tempo">Tempo<\/label>/, "the accessible name is the label's one word");
+  assert.match(ctl, /<label for="tempo" id="tempoLabel">Tempo<\/label>/, "the accessible name is the label's one word");
   assert.strictEqual((html.match(/<label[^>]*>[^<]*<input type="range" id="tempo"/g) || []).length, 0,
     "no label wraps the range: one holding the tip would add its number to the name");
   assert.strictEqual((html.match(/for="tempo"/g) || []).length, 1, "exactly one label names it");

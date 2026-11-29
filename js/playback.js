@@ -420,13 +420,18 @@ function stopTempoHover(){ clearTimeout(tempoTip.timer); tempoTip.timer=null; te
 // brings the keyboard's number back).
 function fingerOnTempo(){ stopTempoHover(); tempoTip.drag=null; tempoTip.key=false; tempoTip.pointerFocus=true; }
 const keyboardOnTempo=()=>{ let kb=false; try{ kb=tempoEl.matches(":focus-visible"); }catch(e){} return kb && !tempoTip.pointerFocus; };
-tempoEl.addEventListener("pointerenter",e=>{ if(e.pointerType==="touch") return;   // a tap's own events never start a hover
+const fingerHoldsTempo=()=>tempoTip.touchP!==null || tempoTip.touchT!==null;   // while it does, a mouse or pen starts nothing
+tempoEl.addEventListener("pointerenter",e=>{ if(e.pointerType==="touch" || fingerHoldsTempo()) return;   // a tap's own events never start a hover
   clearTimeout(tempoTip.timer); tempoTip.timer=setTimeout(()=>{ tempoTip.timer=null; tempoTip.hover=true; drawTempoTip(); }, TIP_PAUSE_MS); });
 tempoEl.addEventListener("pointerleave",e=>{ if(e.pointerType==="touch") return; stopTempoHover(); drawTempoTip(); });
 tempoEl.addEventListener("pointerdown",e=>{ const t=tempoTip; t.pointerFocus=true;
   if(e.pointerType==="touch"){ fingerOnTempo(); if(t.touchP===null) t.touchP=e.pointerId; }
-  else if(e.button===0 && t.drag===null) t.drag=e.pointerId;                    // a press shows it at once
+  else if(e.button===0 && t.drag===null && !fingerHoldsTempo()){ t.drag=e.pointerId;   // a press shows it at once…
+    t.key=false; }                                  // …and takes over from the keyboard's number, as a finger does
   drawTempoTip(); });
+// A press on the word "Tempo" focuses the slider too: that focus is the press's, not the keyboard's.
+const tempoLabelEl=document.getElementById("tempoLabel"), pressedTempoLabel=()=>{ tempoTip.pointerFocus=true; };
+tempoLabelEl.addEventListener("pointerdown",pressedTempoLabel); tempoLabelEl.addEventListener("touchstart",pressedTempoLabel,{passive:true});
 const endTempoPointer=e=>{ const t=tempoTip;   // that pointer's release, wherever it lands (another pointer's is not)
   if(e.pointerId===t.drag) t.drag=null; if(e.pointerId===t.touchP) t.touchP=null; drawTempoTip(); };
 addEventListener("pointerup",endTempoPointer); addEventListener("pointercancel",endTempoPointer);

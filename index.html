@@ -68,8 +68,12 @@
   button.toggle.on:active{ box-shadow:0 1px 0 var(--leaf-deep);}
   select{ background:var(--card); color:var(--soil);
     box-shadow:0 3px 0 #D6CBB2, 0 4px 8px rgba(62,58,57,.10), inset 0 0 0 1px var(--line); padding-right:30px;}
-  .settings{ margin-top:-2px; opacity:.95; }
-  label.ctl, #tempoCtl{ display:flex; align-items:center; gap:6px; font-size:.85rem; opacity:.92;}
+  .settings{ margin-top:-2px; }
+  label.ctl, #tempoCtl{ display:flex; align-items:center; gap:6px; font-size:.85rem; }
+  label.ctl{ opacity:.92; }
+  /* The settings row's .95 dimming times a control's .92, put on each control rather than the row, so the Tempo number
+     (TUN-148), which lives inside the row, paints at the note tip's full strength. */
+  .settings > label.ctl, #tempoCtl > label, #tempoBox > input{ opacity:.874; }
   input[type=range]{ accent-color:var(--leaf); }
   .status{ min-height:22px; font-size:.85rem; opacity:.9; margin:4px 0 12px; text-align:center; padding:0 64px; }  /* keep long messages (e.g. famous-song credits) clear of the fixed side buttons at top-right */
   /* ---- The pinned band (phones): Play and the game's voice, always beside the field ----
@@ -712,7 +716,7 @@
     <!-- The Tempo number (TUN-148, js/playback.js) lives in the slider's own box, so layout carries it with the thumb
          wherever the row reflows. The label names the slider by for= and holds only its word: inside it, the tip
          would join the slider's accessible name. aria-hidden, as the slider announces its own value. -->
-    <div class="ctl" id="tempoCtl"><label for="tempo">Tempo</label><span id="tempoBox"><input type="range" id="tempo" min="40" max="180" value="108" /><span id="tempoTip" class="notetip" hidden aria-hidden="true"></span></span></div>
+    <div class="ctl" id="tempoCtl"><label for="tempo" id="tempoLabel">Tempo</label><span id="tempoBox"><input type="range" id="tempo" min="40" max="180" value="108" /><span id="tempoTip" class="notetip" hidden aria-hidden="true"></span></span></div>
     <!-- Groove moved here from the transport row (2026-08-15): it is a set-once CHOICE like Voice and Tempo,
          not a verb, and at 157px it was over half the pinned band's width on a phone — wrapping the row and
          costing 49px of height that the field needs. Every reference to it is by id, so nothing else moved. -->
