@@ -257,3 +257,47 @@ with the game's own `paintDue()`; a ring with no time left is expected to set no
 **Mutation audit (Claude):** 21 mutations over both glow test files, all caught — round 3's set where it still
 applies, plus: only the last drained entry rings (before the fix), and the same even when stale; an expired ring still
 lights; Stop rings a future attack (round 4 noted no test reached that guard); a direct paint rings nothing.
+
+### Follow-up review — its one round (`gpt-6.2-astra`, head `5431aee`, delta `1281791..5431aee`)
+
+**Verdict: CHANGES REQUESTED** — two Lows. GPT confirmed round 4's findings are fixed and found no sound change.
+
+<details><summary>Verbatim</summary>
+
+**CHANGES REQUESTED on head `5431aee`.**
+
+**Sound and ordinary visible play.** I found no audio change across Play, Stop, loops, Jam, swing, count-in, `playFamous`, Listen, level changes, song loads, or tempo drags. An on-time foreground paint still lights each booked vine once. A foreground stall can now show a still-sounding vine that coalescing previously left dark. The playhead, flashes, and blooms still use only the last drained column. TUN-146’s gain-cleanup behavior is unchanged. [js/playback.js:249](https://github.com/pad29/music-garden/blob/5431aee/js/playback.js#L249)
+
+**Round 4.** The coalesced-paint finding is fixed, including stale backlogs. The Stop fix handles attacks already past their deadline, with one exact-deadline exception below. Both new tests would fail against `1281791`. The coalesced test would see the first vine dark after redraw. The Stop test would see the expired vine lit before any timer fired.
+
+### Findings
+
+1. **Low — Stop or Undo can still relight a vine at its exact booked end.** Take a five-step vine at 120 BPM with `sounds = 1.502` and `ms = 1250`. Its booked end is `2.752`. With the audio clock at exactly `2.752`, `ms + (sounds - nowSec()) * 1000` evaluates to `2.2737367544323206e-13`. The `left <= 0` guard misses it, so `ringVine` records the ring, lights the stem, and queues a timeout. An Undo redraw in the same task shows the expired vine lit. Computing the deadline first, `(at + ms / 1000 - nowSec()) * 1000`, gives zero for this case. [js/grid.js:303](https://github.com/pad29/music-garden/blob/5431aee/js/grid.js#L303)
+
+2. **Low — The expired-paint helper can pass its “no timer” assertion when a zero-delay timer was queued.** It searches for a timer whose delay equals the *negative* `left`. With `left = -100`, a `0` ms timer lands in `others`, the assertion passes, and the helper returns a fabricated no-op ring callback. The dedicated Stop test correctly checks the total timer count. [tests/vine-glow-redraw.test.mjs:44](https://github.com/pad29/music-garden/blob/5431aee/tests/vine-glow-redraw.test.mjs#L44)
+
+### Missing tests
+
+1. Put the five-step booking above in the unpainted Stop queue and set the clock to `2.752`. Stop and redraw before firing any callback. Assert the displayed stem is dark and no ring timer was queued.
+2. Drain an already-expired booking through `paintDue()` with `left` clearly negative. Before firing callbacks, check the displayed stem and explicitly reject a zero-delay timer. This exercises the helper’s faulty assertion.
+3. In the 600 ms stale-backlog test, also put a distinct held vine in the **last** drained column. Verify both stems survive redraw and clear at their respective booked ends. The current fixture leaves the last column empty, so an implementation that restores earlier rings but still suppresses the final stale column’s ring would pass. [tests/vine-glow-redraw.test.mjs:481](https://github.com/pad29/music-garden/blob/5431aee/tests/vine-glow-redraw.test.mjs#L481)
+
+Static review of both diffs. I checked the floating-point example independently. I did not execute PR code or edit files.
+
+</details>
+
+**Decision (the coordinator, 8:52 PM, under the owner's delegation):** apply both Lows exactly as GPT described, with
+**no further GPT round**. So these two fixes are not GPT-reviewed.
+
+1. **Low 1 — fixed as GPT wrote it:** `ringVine()` computes the deadline first, `(at + ms/1000 − nowSec())×1000`, so
+   the exact booked end gives 0 and the `left<=0` guard holds. The ■ Stop test gained the exact-deadline case with
+   GPT's own numbers (attack 1.502 s, a 1250 ms ring, the clock at 2.752 s): dark before any timer, no timer queued.
+2. **Low 2 — fixed:** the tests' `paint()` helper, for a ring with no time left, now rejects any zero-delay timer and
+   checks that no ring was recorded for the note (the paint's own flash and bloom timers are all positive).
+
+Missing tests: 1 (the exact deadline at Stop) and 2 (the helper rejecting a zero-delay timer) are in; **3 (a held vine
+in the last column of the stale backlog) is not** — it was not part of the decision, and the coordinator asked for
+the two Lows only.
+
+**Mutation audit (Claude):** 22, all caught — the 21 above plus the old `ms+(at−now)` formula (the float edge). The
+"an expired ring still lights" mutation now fails 13 tests instead of 9: the stronger helper catches it too.

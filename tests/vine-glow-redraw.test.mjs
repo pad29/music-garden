@@ -35,7 +35,8 @@ function paint(g, n, sounds) {
   const r = g.projRow(n.pitch);                            // the ceiling is the sound playRow makes: MIDI[r]
   const ms = Math.min(n.durationTicks * g.anchorSPT * 1000, g.ringCeiling(g.instrEl.value, g.MIDI[r]) * 1000);
   assert.ok(ms > 0 && Number.isFinite(ms), "a positive, finite ring");
-  const now = g.actx.currentTime, left = ms + (sounds - now) * 1000;   // counted from its ATTACK, not its paint
+  const now = g.actx.currentTime, left = (sounds + ms / 1000 - now) * 1000;   // counted from its ATTACK, not its paint
+  const live = (g.vineRings.get(n.id) || []).length;
   g.paintQ.push({ col: 0, at: now, sounds, rings: g.bookedRings(0) });
   const stop = trapTimers();
   let timers;
@@ -44,6 +45,8 @@ function paint(g, n, sounds) {
   const ring = timers.filter((x) => Math.abs(x.ms - left) < 1e-6);
   if (left <= 0) {
     assert.strictEqual(ring.length, 0, "a ring with no time left sets no timer");
+    assert.ok(!timers.some((x) => x.ms <= 0), "not even a zero-delay one");   // the paint's own timers are all positive
+    assert.strictEqual((g.vineRings.get(n.id) || []).length, live, "and records no ring");
     return { ms, ring: { fn() {} }, others: timers };
   }
   assert.strictEqual(ring.length, 1, "the paint set exactly one timer: the ring's duration, from its attack");
@@ -535,4 +538,23 @@ test("■ Stop with three vines booked but unpainted — over, sounding, not yet
   assert.strictEqual(timers.length, 1, "and no timer for the other two");
   ringT[0].fn();
   assert.strictEqual(stemOfNote(vines, sounding).classList.contains("ringing"), false, "dark at its booked end");
+
+  // GPT's review of #211, Low 1: a vine Stop finds at its EXACT booked end. GPT's own numbers — attack at 1.502s, a
+  // 1250ms ring, the clock at 2.752s — where ms+(at-now)*1000 comes out 2.3e-13, not 0, in floating point.
+  const t2 = boot(), g2 = t2.g;
+  g2.modelSetCell(g2.ROWS - 1, 0, true);
+  const m = g2.melTrack().notes.find((q) => g2.noteCol(q) === 0);
+  m.durationTicks = 5 * g2.TICKS_PER_COL;
+  g2.reproject();
+  g2.renderVines();
+  clockAt(g2, 2.752);
+  g2.playing = true;
+  assert.ok(1250 + (1.502 - 2.752) * 1000 > 0, "(the float edge is real)");
+  g2.paintQ.push({ col: 0, at: 1.502, sounds: 1.502, rings: [{ id: m.id, ms: 1250 }] });
+  const stop2 = trapTimers();
+  let timers2;
+  try { g2.stop(); } finally { timers2 = stop2(); }
+  g2.renderVines();                                        // before any timer fires
+  assert.strictEqual(stemOfNote(t2.vines, m).classList.contains("ringing"), false, "at its exact booked end the vine is dark");
+  assert.strictEqual(timers2.length, 0, "and no ring timer was queued");
 });
