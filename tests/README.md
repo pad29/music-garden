@@ -356,7 +356,8 @@ contour. Use it instead of poking `g.grid` directly.
   (`isRising(seq)`); motion detectors read the grid themselves (`isStepwise()`). Check the
   source before assuming.
 - **The DOM stub swallows `value` writes** and always reads back `""`. Three controls have real stubs
-  because their behaviour is data-model behaviour: `#tempo` models a range input's clamping, and
+  because their behaviour is data-model behaviour: `#tempo` models a range input's clamping (and records its listeners in `__listeners`, which
+  `tempo-tip.test.mjs` fires — TUN-148), and
   `#click` models a `<select>` that remembers what it was set to. Without the second, a control's own
   change handler cannot be exercised at all — and a test that pokes the module variable instead is a
   false oracle. That is exactly how the click preference's persistence bug hid: it is written from the
@@ -395,7 +396,7 @@ defect (`setSaves` discarding `Store.set`'s return, so an artifact write could f
 
 ## Scope
 
-It covers the detectors and pulse helpers; meter, grooves, tempo and the click; persistence; pinch and
+It covers the detectors and pulse helpers; meter, grooves, tempo (and the Tempo number tip) and the click; persistence; pinch and
 field zoom; the script list and its load order; the pure seams under the quest work — the projection
 (`projectTracks`), the pulse helpers' explicit-grid forms and `contourSeqFromGrid`; and the quest
 engine itself — the play scope, persistence, the completion session, the QuestRun reducer, phases and

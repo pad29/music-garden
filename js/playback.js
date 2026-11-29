@@ -397,7 +397,75 @@ craftBtn.onclick=()=>{
   if(trayMode && traySel.length){ fusePick(); return; }           // Fuse crafts the Scoop pick
   fuseField();                                                    // no pick: a lone 2–3-seed stack fuses in ONE press; an ambiguous field arms Scoop with a hint
 };
-tempoEl.oninput=()=>{ tempoOnLoan=null; Transport.retime(); };   // the child set it by hand: the loan is over
+tempoEl.oninput=()=>{ tempoOnLoan=null; Transport.retime(); drawTempoTip(); };   // the child set it by hand: the loan is over
+// ---- the Tempo number: shown the way a cell shows its note name (TUN-148) ----
+// The tip keeps no copy of the tempo: it reads tempoEl.value each time it is drawn. Code sets the slider
+// in several places (a groove, a famous tune's loan, song load, undo and redo, cloud and boot settings) and
+// none of them fires "input", so the slider's own value setter redraws a visible tip: every path, and any
+// added later, with nothing to remember at the call. It shows while a mouse or pen rests on the slider
+// (after the note tip's pause), while it is dragged, while a finger is on it (touch has no hover: owner,
+// 2026-11-29), and while the keyboard is on it. aria-hidden in the page: the slider announces its own value.
+const tempoTipEl=document.getElementById("tempoTip");
+// drag: the pointerId of the primary-button mouse or pen press that began a drag (null: none). A finger is seen
+// through Pointer Events (touchP, its pointerId) or Touch Events (touchT, its touch identifier), or both: a browser
+// may send either. Each belongs to the contact that began it, until that contact ends: a second finger or a pen
+// neither takes it over nor ends it. pointerFocus: the slider was last pressed, not reached by a key, so a
+// focus that follows (a tap's own, even after the lift) is not the keyboard's; any key press clears it.
+const tempoTip={ hover:false, drag:null, touchP:null, touchT:null, key:false, timer:null, pointerFocus:false };
+const tempoTipOn=()=>{ const t=tempoTip; return t.hover || t.drag!==null || t.touchP!==null || t.touchT!==null || t.key; };
+function drawTempoTip(){
+  if(!tempoTipOn()){ tempoTipEl.hidden=true; return; }
+  const lo=+tempoEl.min, hi=+tempoEl.max, at=hi>lo ? (+tempoEl.value-lo)/(hi-lo) : 0, THUMB=16;   // ~ the native thumb
+  tempoTipEl.textContent=tempoEl.value;                                         // the number alone (owner, 2026-11-29)
+  // over the thumb, in the slider's own box (#tempoBox): layout carries it wherever the row moves, so nothing measures
+  tempoTipEl.style.left=`calc(${THUMB/2}px + ${+(at*100).toFixed(3)}% - ${+(at*THUMB).toFixed(3)}px)`;
+  tempoTipEl.hidden=false; }
+(()=>{ let o=tempoEl, d; while(o && !(d=Object.getOwnPropertyDescriptor(o,"value"))) o=Object.getPrototypeOf(o);
+  if(!d || !d.set) return;                                                      // wrap the inherited setter, keep its clamping
+  Object.defineProperty(tempoEl,"value",{ configurable:true, enumerable:d.enumerable,
+    get(){ return d.get.call(this); }, set(v){ d.set.call(this,v); drawTempoTip(); } }); })();
+function stopTempoHover(){ clearTimeout(tempoTip.timer); tempoTip.timer=null; tempoTip.hover=false; }
+// A finger takes over the slider: no hover, mouse drag or keyboard state may outlive its lift (the next arrow key
+// brings the keyboard's number back).
+function fingerOnTempo(){ stopTempoHover(); tempoTip.drag=null; tempoTip.key=false; tempoTip.pointerFocus=true; }
+const keyboardOnTempo=()=>{ let kb=false; try{ kb=tempoEl.matches(":focus-visible"); }catch(e){} return kb && !tempoTip.pointerFocus; };
+const fingerHoldsTempo=()=>tempoTip.touchP!==null || tempoTip.touchT!==null;   // while it does, a mouse or pen starts nothing
+tempoEl.addEventListener("pointerenter",e=>{ if(e.pointerType==="touch" || fingerHoldsTempo()) return;   // a tap's own events never start a hover
+  clearTimeout(tempoTip.timer); tempoTip.timer=setTimeout(()=>{ tempoTip.timer=null; tempoTip.hover=true; drawTempoTip(); }, TIP_PAUSE_MS); });
+tempoEl.addEventListener("pointerleave",e=>{ if(e.pointerType==="touch") return; stopTempoHover(); drawTempoTip(); });
+tempoEl.addEventListener("pointerdown",e=>{ const t=tempoTip; t.pointerFocus=true;
+  if(e.pointerType==="touch"){ fingerOnTempo(); if(t.touchP===null) t.touchP=e.pointerId; }
+  else if(e.button===0 && t.drag===null && !fingerHoldsTempo()){ t.drag=e.pointerId;   // a press shows it at once…
+    t.key=false; }                                  // …and takes over from the keyboard's number, as a finger does
+  drawTempoTip(); });
+// A press on the word "Tempo" focuses the slider too: that focus is the press's, not the keyboard's.
+const tempoLabelEl=document.getElementById("tempoLabel"), pressedTempoLabel=()=>{ tempoTip.pointerFocus=true; };
+tempoLabelEl.addEventListener("pointerdown",pressedTempoLabel); tempoLabelEl.addEventListener("touchstart",pressedTempoLabel,{passive:true});
+const endTempoPointer=e=>{ const t=tempoTip;   // that pointer's release, wherever it lands (another pointer's is not)
+  if(e.pointerId===t.drag) t.drag=null; if(e.pointerId===t.touchP) t.touchP=null; drawTempoTip(); };
+addEventListener("pointerup",endTempoPointer); addEventListener("pointercancel",endTempoPointer);
+tempoEl.addEventListener("lostpointercapture",e=>{ if(e.pointerId===tempoTip.drag){ tempoTip.drag=null; drawTempoTip(); } });
+const touchIds=e=>{ const ts=e.changedTouches, ids=[]; for(let i=0; ts && i<ts.length; i++) ids.push(ts[i].identifier); return ids; };
+tempoEl.addEventListener("touchstart",e=>{ fingerOnTempo();
+  if(tempoTip.touchT===null){ const ids=touchIds(e); tempoTip.touchT=ids.length ? ids[0] : 0; }
+  drawTempoTip(); },{passive:true});
+const endTempoTouch=e=>{ const ids=touchIds(e);   // a lifted finger hides it: nothing left stuck on a phone
+  if(!ids.length || ids.includes(tempoTip.touchT)){ tempoTip.touchT=null; drawTempoTip(); } };
+tempoEl.addEventListener("touchend",endTempoTouch); tempoEl.addEventListener("touchcancel",endTempoTouch);
+addEventListener("keydown",()=>{ tempoTip.pointerFocus=false; },true);         // a key, anywhere: the next focus may be the keyboard's
+tempoEl.addEventListener("focus",()=>{ if(keyboardOnTempo()){ tempoTip.key=true; drawTempoTip(); } });   // Tab, not a click or a tap
+tempoEl.addEventListener("keydown",e=>{ if(/^(Arrow|Page)|^(Home|End)$/.test(e.key)){ tempoTip.key=true; drawTempoTip(); } });
+tempoEl.addEventListener("blur",()=>{ tempoTip.key=false; drawTempoTip(); });
+// The window losing focus or the page hiding can swallow a release: nothing survives either.
+const dropTempoTip=()=>{ stopTempoHover(); Object.assign(tempoTip,{ drag:null, touchP:null, touchT:null, key:false }); drawTempoTip(); };
+addEventListener("blur",dropTempoTip);
+addEventListener("visibilitychange",()=>{ if(document.hidden) dropTempoTip(); });   // the document's event, bubbled to the window
+// The load gate holds back the focus a Tab gives the slider while the page is loading. js/load-gate.js opens the
+// gate on DOMContentLoaded, in a listener added before this one; then a slider the keyboard already holds shows
+// its number without another key. A gate that stays shut (a script failed) shows nothing.
+function tempoTipAfterGate(active=document.activeElement){
+  if(loadGateOpen && active===tempoEl && keyboardOnTempo()){ tempoTip.key=true; drawTempoTip(); } }
+document.addEventListener("DOMContentLoaded",()=>tempoTipAfterGate());
 tempoEl.onchange=()=>{ saveUserSettings(); questCommitSetting("tempo"); };   // "change", not "input": a deliberate set, not a drag
 instrEl.onchange=()=>{ if(SAMPLED[instrEl.value]) loadSamples(instrEl.value); saveUserSettings(); questCommitSetting("voice"); };
 document.getElementById("clear").onclick=()=>{ tx("clear",()=>{ wipe(); if(drumsOn) wipeDrums(); }); checkLevel(); };   // one press = one undo step

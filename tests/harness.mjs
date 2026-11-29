@@ -119,13 +119,18 @@ function makeTempoRange({ min, max, value, step }) {
     if (step > 0) n = min + Math.round((n - min) / step) * step;
     return Math.max(min, Math.min(max, n));
   };
+  // Listeners are recorded, not run: tests/tempo-tip.test.mjs fires them through __listeners (TUN-148).
+  const listeners = {};
   return {
     min: String(min), max: String(max), step: String(step),
     get value() { return String(current); },
     set value(next) { current = clamp(next); },
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     style: {},
-    addEventListener() {}, removeEventListener() {},
+    __listeners: listeners,
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); }, removeEventListener() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }),
+    matches: () => false,
   };
 }
 

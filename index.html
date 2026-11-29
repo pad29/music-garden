@@ -68,8 +68,12 @@
   button.toggle.on:active{ box-shadow:0 1px 0 var(--leaf-deep);}
   select{ background:var(--card); color:var(--soil);
     box-shadow:0 3px 0 #D6CBB2, 0 4px 8px rgba(62,58,57,.10), inset 0 0 0 1px var(--line); padding-right:30px;}
-  .settings{ margin-top:-2px; opacity:.95; }
-  label.ctl{ display:flex; align-items:center; gap:6px; font-size:.85rem; opacity:.92;}
+  .settings{ margin-top:-2px; }
+  label.ctl, #tempoCtl{ display:flex; align-items:center; gap:6px; font-size:.85rem; }
+  label.ctl{ opacity:.92; }
+  /* The settings row's .95 dimming times a control's .92, put on each control rather than the row, so the Tempo number
+     (TUN-148), which lives inside the row, paints at the note tip's full strength. */
+  .settings > label.ctl, #tempoCtl > label, #tempoBox > input{ opacity:.874; }
   input[type=range]{ accent-color:var(--leaf); }
   .status{ min-height:22px; font-size:.85rem; opacity:.9; margin:4px 0 12px; text-align:center; padding:0 64px; }  /* keep long messages (e.g. famous-song credits) clear of the fixed side buttons at top-right */
   /* ---- The pinned band (phones): Play and the game's voice, always beside the field ----
@@ -576,6 +580,9 @@
     background:var(--soil); color:var(--cream); font-weight:700; font-size:.82rem;
     padding:3px 9px; border-radius:8px; pointer-events:none; white-space:nowrap;
     box-shadow:0 4px 14px rgba(62,58,57,.35); }
+  /* the Tempo number (TUN-148): the note tip's look, anchored in the slider's box rather than the viewport; under every toast, card and overlay */
+  #tempoBox{ position:relative; display:flex; }
+  #tempoTip{ position:absolute; top:-6px; z-index:50; }
   .landingcard{ width:400px; max-width:92vw; text-align:center; padding:28px 24px;
     background:linear-gradient(165deg,#FFFFFF,#F7EFDC); border:1px solid rgba(244,201,93,.7);
     box-shadow:0 0 50px rgba(62,58,57,.25); animation:pop .4s ease-out;}
@@ -706,7 +713,10 @@
          tempo, since that is where an 8-column vine is longest, so a faster maximum only makes notes shorter;
          and the column-gain GC window is derived from stepDur() rather than fixed. Nothing the game assigns
          comes near it - FAMOUS_TEMPO tops out at 156 - and tests/tempo-fixes.test.mjs asserts exactly that. -->
-    <label class="ctl">Tempo <input type="range" id="tempo" min="40" max="180" value="108" /></label>
+    <!-- The Tempo number (TUN-148, js/playback.js) lives in the slider's own box, so layout carries it with the thumb
+         wherever the row reflows. The label names the slider by for= and holds only its word: inside it, the tip
+         would join the slider's accessible name. aria-hidden, as the slider announces its own value. -->
+    <div class="ctl" id="tempoCtl"><label for="tempo" id="tempoLabel">Tempo</label><span id="tempoBox"><input type="range" id="tempo" min="40" max="180" value="108" /><span id="tempoTip" class="notetip" hidden aria-hidden="true"></span></span></div>
     <!-- Groove moved here from the transport row (2026-08-15): it is a set-once CHOICE like Voice and Tempo,
          not a verb, and at 157px it was over half the pinned band's width on a phone — wrapping the row and
          costing 49px of height that the field needs. Every reference to it is by id, so nothing else moved. -->
