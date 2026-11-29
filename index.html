@@ -1025,6 +1025,8 @@
 
 <!-- The Cognito sign-in library, pinned and served from this site (vendor/README.md). Not a game script: the
      tools list vendor/ scripts apart, and the load gate ignores them, so without it the game runs guest-only. -->
+<!-- the Tempo slider's number (TUN-148, js/playback.js): the note tip's look; aria-hidden, as the slider announces its own value -->
+<span id="tempoTip" class="notetip" hidden aria-hidden="true"></span>
 <script src="vendor/cognito/amazon-cognito-identity.min.js"></script>
 <script src="js/load-gate.js"></script>
 <script src="js/palettes.js"></script>

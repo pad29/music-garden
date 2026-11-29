@@ -15,6 +15,7 @@ function buildGrid(){
 }
 buildGrid();
 // ---- hover tooltip: show a cell's note name only after the cursor pauses on it (requirement #6) ----
+const TIP_PAUSE_MS=450;   // the pause before a hover tip shows — the note names here, the Tempo number (js/playback.js)
 let noteTipEl=null, noteTipTimer=null;
 function hideNoteTip(){ if(noteTipTimer){ clearTimeout(noteTipTimer); noteTipTimer=null; }
   if(noteTipEl){ noteTipEl.remove(); noteTipEl=null; } }
@@ -24,7 +25,7 @@ gridEl.addEventListener("mouseover",e=>{ const cell=e.target.closest(".cell"); i
     const b=cell.getBoundingClientRect();
     noteTipEl=document.createElement("div"); noteTipEl.className="notetip"; noteTipEl.textContent=cell.dataset.note;
     noteTipEl.style.left=(b.left+b.width/2)+"px"; noteTipEl.style.top=(b.top-6)+"px";
-    document.body.appendChild(noteTipEl); }, 450); });
+    document.body.appendChild(noteTipEl); }, TIP_PAUSE_MS); });
 gridEl.addEventListener("mouseleave",hideNoteTip);                            // left the field entirely
 scroller.addEventListener("scroll",hideNoteTip);                              // don't leave a stale tip when the field scrolls
 // ---------- The camera: one law for following the playhead AND the cursor ----------

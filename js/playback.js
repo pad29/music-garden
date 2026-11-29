@@ -388,7 +388,43 @@ craftBtn.onclick=()=>{
   if(trayMode && traySel.length){ fusePick(); return; }           // Fuse crafts the Scoop pick
   fuseField();                                                    // no pick: a lone 2–3-seed stack fuses in ONE press; an ambiguous field arms Scoop with a hint
 };
-tempoEl.oninput=()=>{ tempoOnLoan=null; Transport.retime(); };   // the child set it by hand: the loan is over
+tempoEl.oninput=()=>{ tempoOnLoan=null; Transport.retime(); drawTempoTip(); };   // the child set it by hand: the loan is over
+// ---- the Tempo number: shown the way a cell shows its note name (TUN-148) ----
+// The tip keeps no copy of the tempo: it reads tempoEl.value each time it is drawn. Code sets the slider
+// in several places (a groove, a famous tune's loan, song load, undo and redo, cloud and boot settings) and
+// none of them fires "input", so the slider's own value setter redraws a visible tip: every path, and any
+// added later, with nothing to remember at the call. It shows while a mouse or pen rests on the slider
+// (after the note tip's pause), while it is dragged, while a finger is on it (touch has no hover: owner,
+// 2026-11-29), and while the keyboard is on it. aria-hidden in the page: the slider announces its own value.
+const tempoTipEl=document.getElementById("tempoTip");
+const tempoTip={ hover:false, drag:false, touch:false, key:false, timer:null };
+function drawTempoTip(){ const t=tempoTip;
+  if(!(t.hover||t.drag||t.touch||t.key)){ tempoTipEl.hidden=true; return; }
+  const b=tempoEl.getBoundingClientRect(), lo=+tempoEl.min, hi=+tempoEl.max, THUMB=16;   // ~ the native thumb's width
+  const at=hi>lo ? (+tempoEl.value-lo)/(hi-lo) : 0;
+  tempoTipEl.textContent=tempoEl.value;                                         // the number alone (owner, 2026-11-29)
+  tempoTipEl.style.left=(b.left+THUMB/2+at*(b.width-THUMB))+"px"; tempoTipEl.style.top=(b.top-6)+"px";   // over the thumb
+  tempoTipEl.hidden=false; }
+(()=>{ let o=tempoEl, d; while(o && !(d=Object.getOwnPropertyDescriptor(o,"value"))) o=Object.getPrototypeOf(o);
+  if(!d || !d.set) return;                                                      // wrap the inherited setter, keep its clamping
+  Object.defineProperty(tempoEl,"value",{ configurable:true, enumerable:d.enumerable,
+    get(){ return d.get.call(this); }, set(v){ d.set.call(this,v); drawTempoTip(); } }); })();
+const notTouch=e=>e.pointerType!=="touch";   // a tap's compatibility events must never start a hover tip on a phone
+tempoEl.addEventListener("pointerenter",e=>{ if(!notTouch(e)) return; clearTimeout(tempoTip.timer);
+  tempoTip.timer=setTimeout(()=>{ tempoTip.timer=null; tempoTip.hover=true; drawTempoTip(); }, TIP_PAUSE_MS); });
+tempoEl.addEventListener("pointerleave",e=>{ if(!notTouch(e)) return; clearTimeout(tempoTip.timer); tempoTip.timer=null;
+  tempoTip.hover=false; drawTempoTip(); });
+tempoEl.addEventListener("pointerdown",e=>{ if(notTouch(e)){ tempoTip.drag=true; drawTempoTip(); } });   // a press shows it at once
+const endTempoDrag=()=>{ if(tempoTip.drag){ tempoTip.drag=false; drawTempoTip(); } };   // released anywhere, even off the slider
+addEventListener("pointerup",endTempoDrag); addEventListener("pointercancel",endTempoDrag);
+tempoEl.addEventListener("touchstart",()=>{ tempoTip.touch=true; drawTempoTip(); },{passive:true});
+const endTempoTouch=()=>{ tempoTip.touch=false; drawTempoTip(); };   // a lifted finger hides it: nothing left stuck on a phone
+tempoEl.addEventListener("touchend",endTempoTouch); tempoEl.addEventListener("touchcancel",endTempoTouch);
+tempoEl.addEventListener("focus",()=>{ let kb=false; try{ kb=tempoEl.matches(":focus-visible"); }catch(e){}   // Tab, not a click
+  if(kb){ tempoTip.key=true; drawTempoTip(); } });
+tempoEl.addEventListener("keydown",e=>{ if(/^(Arrow|Page)|^(Home|End)$/.test(e.key)){ tempoTip.key=true; drawTempoTip(); } });
+tempoEl.addEventListener("blur",()=>{ tempoTip.key=false; drawTempoTip(); });
+addEventListener("scroll",drawTempoTip); addEventListener("resize",drawTempoTip);   // fixed-position: follow the slider
 tempoEl.onchange=()=>{ saveUserSettings(); questCommitSetting("tempo"); };   // "change", not "input": a deliberate set, not a drag
 instrEl.onchange=()=>{ if(SAMPLED[instrEl.value]) loadSamples(instrEl.value); saveUserSettings(); questCommitSetting("voice"); };
 document.getElementById("clear").onclick=()=>{ tx("clear",()=>{ wipe(); if(drumsOn) wipeDrums(); }); checkLevel(); };   // one press = one undo step
