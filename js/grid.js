@@ -299,10 +299,14 @@ const gripLeft=(c,L)=>TRAY_PAD+(c+L-1)*TRAY_CW+24;
 // throttled tab paints late.
 const vineRings=new Map();   // note id → its live rings, each {at}: the attack's audio time (undefined: already sounding)
 const stemOf=id=>vinesEl&&vinesEl.querySelector('.stem[data-id="'+id+'"]');
-function ringVine(id,ms,at){ const ring={at};
+function ringVine(id,ms,at){
+  // ms is counted from the attack. The deadline first, then the time left: at the exact booked end that is 0, where
+  // ms+(at-now)*1000 can come out a hair above it in floating point (GPT, #211's review).
+  const timed = at!==undefined && !!actx, left = timed ? (at+ms/1000-nowSec())*1000 : ms;
+  if(timed && left<=0) return;                             // its sound is over: nothing to light (a Stop, a backlog)
+  const ring={at};
   if(!vineRings.has(id)) vineRings.set(id,[]); vineRings.get(id).push(ring);
   const st=stemOf(id); if(st) st.classList.add("ringing");
-  const left = at===undefined || !actx ? ms : ms+(at-nowSec())*1000;   // ms is counted from the attack
   setTimeout(()=>endRing(id,ring), Math.max(0,left)); }
 function endRing(id,ring){ const live=vineRings.get(id), i=live?live.indexOf(ring):-1; if(i<0) return;
   live.splice(i,1); if(live.length) return;

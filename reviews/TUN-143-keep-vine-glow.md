@@ -211,3 +211,93 @@ a timer counted from the paint.
 **No round-4 re-review**, under the owner's delegation for 2026-11-28: round 3 found only Mediums, and each fix is the
 one GPT asked for. The head is therefore not GPT-approved: three rounds, each finding new Mediums further from the
 ticket's core. The owner decides whether to spend round 4 (the cap).
+
+## PR review — round 4 of 4 (`gpt-6.2-astra`, head `1281791`, delta `830d43c..1281791`)
+
+The coordinator ran round 4 under the owner's delegation. **Verdict: CHANGES REQUESTED.** It was not clean and it is
+the cap, so #208 stopped at `1281791` for the owner. The owner chose a follow-up PR with one review (about 7:30 PM,
+relayed by the coordinator).
+
+<details><summary>Round 4, verbatim</summary>
+
+**CHANGES REQUESTED on head `1281791`.** I found no change to audio booking or gain cancellation across Play, Stop, loops, Jam, swing, count-in, famous reveals, Listen, level or song changes, or tempo drags. Two glow errors remain when paints are delayed.
+
+### Findings
+
+1. **Medium — A coalesced paint can lose a vine that is still sounding.** At 180 BPM, columns are about 167 ms apart. A normal 250 ms hidden-tab wake can drain two due entries together. If the first starts an eight-step vine, `paintDue()` discards its entry and passes only the last to `paintCol()`. Returning to the tab or redrawing shows a dark stem while the note is still audible. With a larger backlog, `stale` suppresses even the last entry’s rings. This leaves a gap in the round-3 fix: Stop preserves the sounding ring if it runs before the queue drains, but cannot recover it afterward. Ring bookkeeping needs to inspect every drained entry while the playhead and transient effects can still coalesce. [js/playback.js:245](https://github.com/pad29/music-garden/blob/1281791/js/playback.js#L245) · [js/playback.js:254](https://github.com/pad29/music-garden/blob/1281791/js/playback.js#L254)
+
+2. **Low — Stop can relight a vine after its sound has ended.** If a queued attack and its entire sampled duration have elapsed before Stop or Undo, `Transport.end()` passes it to `ringVine()`. That function records the ring and lights the stem before computing the remaining time. A zero-delay timeout clears it in a later task, so Undo can redraw the expired stem lit. Check the remaining duration before recording or lighting the ring. Several tests currently require a timer for an already-expired setup ring. [js/playback.js:297](https://github.com/pad29/music-garden/blob/1281791/js/playback.js#L297) · [js/grid.js:302](https://github.com/pad29/music-garden/blob/1281791/js/grid.js#L302) · [tests/vine-glow-redraw.test.mjs:371](https://github.com/pad29/music-garden/blob/1281791/tests/vine-glow-redraw.test.mjs#L371)
+
+### Missing tests
+
+1. Queue a long vine followed by an empty column. Advance the audio clock until both paints are due while the vine still sounds. Run `paintDue()`, redraw, and verify the displayed stem stays lit until its original booked end. Repeat with enough backlog to set `stale`.
+2. Leave three booked vines unpainted at Stop: one expired, one still sounding, and one with a future attack. Redraw **before firing any timer** and verify only the sounding vine is lit. Fire its remaining-duration timer and verify it goes dark. This also covers the new Stop loop’s future-attack guard, which the existing painted-attack cancellation tests do not reach.
+
+By static inspection, the new tests would catch the specific round-3 bugs they name, including the stored-pitch error and expiry measured from paint. The gain-cleanup issue is unchanged and remains with TUN-146. I did not execute PR code or edit files.
+
+</details>
+
+## Follow-up PR (on top of #208) — round 4's two findings
+
+Branch `ao/vine-glow/delayed-paints`, from #208's head `1281791`.
+
+1. **Medium — agreed, fixed.** `paintDue()` now rings every entry it drains (`ringBooked(p)`, in the loop), the
+   `stale` backlog included; `paintCol()` lights booked vines no longer, and reads the column itself only for a direct
+   call with no booking. `Transport.end()` uses the same `ringBooked()` for its sounded-but-unpainted entries.
+2. **Low — agreed, fixed.** `ringVine()` returns before recording or lighting a ring that has an attack time and no
+   time left (`left<=0`). A direct call has no attack time, so it keeps its full `ms` (TUN-137's tests paint with a
+   zero tick length and expect a ring).
+
+Missing tests — **both added**: through the real `pump()`, a tab waking 300 ms and 600 ms late (one paint for two
+columns, then a `stale` backlog) → the vine in the coalesced column is lit through a redraw until its booked end; and
+■ Stop with three vines booked but unpainted (over, sounding, not yet begun) → before any timer, only the sounding one
+is lit, with the only timer, for what is left of it. The tests' `paint()` helper now queues its entry and drains it
+with the game's own `paintDue()`; a ring with no time left is expected to set no timer.
+
+**Mutation audit (Claude):** 21 mutations over both glow test files, all caught — round 3's set where it still
+applies, plus: only the last drained entry rings (before the fix), and the same even when stale; an expired ring still
+lights; Stop rings a future attack (round 4 noted no test reached that guard); a direct paint rings nothing.
+
+### Follow-up review — its one round (`gpt-6.2-astra`, head `5431aee`, delta `1281791..5431aee`)
+
+**Verdict: CHANGES REQUESTED** — two Lows. GPT confirmed round 4's findings are fixed and found no sound change.
+
+<details><summary>Verbatim</summary>
+
+**CHANGES REQUESTED on head `5431aee`.**
+
+**Sound and ordinary visible play.** I found no audio change across Play, Stop, loops, Jam, swing, count-in, `playFamous`, Listen, level changes, song loads, or tempo drags. An on-time foreground paint still lights each booked vine once. A foreground stall can now show a still-sounding vine that coalescing previously left dark. The playhead, flashes, and blooms still use only the last drained column. TUN-146’s gain-cleanup behavior is unchanged. [js/playback.js:249](https://github.com/pad29/music-garden/blob/5431aee/js/playback.js#L249)
+
+**Round 4.** The coalesced-paint finding is fixed, including stale backlogs. The Stop fix handles attacks already past their deadline, with one exact-deadline exception below. Both new tests would fail against `1281791`. The coalesced test would see the first vine dark after redraw. The Stop test would see the expired vine lit before any timer fired.
+
+### Findings
+
+1. **Low — Stop or Undo can still relight a vine at its exact booked end.** Take a five-step vine at 120 BPM with `sounds = 1.502` and `ms = 1250`. Its booked end is `2.752`. With the audio clock at exactly `2.752`, `ms + (sounds - nowSec()) * 1000` evaluates to `2.2737367544323206e-13`. The `left <= 0` guard misses it, so `ringVine` records the ring, lights the stem, and queues a timeout. An Undo redraw in the same task shows the expired vine lit. Computing the deadline first, `(at + ms / 1000 - nowSec()) * 1000`, gives zero for this case. [js/grid.js:303](https://github.com/pad29/music-garden/blob/5431aee/js/grid.js#L303)
+
+2. **Low — The expired-paint helper can pass its “no timer” assertion when a zero-delay timer was queued.** It searches for a timer whose delay equals the *negative* `left`. With `left = -100`, a `0` ms timer lands in `others`, the assertion passes, and the helper returns a fabricated no-op ring callback. The dedicated Stop test correctly checks the total timer count. [tests/vine-glow-redraw.test.mjs:44](https://github.com/pad29/music-garden/blob/5431aee/tests/vine-glow-redraw.test.mjs#L44)
+
+### Missing tests
+
+1. Put the five-step booking above in the unpainted Stop queue and set the clock to `2.752`. Stop and redraw before firing any callback. Assert the displayed stem is dark and no ring timer was queued.
+2. Drain an already-expired booking through `paintDue()` with `left` clearly negative. Before firing callbacks, check the displayed stem and explicitly reject a zero-delay timer. This exercises the helper’s faulty assertion.
+3. In the 600 ms stale-backlog test, also put a distinct held vine in the **last** drained column. Verify both stems survive redraw and clear at their respective booked ends. The current fixture leaves the last column empty, so an implementation that restores earlier rings but still suppresses the final stale column’s ring would pass. [tests/vine-glow-redraw.test.mjs:481](https://github.com/pad29/music-garden/blob/5431aee/tests/vine-glow-redraw.test.mjs#L481)
+
+Static review of both diffs. I checked the floating-point example independently. I did not execute PR code or edit files.
+
+</details>
+
+**Decision (the coordinator, 8:52 PM, under the owner's delegation):** apply both Lows exactly as GPT described, with
+**no further GPT round**. So these two fixes are not GPT-reviewed.
+
+1. **Low 1 — fixed as GPT wrote it:** `ringVine()` computes the deadline first, `(at + ms/1000 − nowSec())×1000`, so
+   the exact booked end gives 0 and the `left<=0` guard holds. The ■ Stop test gained the exact-deadline case with
+   GPT's own numbers (attack 1.502 s, a 1250 ms ring, the clock at 2.752 s): dark before any timer, no timer queued.
+2. **Low 2 — fixed:** the tests' `paint()` helper, for a ring with no time left, now rejects any zero-delay timer and
+   checks that no ring was recorded for the note (the paint's own flash and bloom timers are all positive).
+
+Missing tests: 1 (the exact deadline at Stop) and 2 (the helper rejecting a zero-delay timer) are in; **3 (a held vine
+in the last column of the stale backlog) is not** — it was not part of the decision, and the coordinator asked for
+the two Lows only.
+
+**Mutation audit (Claude):** 22, all caught — the 21 above plus the old `ms+(at−now)` formula (the float edge). The
+"an expired ring still lights" mutation now fails 13 tests instead of 9: the stronger helper catches it too.
