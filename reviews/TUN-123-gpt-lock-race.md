@@ -985,3 +985,57 @@ complete claim, or a claim by an ID the script refuses) gets: "no session can re
 `$` test now checks the `path:` line.
 
 The new tests for 1 and the surface fail on `90e92b8`'s script and pass on this one (Git Bash, checked).
+
+## PR review, round 5 on #205 (`gpt-6.2-astra`, `ask.sh` fresh read-only) — head `2fc3ec6` — the one round the owner authorised for option A
+
+The GPT lock taken with origin/main's script (8:45 PM), released after (8:46); exit 0. The prompt asked first whether any printed command can still remove something it should not, and carried rounds 1–4 and the delta `90e92b8..2fc3ec6`. Verdict: **Changes requested** (2 High, 2 Medium); round 4: all three fixed.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Yes. The printed named-holder `release` command can delete unrelated files, and the manual recovery text can direct the owner to delete a successor’s claim.** The literal `rm` commands are gone. The remaining risks come from what `release` accepts and what the text tells the owner to verify.
+
+1. **High — The named release accepts a directory with unrelated contents.** Suppose the configured directory contains a valid legacy `owner` record for departed session A and a `notes` file. `status` prints the release command for A. Both AO checks can pass. `release` reads `owner`, renames the entire directory, and recursively deletes it, including `notes`. A regular file with a valid claim on its first line and unrelated content afterward also passes. Require the complete lock shape at release time and limit legacy cleanup to known entries. **Missing tests:** (a) a valid legacy `owner` plus a sibling file, and (b) a regular file with a valid first line plus trailing data. In each case, require recovery to preserve the original path and contents. [Claim recognition](https://github.com/pad29/music-garden/blob/2fc3ec6d708b59aaa48bf8d47738d565652977e7/.claude/gpt/gpt-lock.sh#L96-L115) · [Release](https://github.com/pad29/music-garden/blob/2fc3ec6d708b59aaa48bf8d47738d565652977e7/.claude/gpt/gpt-lock.sh#L142-L159)
+
+2. **High — The anonymous recovery text also describes a live successor.** One operator clears the anonymous lock. B acquires and is between `acquire` returning and its GPT job starting. A second operator following the earlier message can truthfully find no running lock command or GPT job and see exactly the one-line claim the message says to delete. Require a coordinated pause on new acquisitions through cleanup and a fresh `status` under that pause. A named holder must end the anonymous cleanup procedure. **Missing test:** replace an anonymous fixture with B’s claim after capturing the diagnostic. Require the instructions to direct a fresh check and to stop manual deletion on that result. [Manual recovery text](https://github.com/pad29/music-garden/blob/2fc3ec6d708b59aaa48bf8d47738d565652977e7/.claude/gpt/gpt-lock.sh#L191-L200)
+
+3. **Medium — A guard-name collision can direct deletion of another lock.** If B uses `L.cmd.a` as its lock path, A’s command against `L` sees `EEXIST` at its guard path. Once A’s command exits, the printed condition for deleting that “guard file” is satisfied while B still owns it. Report the occupied path and require independent confirmation that it belongs to the failed operation before advising cleanup. **Missing test:** put B’s claim at A’s derived guard path and require a collision diagnostic that gives no deletion instruction based solely on A being idle. [Guard creation](https://github.com/pad29/music-garden/blob/2fc3ec6d708b59aaa48bf8d47738d565652977e7/.claude/gpt/gpt-lock.sh#L122-L126) · [Guard diagnostic](https://github.com/pad29/music-garden/blob/2fc3ec6d708b59aaa48bf8d47738d565652977e7/.claude/gpt/gpt-lock.sh#L224-L226)
+
+4. **Medium — The new manual check leaves two known stale states without a recovery instruction.** A zero-byte file has no claim line, and an empty legacy directory has no `owner` file. Neither satisfies the printed check. Give the owner an explicit next step when provenance cannot be established from contents, while preserving the coordinated pause above. **Missing tests:** check the complete guidance separately for a zero-byte file and an ownerless legacy directory. [Diagnostic](https://github.com/pad29/music-garden/blob/2fc3ec6d708b59aaa48bf8d47738d565652977e7/.claude/gpt/gpt-lock.sh#L194-L198)
+
+**All three round‑4 findings are fixed.** The original path is checked before conversion with both separators recognized. The root cases use stubbed lock I/O, Linux exercises exactly `/x`, and separate tests inject failure and empty output at conversions two and three. I found no delta regression in ordinary acquisition, guarded release, or the named A-to-B handoff. [Path validation](https://github.com/pad29/music-garden/blob/2fc3ec6d708b59aaa48bf8d47738d565652977e7/.claude/gpt/gpt-lock.sh#L43-L68) · [Regression cases](https://github.com/pad29/music-garden/blob/2fc3ec6d708b59aaa48bf8d47738d565652977e7/tests/workflow-scripts.test.mjs#L703-L804)
+
+This was a read-only source review of the four-file delta and full script at `2fc3ec6d708b59aaa48bf8d47738d565652977e7`. I ran no lock commands or tests and did not independently verify Linux CI or the Windows stress run.
+
+Changes requested
+
+</details>
+
+### Not patched: round 5 was the last authorised round
+
+Nothing changed after round 5, as the owner's instruction for option A said. All four findings are in
+the stuck-lock recovery path — what `release` will delete for a malformed lock (High 1), and what the
+manual-recovery text and the guard message tell the owner (High 2, Medium 3, Medium 4). Each needs a state
+the script never writes itself (a lock directory holding extra files, a lock file with trailing data, a
+`GPT_LOCK_DIR` set to another session's guard name) or a second operator acting on a stale message. The
+lock itself — hard-link acquire, guarded release, the handoff — was confirmed in every round 1–5.
+
+## Owner's decisions (continued)
+
+- **Round-5 decision — open (2026-11-28, 8:47 PM).**
+  - **A:** carry over: a design review of only the stuck-lock recovery path (what the script prints, and
+    what `release` deletes for a malformed lock), then build and review it.
+  - **B:** merge #205 as is, round 5's four findings filed as one Backlog ticket. For: on every finding of
+    rounds 1–5 it is safer than `main`, whose script has the original two-holder race and prints a bare
+    `rm -rf` for any stuck lock. Against: it merges with two open GPT Highs.
+
+## Resume state (updated)
+
+- **Branch** `ao/gpt-lock-race-2/root`; PR #205; script and tests as of `2fc3ec6`; main `4bdf9fe` in.
+- **Rounds used:** design review 2, test pass 1, PR review 5 (the cap of 4, plus the one the owner
+  authorised for A). Another round needs the owner.
+- **Next step on A:** design the recovery path from round 5's four findings (validate the full lock shape
+  before a named release removes anything — a one-line file, or a directory holding only `owner`; tell
+  the owner to re-run `status` under a pause on new acquisitions before any hand deletion; name a guard
+  collision without advising deletion; give the zero-byte and ownerless-directory cases a next step), GPT
+  design review, build, one PR review. **On B:** file round 5 with `file-ticket`, hand off READY with the
+  open Highs stated.
