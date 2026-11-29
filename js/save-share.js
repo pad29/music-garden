@@ -171,7 +171,9 @@ async function shareSong(s){
   if(enc.length<=SHARE_MAX){ copyLink(inlineLink(enc)); return; }
   // A sign-in lookup that throws is the cloud not reached, as a failed token lookup is in cloudSongCreate
   // (TUN-145); only a lookup that finds no one asks the player to sign in. signedIn() itself is unchanged.
-  let who; try{ who=signedIn(); }catch(e){ cloudCall()(false); toast(CLOUD_RESTING.share, true); return; }
+  // The line comes first: marking the cloud resting redraws Home's panel, which reads the account again and may
+  // throw too. cloudResting is set before that redraw, and renderAuth leaves the panel as it was when it throws.
+  let who; try{ who=signedIn(); }catch(e){ toast(CLOUD_RESTING.share, true); try{ cloudCall()(false); }catch(e2){} return; }
   if(!who){ toast("🌱 This song's too big for a link — sign in (🏡 Home) to share it from the cloud."); return; }
   toast("☁️ Saving to the cloud…");
   const res=await cloudSongCreate(s, s.meta&&s.meta.title, "unlisted");

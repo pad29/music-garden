@@ -1410,3 +1410,31 @@ test("TUN-128 round 3: a lookup that saw nobody, or another sub, stays lost even
     assert.deepEqual(u.net.requests, [], what);
   }
 });
+
+// TUN-145 (GPT round 1): with Home's signed-in row showing, a share whose account lookup keeps throwing marks the
+// cloud resting, which redraws the panel, which reads the account again. That second throw must silence nothing.
+test("TUN-145: a big share while every account lookup throws says the cloud is resting, raised, and leaves Home's panel as it was", async () => {
+  const { g, net, panel } = cloudGame();
+  net.answer = answers(() => reply(200, clone(CLOUD)));
+  await g.onSignedIn(false);
+  const shown = panel();
+  assert.match(shown, /Signed in as ann — progress syncs across your devices\./, "set-up: the signed-in row");
+  assert.equal(g.cloudResting, false, "set-up: the cloud is awake");
+  const toasts = [], raised = [], copied = [], pool = g.userPool; let reads = 0;
+  g.toast = (t, above) => { toasts.push(String(t)); raised.push(above === true); };
+  g.copyLink = url => copied.push(url);
+  const s = { v: 3, meta: { title: "Hi", created: 1, updated: 1 }, palette: "pentatonic", time: { cols: 16, tempo: 108, groove: 0 },
+    tracks: [{ kind: "melody", voice: "musicbox", notes: Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 })) }, { kind: "drums", hits: [] }] };
+  assert.ok(g.encodeSong(s).length > g.SHARE_MAX, "too big for a link, so it goes to the cloud");
+  const sent = net.requests.length;
+  g.userPool = { getCurrentUser: () => { reads++; throw new Error("storage unavailable"); } };
+  try {
+    await g.shareSong(s);   // resolves: a rejection would fail the test here
+    assert.deepEqual(toasts, ["☁️ The cloud is resting just now — try sharing this song again later."]);
+    assert.deepEqual(raised, [true], "raised above the Jukebox");
+    assert.equal(g.cloudResting, true, "a failed lookup is a failed cloud call");
+    assert.ok(reads >= 2, "the panel's redraw read the account again, and that read threw too");
+    assert.equal(panel(), shown, "Home's panel is left as it was, never blank");
+    assert.deepEqual([net.requests.length - sent, copied, s.meta.cloudId], [0, [], undefined], "no request, no link, nothing kept");
+  } finally { g.userPool = pool; }
+});
