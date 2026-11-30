@@ -223,10 +223,10 @@ test("TUN-135 review: the refusal's toast is raised above every overlay a song i
   assert.equal(z(".toast.above"), Math.max(...all), "nothing on the page stacks above the refusal");
   assert.equal(all.filter(n => n === z(".toast.above")).length, 1, "and nothing shares its layer");
   assert.ok(z(".toast") < z(".overlay"), "an ordinary toast stays where it was");
-  // toast's element is the harness's swallowing stub (and `toastEl` shares a line with `let toastT`, so it isn't
-  // handed back): read toast's own text instead — it sets the class on every call, so the next toast drops it.
+  // toast's element is the harness's swallowing stub: read toast's own text instead — every toast it shows sets
+  // the class, so the next one drops it. What it does while a raised toast shows: tests/raised-toast.test.mjs (TUN-138).
   const helpers = readFileSync(new URL("../js/helpers.js", import.meta.url), "utf8");
-  assert.match(helpers, /function toast\(msg, above\)\{[^}]*classList\.toggle\("above", above===true\)/, "toast(msg, true) raises it, and only true");
+  assert.match(helpers, /function toast\(msg, above\)\{[\s\S]*?classList\.toggle\("above", above===true\)/, "toast(msg, true) raises it, and only true");
 });
 
 // An ordinary path, no sign-in (TUN-135 restart): the congratulations card's 🎵 Studio carries the live field at

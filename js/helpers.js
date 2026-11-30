@@ -6,10 +6,16 @@ function setStatus(html){ statusEl.innerHTML=html; }
 function setStatusText(text){ statusEl.textContent=text; }
 // For a line that is markup around someone's text — a song title inside <b> — escape the text first.
 const escapeHtml=s=>String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
-let toastT; const toastEl=document.createElement("div"); toastEl.className="toast"; document.body.appendChild(toastEl);
+let toastT, toastRaised=false, toastHeld=null;
+const toastEl=document.createElement("div"); toastEl.className="toast"; document.body.appendChild(toastEl);
 // above: over the overlays too (.toast.above), for a word about the card the player is looking at (TUN-135).
-function toast(msg, above){ toastEl.textContent=msg; toastEl.classList.toggle("above", above===true); toastEl.classList.add("show");
-  clearTimeout(toastT); toastT=setTimeout(()=>toastEl.classList.remove("show"),2600); }
+// While a raised toast shows, an ordinary one waits (the latest only) and is shown, not raised, when the
+// raised one's time is up — so it can't wipe the raised word before the player reads it (TUN-138).
+function toast(msg, above){ if(toastRaised && above!==true){ toastHeld={msg}; return; }
+  toastEl.textContent=msg; toastEl.classList.toggle("above", above===true); toastEl.classList.add("show");
+  toastRaised=above===true; clearTimeout(toastT); toastT=setTimeout(toastEnd,2600); }
+function toastEnd(){ const held=toastHeld; toastHeld=null; toastRaised=false;
+  if(held) toast(held.msg); else toastEl.classList.remove("show"); }
 function confetti(){ const colors=["#F4C95D","#44A35F","#F28C8C","#5AA9E6","#8A6FE8"];
   for(let i=0;i<48;i++){ const d=document.createElement("div"); d.className="confetti";
     d.style.left=Math.random()*100+"vw"; d.style.background=colors[i%colors.length];
