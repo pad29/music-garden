@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { loadGame } from "./harness.mjs";
+import { loadGame, cachedIdToken, FakeIdToken } from "./harness.mjs";
 
 const SRC = readFileSync(new URL("../js/helpers.js", import.meta.url), "utf8");
 
@@ -349,57 +349,133 @@ test("TUN-138 review: a retried Share whose upload is still out at 2.6 s shows '
   assert.equal(seen(), "↑" + FULL, "the retry's failure replaces it at once, raised");
 });
 
-// GPT's round 3 (Medium): "The cloud is resting just now — try again later" claims the cloud's state now, so if it
-// waited behind a raised toast it is shown only while the cloud is still resting. Driven through the real Jukebox
-// cloud row (its 🗑 and ▶ Load); the cloud calls are stubbed, setting cloudResting as cloudCall does.
-function jukebox() {
-  const g = loadGame({ fresh: true, elements: { moverlay: { style: { display: "flex" } } } });
+// GPT's rounds 3 and 4: a cloud row's failed Load or Delete says "The cloud is resting just now — try again later"
+// at once, as before. Held behind a raised toast, that claim about the cloud *now* can be stale when it shows, and the
+// shared cloudResting flag can't tell (round 4: a background progress save changes it, whatever happened to the
+// song). So a held one becomes the plain fact that this action failed, and nothing at all once the same action on
+// the same song has since succeeded (the owner's D7, option B). Driven through the real row buttons, the real
+// cloudSongDelete / cloudSongGet / cloudPush, and a fetch whose answers each test sets.
+const RESTING = "☁️ The cloud is resting just now — try again later.";
+const NOT_DELETED = "☁️ That song wasn't deleted from the cloud.", NOT_LOADED = "☁️ That song didn't load from the cloud.";
+const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+function cloudGame() {
+  const answers = { "DELETE songs": [], "GET songs": [], "PUT progress": [] }, sent = [];
+  const g = loadGame({ fresh: true, elements: { moverlay: { style: { display: "flex" } } }, setup: w => {
+    w.fetch = async (url, opts = {}) => {
+      const key = `${opts.method || "GET"} ${/\/progress$/.test(String(url)) ? "progress" : "songs"}`;
+      sent.push(key);
+      const next = answers[key] && answers[key].shift();
+      if (!next) throw new Error("no answer set for " + key);
+      return next();
+    }; } });
   const h = loadHelpers();
   g.toast = h.toast;
-  g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann", signOut() {} }) };
+  g.freshId = async () => ({ token: "test-token", sub: "sub-test" });
+  g.__window.AmazonCognitoIdentity = { CognitoIdToken: FakeIdToken };
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "test", signOut() {},
+    storage: cachedIdToken({ "cognito:username": "test", sub: "sub-test" }) }) };
+  g._syncUser = "test"; g._syncSub = "sub-test"; g.cloudSync = "ready";   // cloudPush may send, as after a sign-in
   let listed = [{ id: "c1", title: "Cloud tune" }];
   g.cloudSongList = async () => listed;
   const rows = []; g.mkBtn = (label, fn) => { rows.push({ label, fn }); return {}; };
   const row = label => rows.filter(r => r.label === label).at(-1);
-  return { g, ...h, rows, row, empty: () => { listed = []; } };
-}
-const RESTING = "☁️ The cloud is resting just now — try again later.";
-for (const recovers of [true, false]) {
-  test(`TUN-138 review: a failed 🗑 Delete's 'resting' line, held behind a raised toast, ${recovers ? "dropped once a retry succeeds" : "shown while the cloud still rests"}`, async () => {
-    const { g, clock, seen, row, empty } = jukebox();
-    await g.openMelodies();
-    assert.equal(g.CLOUD_RESTING.song, RESTING);
-    const FULL = g.SHARE_REFUSED.full;
-    g.toast(FULL, true);                                // 0 ms: a Share's failure, raised
-    clock.advance(200);
-    g.cloudSongDelete = async () => { g.cloudResting = true; return false; };   // 200 ms: a 503
-    await row("🗑").fn();
-    assert.equal(seen(), "↑" + FULL);
-    clock.advance(800);
-    if (recovers) {                                     // 1,000 ms: the retry deletes it, and the list is empty
-      g.cloudSongDelete = async () => { g.cloudResting = false; empty(); return true; };
-      await row("🗑").fn();
-      assert.equal(g.cloudResting, false);
-    }
-    clock.advance(1599);
-    assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
-    clock.advance(1);
-    assert.equal(seen(), recovers ? null : RESTING, recovers ? "no 'try again later' from a cloud that is awake" : "the line, not raised");
-  });
+  const answer = (key, status, body = {}) => answers[key].push(() => reply(status, body));
+  return { g, ...h, row, answer, sent, empty: () => { listed = []; } };
 }
 
-test("TUN-138 review: a cloud ▶ Load's 'resting' line, held behind a raised toast, follows the cloud's state too", async () => {
-  for (const recovers of [true, false]) {
-    const { g, clock, seen, row } = jukebox();
+test("TUN-138 review: a failed 🗑 with no raised toast showing says the cloud is resting at once, as before", async () => {
+  for (const [label, key] of [["🗑", "DELETE songs"], ["▶ Load", "GET songs"]]) {
+    const { g, seen, row, answer } = cloudGame();
+    await g.openMelodies();
+    answer(key, 503, { message: "Service Unavailable" });
+    await row(label).fn();
+    assert.equal(seen(), RESTING, `${label}: the same line, at once, not raised`);
+  }
+});
+
+test("TUN-138 review (GPT round 4): a Delete retried successfully, then a failed progress save — no 'try again' for a song that's gone", async () => {
+  const { g, clock, seen, row, answer, sent, empty } = cloudGame();
+  await g.openMelodies();
+  const FULL = g.SHARE_REFUSED.full;
+  g.toast(FULL, true);                                   // 0 ms: a Share refused with 409, raised
+  clock.advance(200);
+  answer("DELETE songs", 503, { message: "Service Unavailable" });
+  await row("🗑").fn();                                  // 200 ms: the Delete fails: held
+  assert.equal(g.cloudResting, true);
+  clock.advance(800);
+  answer("DELETE songs", 204); empty();
+  await row("🗑").fn();                                  // 1,000 ms: the retry deletes it; the list is empty
+  clock.advance(200);
+  answer("PUT progress", 503, { message: "Service Unavailable" });
+  assert.equal(await g.cloudPush(), false);              // 1,200 ms: a progress save fails
+  assert.equal(g.cloudResting, true, "the shared flag says resting again — it can't tell the song's story");
+  assert.deepEqual(sent, ["DELETE songs", "DELETE songs", "PUT progress"]);
+  clock.advance(1399);
+  assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+  clock.advance(1);
+  assert.equal(seen(), null, "at 2,600 ms nothing: that Delete has since succeeded");
+});
+
+for (const [label, key, fact] of [["🗑", "DELETE songs", NOT_DELETED], ["▶ Load", "GET songs", NOT_LOADED]]) {
+  for (const [what, save] of [["a progress save succeeds meanwhile", 200], ["a progress save fails meanwhile", 503], ["no other call", null]]) {
+    test(`TUN-138 review (GPT round 4): a failed ${label} never retried, ${what} — the plain fact that it failed`, async () => {
+      const { g, clock, seen, row, answer } = cloudGame();
+      await g.openMelodies();
+      const FULL = g.SHARE_REFUSED.full;
+      g.toast(FULL, true);                               // 0 ms
+      clock.advance(200);
+      answer(key, 503, { message: "Service Unavailable" });
+      await row(label).fn();                             // 200 ms: fails, held
+      clock.advance(1000);
+      if (save !== null) { answer("PUT progress", save); await g.cloudPush(); }   // 1,200 ms
+      clock.advance(1399);
+      assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+      clock.advance(1);
+      assert.equal(seen(), fact, "at 2,600 ms: that it failed, not raised, and no claim about the cloud now");
+      clock.advance(2599);
+      assert.equal(seen(), fact);
+      clock.advance(1);
+      assert.equal(seen(), null, "cleared at 5,200 ms");
+    });
+  }
+}
+
+test("TUN-138 review: a ▶ Load retried successfully retires its own held failure, but not a Delete's", async () => {
+  {
+    const { g, clock, seen, row, answer } = cloudGame();
     await g.openMelodies();
     g.toast(REFUSAL, true);
     clock.advance(200);
-    g.cloudSongGet = async () => { g.cloudResting = true; return false; };   // the cloud is resting
-    await row("▶ Load").fn();
-    if (recovers) g.cloudResting = false;               // another call has found it awake meanwhile
-    clock.advance(2400);
-    assert.equal(seen(), recovers ? null : RESTING, recovers ? "dropped" : "shown, not raised");
+    answer("GET songs", 503, {}); await row("▶ Load").fn();                       // fails, held
+    clock.advance(800);
+    const loaded = []; g.loadSong = song => { loaded.push(song); };              // opening the Studio has toasts of its own
+    answer("GET songs", 200, { id: "c1", song: g.famousToSong("mary") }); await row("▶ Load").fn();   // loads
+    assert.equal(loaded.length, 1, "the retry loaded the song");
+    clock.advance(1600);
+    assert.equal(seen(), null, "the Load has since succeeded: its old failure isn't shown");
   }
+  {
+    const { g, clock, seen, row, answer } = cloudGame();
+    await g.openMelodies();
+    g.toast(REFUSAL, true);
+    clock.advance(200);
+    answer("DELETE songs", 503, {}); await row("🗑").fn();                         // the Delete fails, held
+    clock.advance(800);
+    g.cloudRowWon("load:c1");                                                     // a Load of the same song succeeds
+    clock.advance(1600);
+    assert.equal(seen(), NOT_DELETED, "the Delete still failed: a Load's success doesn't retire it");
+  }
+});
+
+test("TUN-138 review: a held line's check that returns a string shows that string in its place, not raised", () => {
+  const { toast, clock, seen } = loadHelpers();
+  toast(REFUSAL, true);
+  toast("claim", false, () => "fact");
+  clock.advance(2600);
+  assert.equal(seen(), "fact");
+  const h2 = loadHelpers();
+  h2.toast("claim", false, () => "fact");
+  assert.equal(h2.seen(), "claim", "with no raised toast showing, the line itself, at once — the check isn't asked");
 });
 
 // GPT's round 4 (Low, test only): "Couldn't load that song." is about the request, not the cloud's state, so it

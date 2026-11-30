@@ -24,6 +24,12 @@ Branch `ao/signin-toast/root` · Size S (label and section agree) · `needs-owne
    show it when the raised one ends, on its usual layer.** Ordinary toasts with no raised one showing behave
    exactly as today. The owner, relayed by the orchestrator, 2026-11-30. This was the `needs-owner`
    checkpoint.
+2. *D7, round 4's open Medium (the cloud-row checks read the shared `cloudResting` flag)* — **option B: fix it in this
+   PR, per action**: a later success on the same song retires its held warning for good; if only an unrelated call
+   succeeds, the player still gets a factual line that the Load or Delete failed, with no stale claim about the
+   cloud's current state. The owner, relayed by the orchestrator, 2026-11-30, 11:29 AM.
+3. *D8, a fifth GPT round on that fix* — **yes, one, the last.** The owner, relayed by the orchestrator, 2026-11-30,
+   11:30 AM.
 
 ## PR review
 
@@ -200,3 +206,25 @@ My answers:
    added:** the real `cloudSongGet` meets the API's `404 {"error":"not found"}` behind a raised Share failure:
    raised at 2,599 ms, the line on the ordinary layer at 2,600 ms, cleared at 5,200 ms. GPT's mutant (adding
    `()=>cloudResting` to that branch) now fails it.
+
+### After round 4 — the owner's D7 (option B), fixed in this PR
+
+1. **Medium, the shared `cloudResting` flag — fixed per action (D7, option B).** A cloud row's failed Load or Delete
+   still says "☁️ The cloud is resting just now — try again later." at once, as before. If it waits behind a raised
+   toast, its check (`cloudRowFailed` in `js/save-share.js`) no longer reads `cloudResting`: it compares a count of
+   that action's successes on that song (`cloudRowWins`, keyed "load:<id>" / "delete:<id>", bumped by
+   `cloudRowWon`) with the count when it failed. Higher: dropped for good. Equal: it shows the plain fact instead —
+   "☁️ That song didn't load from the cloud." / "☁️ That song wasn't deleted from the cloud." — through a small
+   helper extension: a `stillTrue` that returns a string is shown in the held line's place. Ordinary toasts with no
+   raised one showing never reach it.
+2. **Missing test, both progress-save sequences — added**, through the real row buttons, `cloudSongDelete`,
+   `cloudSongGet` and `cloudPush` with a stubbed `fetch`: a Delete retried successfully then a failed progress
+   save (nothing at 2,600 ms, though `cloudResting` is true); a Delete and a Load never retried, with a progress save
+   that succeeds, fails, or doesn't happen (the fact, ordinary, 2,600–5,199 ms, cleared at 5,200 ms). Also: a failure
+   with no raised toast still says "resting" at once; a Load's success retires its own failure, not a Delete's; the
+   helper's string return.
+3. The round-4 test-only case stays (added in `66154fd`).
+
+Mutation audit, against `tests/raised-toast.test.mjs`, 12/12 caught, among them: a Load's or a Delete's success not
+counted, one key for both actions, the claim kept instead of the fact, back to the shared flag, the helper ignoring a
+returned string; GPT's round-4 mutant on the missing-song line, caught. Focused files: 214/214.
