@@ -315,6 +315,18 @@ function questMarkLandmarks(run, def){
     if(dcells[h.lane] && dcells[h.lane][h.c]) dcells[h.lane][h.c].classList.add("landmark");
 }
 
+// What the quest drew outside #questCard, taken down when the player goes to the Studio or a level (TUN-151):
+// the rings (a 10×16 quest and a 10×16 Studio share their cells, so no rebuild drops them), the friends panel
+// and the progress line (renderQuestShell, which alone hid them, returns outside a quest). Called from
+// renderStage's package/Studio path, which every way out ends in. Never in a quest: its repaint re-rings, and
+// this would strip the rings mid-quest. Screen only — the run and the store are not touched.
+function questClearLeftovers(){
+  if(isQuestScope()) return;
+  questMarkLandmarks(null, null);   // strips every ring, adds none
+  questRenderVoices(null);
+  const prog=document.getElementById("questProgress"); if(prog){ prog.textContent=""; prog.style.display="none"; }
+}
+
 // The renderer. textContent everywhere — the authored-text guard in the catalog is the belt, and this
 // is the brace: no quest string ever reaches innerHTML, whatever the guard let through.
 function renderQuestShell(){
