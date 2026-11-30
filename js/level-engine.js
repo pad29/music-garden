@@ -4,8 +4,11 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // ---- A stage's opening melody (an echo level's phrase, a Question & Answer call), heard ONCE per entry (TUN-125) ----
 // An ENTRY, not a draw: openingStage is the stage whose entry has used its melody — pending, held, played or
 // silenced. A redraw of that same stage (a sign-in's cloud load landing on the level the player is on, early or
-// late) keeps it as it is; drawing another stage frees it. 🔊 Listen (from the press: pointer or key) and the ▶ Play
-// button spend it (a scripted start() — a reveal, Jam — does not).
+// late) keeps it as it is; drawing another stage frees it. 🔊 Listen and the ▶ Play button spend it — heard, so a
+// sign-in onto the same stage does not give it back (TUN-132) — and a scripted start() (a reveal, Jam) does not.
+// Listen's primary pointerdown cancels what is pending. A Space press on Listen only DEFERS the booking (TUN-132):
+// a phrase due while the key is down is kept aside (openingReady); the click spends it, and a press that goes nowhere
+// (focus moved away, or a release with no click) books it then.
 // The page's OWN draws never play it: the boot's, and a signed-in reload's cloud load, wherever it lands. Until the
 // player navigates — a package or the Studio from Home, Next, a quest — or signs in themselves (authBusy: the
 // sign-in form's load, which also gives a stage the reload silenced its entry back), every entry is silent, and
@@ -15,12 +18,14 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // Notes are booked only on a RUNNING clock: notes booked on a frozen one are not lost, they wait and sound together
 // later, over whatever is booked then. So when its 350 ms are up and the clock is not running, nothing is booked and
 // the melody WAITS: a suspended clock gets resume() and half a second — after that it would arrive with some
-// unrelated later tap, so it is dropped and Listen is how it is heard; an interrupted clock (iOS) waits for the
-// system to give it back. Behind 🏠 Home it is held, and leaving Home (any way) starts the 350 ms pause afresh,
-// which a Listen press cancels. (Notes already booked on a running clock are left to finish.)
+// unrelated later tap, so it is dropped for good (TUN-132: Home does not revive it) and Listen is how it is heard; an
+// interrupted clock (iOS) — at the deadline or during that half-second — waits for the system to give it back.
+// Behind 🏠 Home it is held, and leaving Home (any way) starts the 350 ms pause afresh, which a Listen press cancels.
+// (Notes already booked on a running clock are left to finish.)
 let openingTimer=null, openingNotes=null, openingWaits=null, openingUntil=0, openingHooked=null,
-  openingStage=null, openingSilenced=false, openingQuiet=true;
-function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; }   // spent: Listen, ▶ Play
+  openingStage=null, openingSilenced=false, openingQuiet=true, openingKeyDown=false, openingReady=null;
+function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // Listen's press; leaving
+function spendOpening(){ cancelOpening(); openingSilenced=false; }   // heard: Listen's click, ▶ Play
 function leaveOpening(){ cancelOpening(); openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
 function playerEnters(){ openingQuiet=false; leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
 function openingSoon(notes){ clearTimeout(openingTimer); openingNotes=notes;
@@ -35,15 +40,22 @@ const homeUp=()=>homeoverlay.style.display==="flex";
 function openingDue(notes){ initAudio();
   if(actx.state==="closed") return;
   if(homeUp()){ openingWaits=notes; openingUntil=Infinity; return; }   // behind Home: held until it is left
-  if(actx.state===undefined || actx.state==="running"){ playPhrase(notes); return; }   // (an old context with no state: it runs)
+  if(actx.state===undefined || actx.state==="running"){ bookOpening(notes); return; }   // (an old context with no state: it runs)
   openingWaits=notes; openingUntil = actx.state==="suspended" ? performance.now()+500 : Infinity;
   if(openingHooked!==actx){ openingHooked=actx; actx.addEventListener("statechange",clockStarted); }
   if(actx.state==="suspended") actx.resume(); }   // the page has had a click (a navigation, a sign-in): this starts it
-function clockStarted(){ if(!openingWaits || actx.state!=="running" || homeUp()) return;
-  const n=openingWaits; openingWaits=null;
-  if(performance.now()<=openingUntil) playPhrase(n); }   // too late: it would come with an unrelated tap — dropped
-function releaseOpening(){ const n=openingWaits || openingNotes; if(!n) return;   // every way off Home: the pause starts now
+function bookOpening(notes){ if(openingKeyDown){ openingReady=notes; return; } playPhrase(notes); }   // Space down on Listen: kept aside
+function clockStarted(){ if(!openingWaits) return;
+  if(performance.now()>openingUntil){ openingWaits=null; return; }   // too late: it would come with an unrelated tap — dropped, Home or not
+  if(actx.state==="interrupted"){ openingUntil=Infinity; return; }   // the system took the clock inside the wait: it waits for the system
+  if(actx.state!=="running") return;
+  if(homeUp()){ openingUntil=Infinity; return; }   // started behind Home in time: held until Home is left
+  const n=openingWaits; openingWaits=null; bookOpening(n); }
+function releaseOpening(){ if(performance.now()>openingUntil) openingWaits=null;   // every way off Home — but a wait that ran out stays dropped
+  const n=openingWaits || openingNotes; if(!n) return;   // the pause starts now
   openingWaits=null; openingSoon(n); }
+function openingKeyPress(){ openingKeyDown=true; }   // Space down on Listen: its click comes on release, if at all
+function openingKeyGone(){ openingKeyDown=false; const n=openingReady; openingReady=null; if(n) openingDue(n); }   // no click came: book what was kept aside
 function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/modes/grids/flags so a level or step starts clean
   pendingReveal=null; revealRestore=null; revealHarm=revealSync=false;   // drop any reveal in flight
   clearContourGhost(); hideChoices(); setBeatGuide(false); setPhraseGuide(false); setDensityMeter(false); setColorReveal(null); setMood(null); setMotifGuide(false); setFeelRow(false); setWobbleMeter(false);   // drop any contour/pulse/phrase/density/color-reveal/mood/motif/feel/wobble UI

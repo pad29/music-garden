@@ -81,7 +81,8 @@ const button = () => { const ls = {};
  * session at load, whose cloud pull waits for `cloud.resolve(progress)`. Returns the game, the page's audio, the
  * opening timers, the Listen / Next / Home / Loop buttons and `notes` — every note booked, as `{ freq, t, state }`.
  */
-function pageLoad({ progress = null, session = false, pendingResume = false, noUserActivation = false } = {}) {
+function pageLoad({ progress = null, session = false, pendingResume = false, noUserActivation = false, holdLookup = false } = {}) {
+  const lookups = [];   // holdLookup: the session lookups wait here until releaseLookup() (TUN-132: boot's first one)
   const listen = button(), next = button(), home = button(), loop = button(), play = button(), jam = button(), homeclose = button();
   const homeoverlay = { style: { display: "none" }, onclick: null };
   const box = () => ({ value: "", style: {}, setAttribute() {}, focus() {}, addEventListener() {} });   // the landing form's two boxes
@@ -97,7 +98,8 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
     const cog = w.__cognito = { user: session ? "ann" : null };
     const userNamed = name => ({ getUsername: () => name, signOut() { if (cog.user === name) cog.user = null; },
       storage: cachedIdToken(() => ({ "cognito:username": name, sub: "sub-" + name })),
-      getSession: cb => cb(null, { isValid: () => true, getIdToken: () => ({ payload: { "cognito:username": name, sub: "sub-" + name }, getJwtToken: () => "token-" + name }) }) });
+      getSession: cb => { const answer = () => cb(null, { isValid: () => true, getIdToken: () => ({ payload: { "cognito:username": name, sub: "sub-" + name }, getJwtToken: () => "token-" + name }) });
+        if (holdLookup) lookups.push(answer); else answer(); } });
     w.AmazonCognitoIdentity = { CognitoIdToken: FakeIdToken, CognitoUserPool: class { getCurrentUser() { return cog.user ? userNamed(cog.user) : null; } } };
     if (session) {
       w.fetch = async () => { const p = await cloud.promise; return { ok: true, status: 200, json: async () => clone(p) }; };
@@ -113,8 +115,9 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
   /** The landing screen's Sign in, typed and clicked: the real form handler (boot.js's doLandingSignIn). */
   const landingSignIn = () => { landingUser.value = "brave-otter-42"; landingPass.value = "acorn map tulip wren";
     page.gesture(); landingDo.onclick(); };
+  const releaseLookup = () => { holdLookup = false; for (const answer of lookups.splice(0)) answer(); };
   return { g, page, timers, listen, next, home, loop, play, jam, homeclose, homeoverlay, notes, cloud, tap, unlock, played,
-    landingSignIn };
+    landingSignIn, releaseLookup };
 }
 /** How many whole copies of `phrase` the booked notes hold (and that they hold nothing else). */
 function copies(g, notes, phrase) {
@@ -782,4 +785,305 @@ test("…and Home opened in the same moment the clock starts: held behind Home, 
   assert.deepEqual(notes, [], "nothing behind Home");
   homeclose.onclick(); timers.fire(); await settle();
   onceRunning(g, notes, g.curStage().echo);
+});
+
+// ---- TUN-132: the last timing gaps (GPT's round 5 on PR #178) ---------------------------------------------------
+
+/**
+ * A deliberate entry onto 6/9 whose click's activation runs out before its deadline (WebKit; a slow device): at
+ * 350 ms the clock is still suspended, its resume() refused (or left pending), and the half-second wait begins —
+ * until 850 ms. `suspendedNav` stops just after the entry (the deadline still to come); `suspendedEntry` goes on to
+ * the deadline. `clockStarts()` is a later gesture that starts the clock: its "running" arrives at the next settle.
+ */
+async function suspendedNav(pendingResume) {
+  const t = pageLoad({ progress: progressOn("intro", 0), pendingResume });
+  t.timers.fire(); await settle();
+  t.page.gesture(); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD); t.page.expire();
+  t.clockStarts = () => { t.page.gesture(); t.g.actx.resume(); };
+  return t;
+}
+async function suspendedEntry(pendingResume) {
+  const t = await suspendedNav(pendingResume);
+  t.timers.advance(350); await settle();
+  assert.equal(t.page.contexts[0].state, "suspended", "the deadline found the clock suspended");
+  assert.deepEqual(t.notes, [], "nothing booked on the frozen clock");
+  return t;
+}
+const realTurn = () => new Promise(r => setTimeout(r, 5));   // one real task later: past a setTimeout(fn) the game set
+
+// M1
+
+test("TUN-132 M1: a reload on 6/9 (silent), 🔊 Listen (heard), then a sign-in through Home onto 6/9: still one call after Close", async () => {
+  const { g, timers, notes, listen, home, homeclose, tap } = pageLoad({ progress: progressOn(QA, CALM_BOLD) });
+  timers.fire(); tap(); await settle(); timers.fire(); await settle();
+  assert.deepEqual(notes, [], "the reload: silent");
+  listen.fire("pointerdown"); listen.onclick(); await settle();
+  assert.equal(copies(g, notes, g.curCall()), 1, "Listen's copy");
+  home.onclick();
+  await playerSignIn(g, progressOn(QA, CALM_BOLD, { updatedAt: 2 }));
+  homeclose.onclick(); timers.fire(); await settle();
+  assert.equal(copies(g, notes, g.curCall()), 1, "heard through Listen: the sign-in does not bring it again");
+});
+
+test("TUN-132 M1: …and the same with ▶ Play instead of Listen (the field plays the call): no automatic copy after Close", async () => {
+  const { g, timers, notes, play, home, homeclose, tap } = pageLoad({ progress: progressOn(QA, CALM_BOLD) });
+  timers.fire(); tap(); await settle(); timers.fire(); await settle();
+  assert.deepEqual(notes, [], "the reload: silent");
+  const phrases = []; const real = g.playPhrase; g.playPhrase = n => { phrases.push(n); real(n); };
+  play.onclick(); play.onclick();                       // ▶ and ■: the field, call and all
+  home.onclick();
+  await playerSignIn(g, progressOn(QA, CALM_BOLD, { updatedAt: 2 }));
+  homeclose.onclick(); timers.fire(); await settle();
+  assert.deepEqual(phrases, [], "spent by ▶ Play: the sign-in does not bring it");
+});
+
+test("TUN-132 M1: a reload on 6/9, a pointer press on Listen that brings no click (dragged off), then a sign-in onto 6/9: the call once after Close", async () => {
+  const { g, timers, notes, listen, home, homeclose, tap } = pageLoad({ progress: progressOn(QA, CALM_BOLD) });
+  timers.fire(); tap(); await settle(); timers.fire(); await settle();
+  listen.fire("pointerdown"); await settle();          // …and released off the button: no click
+  assert.deepEqual(notes, [], "nothing heard");
+  home.onclick();
+  await playerSignIn(g, progressOn(QA, CALM_BOLD, { updatedAt: 2 }));
+  homeclose.onclick(); timers.fire(); await settle();
+  onceRunning(g, notes, g.curCall());
+});
+
+// M3
+
+test("TUN-132 M3: the half-second wait runs out, then 🏠 Home, and the clock starts behind it (or Close starts it): nothing after Close", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    for (const how of ["running behind Home", "no running before Close"]) {
+      const { timers, notes, home, homeclose, page, clockStarts } = await suspendedEntry(pendingResume);
+      timers.advance(600);                              // 950 ms: the wait ran out at 850
+      home.onclick();
+      if (how === "running behind Home") { clockStarts(); await settle(); }
+      page.gesture(); homeclose.onclick();              // Close: a click
+      await settle(); timers.fire(); await settle(); timers.advance(1000); await settle();
+      assert.deepEqual(notes, [], `${label}, ${how}: an expired opening is not revived by Home`);
+    }
+  }
+});
+
+test("TUN-132 M3: the clock starts behind 🏠 Home inside the half-second, and Home stays up 2 s: the call once after Close", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    const { g, timers, notes, home, homeclose, clockStarts } = await suspendedEntry(pendingResume);
+    timers.advance(100); home.onclick(); clockStarts(); await settle();
+    assert.deepEqual(notes, [], `${label}: nothing behind Home`);
+    timers.advance(2000);
+    homeclose.onclick(); timers.fire(); await settle();
+    onceRunning(g, notes, g.curCall());
+  }
+});
+
+// M4
+
+test("TUN-132 M4: an interruption that begins inside the half-second wait, recovered after it: nothing during it, the call once after", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    const { g, page, timers, notes } = await suspendedEntry(pendingResume);
+    timers.advance(200); page.contexts[0].interrupt(); await settle();
+    timers.advance(800); await settle();                // past the half-second
+    assert.deepEqual(notes, [], `${label}: nothing booked during the interruption`);
+    page.contexts[0].recover(); await settle(); timers.fire(); await settle();
+    onceRunning(g, notes, g.curCall());
+  }
+});
+
+test("TUN-132 M4: …but an interruption that begins after the half-second ran out does not bring the call back", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    const { page, timers, notes } = await suspendedEntry(pendingResume);
+    timers.advance(600); page.contexts[0].interrupt(); await settle();
+    timers.advance(400); page.contexts[0].recover(); await settle(); timers.fire(); await settle();
+    assert.deepEqual(notes, [], `${label}: dropped, and stays dropped`);
+  }
+});
+
+// L1 — a Space press on Listen defers the booking; the click spends it; a press that goes nowhere books it then
+
+test("TUN-132 L1: Space on Listen, then focus moves away (no click): before the deadline the timer keeps its time; after it, the call at the blur", async () => {
+  {   // Space at 340 ms, blur at 345 ms: nothing was kept aside, and the call comes at its own 350 ms
+    const { g, timers, notes, listen, played } = pageLoad({ progress: progressOn("intro", 0) });
+    await played();
+    g.openPkg(QA, CALM_BOLD);
+    timers.advance(340); listen.fire("keydown", { key: " " }); timers.advance(5); listen.fire("blur");
+    timers.advance(6); await settle();
+    onceRunning(g, notes, g.curCall());
+  }
+  {   // Space at 340 ms, the deadline passes with the key down (kept aside), blur at 440 ms: the call then, once
+    const { g, timers, notes, listen, played } = pageLoad({ progress: progressOn("intro", 0) });
+    await played();
+    g.openPkg(QA, CALM_BOLD);
+    timers.advance(340); listen.fire("keydown", { key: " " }); timers.advance(100); await settle();
+    assert.deepEqual(notes, [], "nothing while the key is down");
+    listen.fire("blur"); listen.fire("keyup", { key: " " }); await settle();
+    onceRunning(g, notes, g.curCall());
+    await realTurn(); timers.fire(); await settle();
+    onceRunning(g, notes, g.curCall());
+  }
+});
+
+test("TUN-132 L1: Space down and up on Listen, and the browser sends no click (focus stays): the call once", async () => {
+  const { g, timers, notes, listen, played } = pageLoad({ progress: progressOn("intro", 0) });
+  await played();
+  g.openPkg(QA, CALM_BOLD);
+  timers.advance(340); listen.fire("keydown", { key: " " }); timers.advance(100); await settle();
+  listen.fire("keyup", { key: " " }); await realTurn(); await settle();
+  onceRunning(g, notes, g.curCall());
+});
+
+test("TUN-132 L1: a completed Space press (down, up and its click) books Listen's copy only, and leaves nothing held: the next entry's opening plays", async () => {
+  const { g, timers, notes, listen, played } = pageLoad({ progress: progressOn("intro", 0) });
+  await played();
+  g.openPkg(QA, CALM_BOLD);
+  timers.advance(340); listen.fire("keydown", { key: " " }); timers.advance(30);
+  listen.fire("keyup", { key: " " }); listen.onclick(); await realTurn(); timers.fire(); await settle();
+  assert.equal(copies(g, notes, g.curCall()), 1, "Listen's copy only");
+  notes.length = 0;
+  g.openPkg(ECHO_PKG, ECHO_LVL); timers.fire(); await settle();   // no blur in between
+  onceRunning(g, notes, g.curStage().echo);
+});
+
+test("TUN-132 L1: a key press on Listen, then a cloud redraw onto another melody stage past its deadline, then the click: Listen's copy only", async () => {
+  const { g, timers, notes, listen, played } = pageLoad({ progress: progressOn("intro", 0) });
+  await played();
+  g.openPkg(QA, CALM_BOLD);
+  timers.advance(100); listen.fire("keydown", { key: " " });
+  openOn(g, ECHO_PKG, ECHO_LVL); g.renderLevel();        // a draw the player did not make, mid-press: its deadline at 450 ms
+  timers.advance(400); await settle();
+  assert.deepEqual(notes, [], "kept aside while the key is down");
+  listen.onclick(); timers.fire(); await settle();
+  assert.equal(copies(g, notes, g.curStage().echo), 1, "Listen's copy only, the new stage's");
+});
+
+test("TUN-132 L1: Space down while a suspended wait is live, the clock still frozen: blur changes nothing — the half-second still decides", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    {   // Space at 450 ms, blur at 500 ms, the clock starts at 600 ms (in time): once
+      const { g, timers, notes, listen, clockStarts } = await suspendedEntry(pendingResume);
+      timers.advance(100); listen.fire("keydown", { key: " " }); timers.advance(50); listen.fire("blur"); await settle();
+      assert.deepEqual(notes, [], `${label}: nothing on the frozen clock`);
+      timers.advance(100); clockStarts(); await settle();
+      onceRunning(g, notes, g.curCall());
+    }
+    {   // Space at 700 ms, blur at 800 ms, the clock starts at 1200 ms (late): nothing
+      const { timers, notes, listen, clockStarts } = await suspendedEntry(pendingResume);
+      timers.advance(350); listen.fire("keydown", { key: " " }); timers.advance(100); listen.fire("blur");
+      timers.advance(400); await settle(); timers.fire(); await settle();
+      clockStarts(); await settle(); timers.fire(); await settle();
+      assert.deepEqual(notes, [], `${label}: the blur did not give it a second half-second`);
+    }
+    {   // Space at 450 ms, blur at 1000 ms with no running at all: nothing, then or later
+      const { timers, notes, listen, clockStarts } = await suspendedEntry(pendingResume);
+      timers.advance(100); listen.fire("keydown", { key: " " }); timers.advance(550); listen.fire("blur");
+      await settle(); timers.fire(); await settle(); clockStarts(); await settle(); timers.fire(); await settle();
+      assert.deepEqual(notes, [], `${label}: expired, and the blur does not revive it`);
+    }
+  }
+});
+
+test("TUN-132 L1: Space down while the clock starts in time (a suspended wait): the click gives Listen's copy only; a blur well after the half-second still gives the call once", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    for (const ends of ["click", "blur"]) {
+      const { g, timers, notes, listen, clockStarts } = await suspendedEntry(pendingResume);
+      timers.advance(100); listen.fire("keydown", { key: " " }); clockStarts(); await settle();
+      assert.deepEqual(notes, [], `${label}: kept aside while the key is down`);
+      timers.advance(500);                              // 950 ms: past the half-second, but the call earned its booking at 450
+      if (ends === "click") { listen.onclick(); timers.fire(); await settle();
+        assert.equal(copies(g, notes, g.curCall()), 1, `${label}: Listen's copy only`); }
+      else { listen.fire("blur"); await settle(); onceRunning(g, notes, g.curCall()); }
+    }
+  }
+});
+
+test("TUN-132 L1: Space down just before a deadline that finds the clock suspended: the wait and its resume() go on as usual; kept aside when it runs", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    for (const ends of ["click", "blur"]) {
+      const { g, page, timers, notes, listen, clockStarts } = await suspendedNav(pendingResume);
+      timers.advance(340); listen.fire("keydown", { key: " " }); timers.advance(10); await settle();
+      assert.equal(page.contexts[0].state, "suspended"); assert.deepEqual(notes, [], `${label}: nothing on the frozen clock`);
+      timers.advance(50); clockStarts(); await settle();
+      assert.deepEqual(notes, [], `${label}: kept aside while the key is down`);
+      if (ends === "click") { listen.onclick(); timers.fire(); await settle();
+        assert.equal(copies(g, notes, g.curCall()), 1, `${label}: Listen's copy only`); }
+      else { listen.fire("blur"); await settle(); onceRunning(g, notes, g.curCall()); }
+    }
+  }
+});
+
+test("TUN-132 L1: an interruption inside the wait, recovered while Space is down: nothing through the recovery; then Listen's copy, or the call once on blur", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    for (const ends of ["click", "blur"]) {
+      const { g, page, timers, notes, listen } = await suspendedEntry(pendingResume);
+      timers.advance(100); listen.fire("keydown", { key: " " });
+      timers.advance(100); page.contexts[0].interrupt(); await settle();
+      timers.advance(1000); page.contexts[0].recover(); await settle();
+      assert.deepEqual(notes, [], `${label}: nothing through the interruption and its recovery`);
+      if (ends === "click") { listen.onclick(); timers.fire(); await settle();
+        assert.equal(copies(g, notes, g.curCall()), 1, `${label}: Listen's copy only`); }
+      else { listen.fire("blur"); await settle(); onceRunning(g, notes, g.curCall()); }
+    }
+  }
+});
+
+test("TUN-132 L1: Space down, then a primary pointer press on Listen (it cancels), then blur: the blur does not bring back what the press cancelled", async () => {
+  const { timers, notes, listen, played, g } = pageLoad({ progress: progressOn("intro", 0) });
+  await played();
+  g.openPkg(QA, CALM_BOLD);
+  timers.advance(340); listen.fire("keydown", { key: " " }); timers.advance(30);   // kept aside at 350
+  listen.fire("pointerdown"); listen.fire("blur"); await settle(); timers.fire(); await settle();
+  assert.deepEqual(notes, []);
+});
+
+test("TUN-132 L1: Space down on Listen while 🏠 Home comes up over the deadline, then blur: nothing through the blur; once after Close's pause", async () => {
+  const { g, timers, notes, listen, home, homeclose, played } = pageLoad({ progress: progressOn("intro", 0) });
+  await played();
+  g.openPkg(QA, CALM_BOLD);
+  timers.advance(340); listen.fire("keydown", { key: " " }); home.onclick(); timers.advance(100);
+  listen.fire("blur"); await settle(); timers.advance(1000); await settle();
+  assert.deepEqual(notes, [], "held behind Home, through the blur");
+  homeclose.onclick(); timers.advance(300); await settle();
+  assert.deepEqual(notes, [], "the pause after Close");
+  timers.fire(); await settle();
+  onceRunning(g, notes, g.curCall());
+});
+
+// L2
+
+test("TUN-132 L2: boot's session lookup held, a sign-in through Home's guest form, the lookup and the restore land on 6/9 while it authenticates, then it fails: still silent after Close", async () => {
+  const { g, timers, notes, cloud, tap, home, homeclose, releaseLookup } = pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, holdLookup: true });
+  await settle(); timers.fire(); tap(); await settle(); timers.fire(); await settle();
+  assert.deepEqual(notes, [], "the reload: silent");
+  assert.equal(g.cloudOn, false, "Home shows the guest row: boot's lookup has not answered");
+  home.onclick();
+  const auth = deferred(); g.renderAuth = () => {};
+  g.cogSignIn = () => auth.promise.then(() => { throw Object.assign(new Error("no"), { code: "NotAuthorizedException" }); });
+  const r = g.signInWith("brave-otter-42", "acorn map tulip wren");   // authentication held
+  await settle();
+  releaseLookup(); cloud.resolve(progressOn(QA, CALM_BOLD, { updatedAt: 2 })); await settle();   // boot's restore goes on
+  timers.fire(); await settle();
+  auth.resolve(); assert.equal((await r).ok, false, "the sign-in failed"); await settle();
+  homeclose.onclick(); timers.fire(); await settle(); timers.advance(1000); await settle();
+  assert.deepEqual(notes, [], "the reload stays silent");
+});
+
+// The two missing tests (Low)
+
+test("TUN-132 (Low): 🔊 Listen during a live half-second wait, the clock's running between the press and the click: one phrase", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    const { g, timers, notes, listen, page } = await suspendedEntry(pendingResume);
+    timers.advance(100);
+    listen.fire("pointerdown"); page.gesture(); g.actx.resume(); await settle();   // the press starts the clock
+    assert.equal(page.contexts[0].state, "running");
+    assert.deepEqual(notes, [], `${label}: nothing before the click`);
+    timers.advance(30); listen.onclick(); timers.fire(); await settle(); timers.advance(1000); await settle();
+    onceRunning(g, notes, g.curCall());
+  }
+});
+
+test("TUN-132 (Low): Enter on Listen just before 350 ms (its click on keydown): the phrase at the click, and still one past the deadline", async () => {
+  const { g, timers, notes, listen, played } = pageLoad({ progress: progressOn("intro", 0) });
+  await played();
+  g.openPkg(QA, CALM_BOLD);
+  timers.advance(340); listen.fire("keydown", { key: "Enter" }); listen.onclick();
+  assert.equal(copies(g, notes, g.curCall()), 1, "the phrase at the click");
+  timers.advance(100); timers.fire(); await settle();
+  assert.equal(copies(g, notes, g.curCall()), 1, "still one");
 });

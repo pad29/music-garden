@@ -1,0 +1,208 @@
+# TUN-132 — Close the last timing gaps in a level's opening melody
+
+Branch `ao/opening-melody/root` · Size M · follows TUN-125 (`reviews/TUN-125-opening-melody-once.md`, round 5)
+
+The cases are GPT's round-5 findings on PR #178, quoted in the ticket. M2 (a field tap inside the half-second wait)
+is TUN-133 and out of scope. The owner's decisions on TUN-125 (D7, D12, "always silence" after a reload) bind this.
+
+## Plan (Claude)
+
+All source changes stay in the opening block at the top of `js/level-engine.js` and the 🔊 Listen handlers in
+`js/playback.js`. Nothing in `renderStage` (TUN-151's area today), `js/cloud.js`, `js/boot.js` or `js/home.js`.
+
+**M1 — Listen after a quiet reload, then a sign-in onto the same stage, plays it again.** The sign-in's same-stage
+exception (`openingSilenced && authBusy` in `openingFor`) revives an entry the reload silenced. Listen spends the
+entry but leaves `openingSilenced` set. Fix: `cancelOpening()` — "spent" (Listen's press and click, ▶ Play) —
+also clears `openingSilenced`. A spent entry is never revived. This covers ▶ Play on 6/9 after a quiet reload too
+(its field plays the pre-placed call), the same gap one button over.
+
+**M3 — Home revives an expired suspended wait.** Two routes: (a) the clock's `running` arrives while Home is up
+after the half-second: `clockStarted` returns on `homeUp()` before it checks expiry, so `openingWaits` survives and
+Close's `releaseOpening()` replays it; (b) no `running` at all: the wait expires, the player opens Home and closes
+it, and `releaseOpening()` takes the stale `openingWaits`, whose new `openingDue` gets a fresh window and Close's
+click starts the clock. Fix: expiry is checked first, everywhere the wait is read —
+- `clockStarted`: if `performance.now() > openingUntil`, drop the wait (Home or not), before anything else;
+- `releaseOpening`: the same check before it takes `openingWaits`.
+And so that a wait whose clock **did** start behind Home inside its half-second (today's test "…and Home opened in the
+same moment the clock starts") keeps its post-Close behaviour however long Home stays up: when `clockStarted` finds
+the clock running with Home up, the wait becomes a Home hold (`openingUntil = Infinity`), as `openingDue` already
+does for a phrase whose deadline finds Home up.
+
+**M4 — an interruption that begins during a suspended wait inherits the half-second.** Fix: in `clockStarted`, a
+`statechange` to `"interrupted"` while the wait is still live (not expired) sets `openingUntil = Infinity`, as an
+interruption already in effect at the 350 ms deadline does. Expired first → dropped, never revived by a later
+interruption.
+
+**L1 — an abandoned keyboard Listen press spends the opening.** Today Space/Enter `keydown` calls `cancelOpening()`.
+Fix: a key press on Listen **holds** the opening instead of spending it (a flag, `openingKeyHeld`):
+- `keydown` (Space, Enter) sets it. While it is set, `openingDue` holds the melody (`openingWaits`, no deadline), as
+  behind Home, and `clockStarted` holds it too (a `running` arriving mid-press);
+- Listen's click clears it and spends the opening (as today), so a press that clicks gives Listen's copy only — the
+  round-4 Space-spanning-the-deadline case stays at one;
+- `blur` on Listen with the flag set (focus moved away, so the browser drops the press and sends no click) clears it
+  and calls `releaseOpening()`: the opening plays once after the 350 ms pause, or is dropped if its half-second had
+  already run out.
+The flag is a property of the press, not of the entry: `leaveOpening` does not clear it (a cloud redraw onto another
+stage mid-press must still be held, or that press would end in two copies).
+The pointer path is unchanged (`pointerdown` still spends): an abandoned **pointer** press (down on Listen, dragged
+off) also loses the opening. GPT never raised it; it is the same class as L1. I propose to leave it and file it to
+Backlog rather than widen this ticket (it would need a document-level `pointerup`/`pointercancel` watch).
+
+**L2 — an overlapping failed form sign-in makes the boot restore audible.** My reading of current `main`: TUN-128
+(merged after GPT's round 5 on 43e0943) made `signInWith` drop an outstanding run at its start
+(`if(_syncRunOut && _syncRunOut===_cloudRun) dropSync();`, `js/cloud.js:316`). In GPT's sequence the boot restore's
+run is out when the form is submitted, so it is dropped and its pull never draws. I expect GPT's test to **pass on
+today's code**. Plan: write GPT's test exactly as described (boot lookup or pull deferred, Home's form submitted,
+authentication held then failed, the boot answer released, Close), confirm it, keep it as a regression test, and
+mutation-check that removing the `dropSync()` line fails it. No source change for L2 unless the test fails. If it
+fails, the fix is to make the exception specific to the form's draw: a flag set only around the form run's
+`applyProgress()` in `js/cloud.js`, in place of the global `authBusy` in `openingFor`.
+
+**Missing tests (Low):** (1) Listen while a real suspended wait is live — a deliberate entry's `openingDue` on a
+suspended clock, Listen's `pointerdown`, `running`, the click → one manual phrase; (2) Enter activation — keydown
+Enter just before 350 ms, its click dispatched on keydown, past the deadline → one phrase. Both should pass on
+today's code (they pin behaviour, and they must keep passing after L1's change of the keydown path).
+
+## Tests (`tests/opening-melody.test.mjs`)
+
+One per case, written first and run on today's code; each of M1, M3 (a), M3 (b), M4, L1 must fail there. Timing tests
+run under both resume behaviours (`RESUME_MODES`).
+- M1: quiet reload on 6/9, Listen (pointerdown + click), Home, the form's sign-in onto 6/9, Close → total one.
+  Variant: ▶ Play instead of Listen → zero automatic copies after Close.
+- M3 (a): a navigated entry on a suspended clock whose `resume()` is refused (activation expired); 600 ms; Home; the
+  clock starts (`running`) with Home up; Close; past the pause → zero.
+- M3 (b): the same, with no `running` before Home; Close (a click, so the clock can start) → zero.
+- M3 keep: the clock starts behind Home inside the half-second; Home stays up 2 s; Close → once.
+- M4: a navigated entry on a suspended clock; `interrupted` at +200 ms; recover at +1000 ms → zero during, one after.
+  Variant: `interrupted` after the half-second ran out → zero on recovery.
+- L1: Space keydown at 340 ms, blur, keyup (no click) → one automatic call. Variants: blur after the deadline (held,
+  then once); the completed press (keydown, click) → Listen's copy only; a press, then a cloud redraw onto another
+  stage, then the click → Listen's copy only.
+- L2: GPT's sequence (above) → silent after Close.
+- The two Low tests.
+Every new line mutation-checked by hand: remove it, a test fails.
+
+## Risks
+
+- `openingUntil` now changes in `clockStarted` (to Infinity) as well as in `openingDue`. A Home hold or an interruption
+  hold has no deadline: if the clock never starts, the melody waits until the entry ends, as today's interruption
+  hold does.
+- `interrupted` → `suspended` → (no `running`) on iOS: with the hold at Infinity, a later unrelated tap's `resume()`
+  could start the clock and bring the melody with it (M2's shape). Today an interruption at the deadline already
+  has this property; I do not change it.
+- The keyboard hold adds a third reason to hold (Home, an interruption, a key press). `releaseOpening` is the one
+  exit for Home and the key press; if Home closes while a key is held (not reachable by keyboard focus, but by a
+  script), `openingDue` re-checks the flag and holds again until blur or the click.
+
+## Questions only the owner can answer
+
+None. The pointer-abandon analogue of L1 goes to Backlog (above) unless GPT shows it belongs here.
+
+## Design review (gpt-6.2-astra, through `ask.sh`), on the plan above
+
+<details><summary>GPT's design review, verbatim</summary>
+
+**M1, M3 and M4 close their reported sequences. L1 closes the Space→Tab sequence on a running clock, but its blur handler can give a suspended opening a second 500 ms window. L2 is already fixed.** I found no High or Blocker. Two Medium findings warrant changing the plan before implementation.
+
+### Findings by case
+
+| Case | Severity | Review |
+|---|---|---|
+| **M1 — Listen, then same-stage sign-in** | **Medium** | Clearing `openingSilenced` when Listen clicks or ▶ Play starts closes the double. Clearing it in every `cancelOpening()` call also introduces a lost opening. Reload silently on 6/9, press the primary pointer on Listen, drag off and release without a click, then sign in through Home onto 6/9 and Close. Today the sign-in plays once. Under the plan it plays zero times, although the player never heard the call. Keep pointerdown’s immediate cancellation of pending audio, but preserve the quiet-reload flag until an actual Listen click or Play start. This fits the edit boundary. [Opening state](js/level-engine.js:23) · [Listen handlers](js/playback.js:373) |
+| **M3 — Home revives an expired wait** | **Medium** | The two expiry checks close both routes. A suspended wait started at entry time **350 ms** expires at **850 ms**. Open Home at 950 ms, then either deliver `running` behind Home or Close before delivering it. Both must stay silent. Conversely, `running` delivered behind Home at 800 ms earns the post-Close call even if Home stays open for seconds. Apply the expiry check only to `openingWaits`. A still-pending `openingNotes` timer has no 500 ms deadline, and `openingUntil` can contain zero or a previous entry’s timestamp. [Opening and release paths](js/level-engine.js:26) |
+| **M4 — interruption during a suspended wait** | **Medium** | The change works if the `interrupted` notification is processed while the wait is live. Wait starts at 350 ms, interruption arrives at 550 ms, recovery arrives at 1,350 ms: zero bookings before recovery, one afterward. An interruption first delivered at 851 ms must leave the opening expired. Process this transition even while Space is held. The plan’s stated `interrupted → suspended → later resume` risk also becomes reachable for a mid-wait interruption. That follows from granting it the existing interruption behavior and does not require reopening D14. [Clock listener](js/level-engine.js:35) |
+| **L1 — abandoned Space** | **Medium interaction; Low original defect** | Holding through 350 ms and releasing on blur fixes the reported running-clock case. Reusing Home’s `releaseOpening()` for every blur is the defect. It starts a fresh 350 ms timer, whose callback can grant another 500 ms. The concrete failures are below. [Proposed keyboard behavior](reviews/TUN-132-opening-melody-gaps.md:36) · [Current release implementation](js/level-engine.js:45) |
+| **L2 — failed form overlaps boot restore** | **Low, already fixed** | I verified the claim with the current harness and an independently delayed first session lookup and authentication result. Releasing boot while the real `signInWith()` was still pending produced **zero `applyProgress` calls and zero phrases** after failure and Close. Making `dropSync()` a no-op in memory produced **one draw and one phrase** under the same ordering. |
+| **Low test — Listen during a real suspended wait** | **Low** | Correct coverage, already green today. Establish the live wait at 350 ms, press the pointer at 450 ms, deliver and settle `running`, assert **zero notes before click**, then click and require one whole phrase on a running clock. In the dropped-resume model, `page.gesture()` alone cannot deliver `running`. Drive the fake clock transition explicitly. [Audio fake](tests/opening-melody.test.mjs:30) |
+| **Low test — Enter activation** | **Low** | Correct coverage, also green today. At 340 ms deliver Enter keydown and its click in the same turn. Require the whole phrase **at the click**, then advance past 350 ms and require the total to stay one. The final count alone also accepts a lost manual click followed by an automatic call. The stub button does not synthesize native activation. [Button fake](tests/opening-melody.test.mjs:74) |
+
+### The keyboard hold needs a different release rule
+
+1. **Medium — blur renews a finite wait.** Start a refused suspended wait at 350 ms, due to expire at 850 ms. In the dropped-resume model, press Space at 700 ms and Tab away at 800 ms with the clock still suspended. The proposed release runs `openingDue()` again at 1,150 ms. If resume succeeds then, the call plays late. If resume is refused again, deliver `running` at 1,200 ms and the call still plays. Both are outside the original window. There was no Home visit and no interruption. This extends the half-second rule even with M2 left untouched.
+2. **Medium — a timely recovery can also be lost.** Start the same wait, press Space at 450 ms, deliver `running` at 500 ms, keep holding, then Tab away at 900 ms. The call earned playback at 500 ms and must survive abandonment. Merely returning from `clockStarted()` while the key is held lets blur discard it as expired. Conversely, granting every key-held wait `Infinity` revives the first case. A third useful ordering is Space at 340 ms with the clock suspended at 350 ms. Taking the proposed no-deadline key branch there bypasses the ordinary resume attempt and cutoff altogether.
+3. **Low — early abandonment moves an untouched timer.** Space at 340 ms and blur at 345 ms moves a running-clock opening from 350 to 695 ms under the plan. Nothing had yet prevented the original timer from doing its job. Leave that timer alone. Home Close is the operation with the established fresh 350 ms pause.
+
+The simpler rule is for Space to **defer booking while the native click is still possible**. Let the entry timer, suspended cutoff and interruption notifications keep their usual meanings. If the clock qualifies while Space is down, retain the ready phrase. A click spends it. Blur releases only a phrase that was actually withheld, subject to Home still being visible and the clock still being eligible. Keep the press across a melody-to-melody redraw, while the entry continues to own the notes. Enter’s click already occurs on keydown, so it needs no persistent hold for the event order specified in this ticket.
+
+### L2 ordering and scope
+
+Boot calls `onSignedIn(false)` synchronously. `signedInRun()` allocates its run before its first await, and the wrapper records `_syncRunOut` before user input can interleave. A valid form submission invalidates that run before awaiting authentication. Both the first lookup and the pull check the run before progress can be applied. If boot draws first, `authBusy` is still zero at that draw. I found no other user-event ordering that produces round 5’s L2 on this tree. The proposed `cloud.js` fallback is outside today’s boundary and unnecessary. [Boot restore](js/boot.js:137) · [Run registration and checks](js/cloud.js:192) · [Form invalidation](js/cloud.js:315)
+
+**Low — correct the planned L2 test order.** Release the **first session lookup while authentication is still pending**, settle boot, then fail authentication and Close. Failing authentication first clears `authBusy` and lets the test pass with `dropSync()` removed. Delaying only the pull also misses the exact UI path: by then `cloudOn` is true and opening Home shows the signed-in row. The existing cloud-sync test already demonstrates how to hold the first lookup. [Home auth rendering](js/cloud.js:243) · [Existing delayed-lookup test](tests/cloud-sync.test.mjs:1364)
+
+**Low — pointer abandonment belongs in Backlog for an already-pending automatic opening.** That loss exists today and fixing drag-off or `pointercancel` generally would widen L1. The **new** quiet-reload → abandoned pointer → successful sign-in loss belongs in M1 now. Preserving the reload flag on pointerdown handles it without a document-wide pointer watcher.
+
+### Tests still needed
+
+- **Medium — distinguish the baseline failures from preservation tests.** M1, both M3 revival routes, live M4 and abandoned Space should fail today. L2, both requested Low tests, timely `running` behind Home, and interruption after expiry should pass today. For M3(b), keep `running` undelivered through Close so only `releaseOpening()` can reject the stale wait. Measure every “+500 ms” from the 350 ms callback.
+- **Medium — exercise all three keyboard clock outcomes.** Test blur while the original suspended wait is live, blur after it expires without recovery, and blur after a timely `running` or `interrupted` notification. Include the held-key-at-350 case. Assert zero automatic bookings while frozen or interrupted. Run the timing cases under both resume models.
+- **Low — make press cleanup observable.** After a completed Space click, enter another melody stage without a compensating blur and require its automatic opening. For the mid-press cloud redraw, use distinguishable phrases, advance beyond the **destination’s** 350 ms deadline before click, assert silence, then require only the destination phrase. Otherwise deleting the cross-redraw hold can still pass. Also exercise primary pointerdown spending the pending notes followed by keyboard blur, so blur cannot resurrect them.
+- **Low — check overlapping holds at the actual release points.** If Space is abandoned while Home still covers a ready phrase, require silence through the blur and one call only after Close’s full pause. If interruption recovery arrives while Space is held, require silence through recovery, followed by one manual copy on click or one automatic copy on abandonment.
+- **Low — mutation-check behavior that can differ.** The existing `leaveOpening()` already clears `openingSilenced`; retaining that assignment after moving it into unconditional cancellation makes one clear redundant. Likewise, the native-order Enter test cannot detect removal of an Enter-only hold that the same-turn click immediately clears. Remove redundant state changes instead of adding tests of internal flags.
+
+All **57 existing opening-melody tests passed** on this tree. The L2 comparison ran in memory. No files changed. The full suite, native browser activation and owner guest playtest remain implementation checks. The findings above can be addressed within the opening block and Listen handlers, with `renderStage`, Home, boot, cloud and `file://` loading untouched.
+
+Plan needs changes
+
+</details>
+
+(Its links' absolute worktree paths were made repo-relative; nothing else changed.) No High or Blocker.
+
+### My answers — all agreed; the build follows the plan as amended here
+
+1. **M1, Medium — clearing `openingSilenced` in every `cancelOpening()` loses the opening after an abandoned
+   pointer press. Agreed.** Only an actual Listen click or the ▶ Play button marks the entry heard
+   (`spendOpening()`); `pointerdown` still cancels what is pending, and leaves the reload's mark. Test added: a quiet
+   reload, a pointer press on Listen with no click, a sign-in onto 6/9 → once after Close.
+2. **M3, Medium — the expiry check applies to `openingWaits` only. Agreed.** `releaseOpening` drops a held wait whose
+   half-second ran out, and never looks at a pending `openingNotes`. The 2 s Home test pins "running behind Home at
+   800 ms earns the post-Close call".
+3. **M4, Medium — handle `interrupted` even while Space is held. Agreed:** `clockStarted` checks expiry, then the
+   interruption, before Home or a key press. The `interrupted → suspended → later resume` risk stays as the plan says
+   (it is the existing interruption behaviour).
+4. **L1, Medium ×2 and Low — blur must not renew a finite wait, must not lose a phrase that earned its booking, and
+   must not move an untouched timer. Agreed; the keyboard hold is replaced by GPT's rule.** A Space press defers only
+   the **booking**: the entry timer, the suspended half-second and interruptions keep their meaning. Where a phrase
+   would be booked (`openingDue` on a running clock, `clockStarted` on `running`) while Space is down, it is kept
+   aside instead (`openingReady`). The click spends it. Blur — focus moved, so no click will come — or a `keyup` that
+   brought no click books the kept phrase through `openingDue` (Home still up → held; the clock gone → its wait), and
+   nothing else. The key-down flag belongs to the press, so a redraw mid-press keeps it; the kept phrase belongs to the
+   entry, so a redraw or a `pointerdown` drops it. Enter needs no hold: its click comes on keydown, which already
+   spends it, so Enter leaves the keydown handler.
+   The `keyup` exit is mine, not GPT's: without it, a Space press that ended with neither a click nor a blur would
+   leave the flag set and hold every later opening. It runs one task after `keyup`, after the click a browser
+   dispatches on release.
+5. **L2, Low — already fixed; correct the test order. Agreed.** The test now holds boot's first session lookup (Home
+   shows the guest row), submits the form with authentication held, releases the lookup, then fails authentication,
+   then Close. No `cloud.js` fallback.
+6. **Pointer abandonment, Low — Backlog. Agreed** (filed when the PR opens); the quiet-reload variant is in M1 (1).
+7. **Tests, Medium and Low — all added:** the three keyboard clock outcomes and Space held at 350 ms, under both resume
+   models; Space abandoned with Home up; an interruption recovering while Space is held; pointerdown then blur; a
+   completed Space click then another entry; the mid-press redraw past the destination's deadline; the Enter test
+   asserting the phrase at the click; the suspended-wait Listen test asserting nothing before the click.
+8. **Mutation checks — remove redundant state changes. Agreed:** `leaveOpening` keeps its own clear of
+   `openingSilenced` (it is no longer in `cancelOpening`); Enter's keydown hold is not added.
+
+## Build and tests (Claude)
+
+Built as amended above, inside the opening block of `js/level-engine.js` and the Listen handlers in `js/playback.js`
+(plus ▶ Play's one call, `cancelOpening` → `spendOpening`). Nothing in `renderStage`, `js/cloud.js`, `js/boot.js` or
+`js/home.js`.
+- `spendOpening()` (Listen's click, ▶ Play) = `cancelOpening()` and clears `openingSilenced`. `cancelOpening()` (Listen's
+  `pointerdown`, leaving) also drops the kept-aside phrase.
+- `clockStarted()`: expiry first (dropped, Home or not), then `interrupted` (no deadline), then not running → wait, then
+  Home (held, no deadline), then book. `releaseOpening()` drops a held wait whose half-second ran out.
+- `bookOpening()`: books, or keeps the phrase aside (`openingReady`) while Space is down on Listen. Used by
+  `openingDue()` on a running clock and by `clockStarted()`. `openingKeyPress()` on Space `keydown`;
+  `openingKeyGone()` on `blur`, and one task after Space `keyup` (after the release's click, if one came), books what
+  was kept aside through `openingDue()`. Enter is no longer in the keydown handler (its click comes on keydown).
+- `tests/opening-melody.test.mjs`: 20 new tests (77 in all), all pass. On `main`'s code (0792516) 12 fail — every
+  case M1, M3, M4, L1 — and 8 pass, by design: they pin what must not change (M1 after an abandoned pointer press, the
+  clock starting behind Home in time, an interruption after expiry, a pointer press then blur, a completed Space
+  press, L2, and the two Low tests). `pageLoad` gained `holdLookup` / `releaseLookup()` for L2.
+- **L2: no source change.** GPT's test, in the order GPT corrected, passes on `main`; with TUN-128's `dropSync()` at
+  the start of `signInWith` removed it fails ("the reload stays silent"). GPT confirmed the same in memory.
+- Mutation checks, by a script: 18 mutations, one per new or changed line (each `clockStarted` branch, the release's
+  expiry, each key handler, each line of `bookOpening` / `openingKeyGone`, `spendOpening`'s clear, Listen's and ▶ Play's
+  `spendOpening`, `cancelOpening`'s drop of the kept-aside phrase). Every one fails at least one test.
+- Docs: README's "Opening melody" line, DESIGN.md's "🔊 Listen & Echo" entry, `tests/README.md` (`holdLookup`).
