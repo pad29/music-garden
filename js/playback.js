@@ -377,8 +377,8 @@ listenBtn.addEventListener("pointerdown",e=>{ if(e.button===0) cancelOpening(); 
 // click spends it, and a press that goes nowhere — focus moved, or a release that brought no click — books it then.
 // (Enter's click comes on keydown itself.)
 listenBtn.addEventListener("keydown",e=>{ if(e.key===" ") openingKeyPress(); });
-listenBtn.addEventListener("keyup",e=>{ if(e.key===" ") setTimeout(openingKeyGone); });   // after the release's click, if one came
-listenBtn.addEventListener("blur",openingKeyGone);
+listenBtn.addEventListener("keyup",e=>{ if(e.key===" ") openingKeyUp(); });
+listenBtn.addEventListener("blur",()=>openingKeyGone());
 function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice too
   tempoEl.value=GROOVES[grooveIdx].bpm;
   Transport.retime(); }

@@ -1047,7 +1047,7 @@ test("TUN-132 L1: Space down on Listen while 🏠 Home comes up over the deadlin
 
 // L2
 
-test("TUN-132 L2: boot's session lookup held, a sign-in through Home's guest form, the lookup and the restore land on 6/9 while it authenticates, then it fails: still silent after Close", async () => {
+test("TUN-132 L2: boot's session lookup held, a sign-in through Home's guest form, the lookup and the restore answer (on 6/9) while it authenticates, then it fails: the sign-in dropped the restore, and the reload stays silent after Close", async () => {
   const { g, timers, notes, cloud, tap, home, homeclose, releaseLookup } = pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, holdLookup: true });
   await settle(); timers.fire(); tap(); await settle(); timers.fire(); await settle();
   assert.deepEqual(notes, [], "the reload: silent");
@@ -1087,3 +1087,151 @@ test("TUN-132 (Low): Enter on Listen just before 350 ms (its click on keydown): 
   timers.advance(100); timers.fire(); await settle();
   assert.equal(copies(g, notes, g.curCall()), 1, "still one");
 });
+
+// ---- TUN-132: GPT's test pass ----
+
+for (const [mode, pendingResume] of RESUME_MODES) {
+  const freshEntry = async () => {
+    const t = pageLoad({ progress: progressOn("intro", 0), pendingResume });
+    await t.played();
+    t.g.openPkg(QA, CALM_BOLD);
+    return t;
+  };
+  const key = (listen, type) => listen.fire(type, { key: " " });
+  const check = (name, run) => test(`TUN-132 (GPT) ${name} [${mode}]`, run);
+
+  check("a previous Space keyup task releases a second press across a redraw", async () => {
+    const { g, listen, timers, notes } = await freshEntry();
+    key(listen, "keydown"); key(listen, "keyup"); listen.onclick();
+    onceRunning(g, notes, g.curCall());            // the first press completed normally
+    notes.length = 0;
+    key(listen, "keydown");                        // queued input wins the race with the first release's task
+    await realTurn();
+    openOn(g, ECHO_PKG, ECHO_LVL); g.renderLevel();
+    timers.advance(350);
+    const beforeRelease = copies(g, notes, g.curStage().echo);
+    key(listen, "keyup"); listen.onclick(); await realTurn();
+    assert.deepEqual([beforeRelease, copies(g, notes, g.curStage().echo)], [0, 1],
+      "second press: zero at the destination deadline, one after its click");
+  });
+
+  check("Close skips its fresh pause when Space already withheld a ready call", async () => {
+    const { g, listen, home, homeclose, timers, notes } = await freshEntry();
+    key(listen, "keydown"); timers.advance(350);   // ready before Home, unlike a deadline behind Home
+    home.onclick(); timers.advance(1000);
+    assert.deepEqual(notes, []);
+    // The overlay handlers don't move focus. Exercise Close before Listen receives blur/key cleanup.
+    homeclose.onclick(); timers.advance(1); listen.fire("blur");
+    const afterBlur = copies(g, notes, g.curCall());
+    timers.advance(348); const beforeDeadline = copies(g, notes, g.curCall());
+    timers.advance(1);
+    assert.deepEqual([afterBlur, beforeDeadline, copies(g, notes, g.curCall())], [0, 0, 1],
+      "no bookings at Close +1 or +349; one call at +350");
+  });
+
+  check("Space abandonment at the 500 ms cutoff loses a timely recovery or revives a late one", async () => {
+    for (const delay of [500, 501]) {
+      for (const state of ["running", "interrupted"]) {
+        const { g, page, listen, clockStarts, timers, notes } = await suspendedEntry(pendingResume);
+        key(listen, "keydown"); timers.advance(delay);
+        if (state === "running") clockStarts(); else page.contexts[0].interrupt();
+        await settle(); timers.advance(1000);
+        assert.deepEqual(notes, [], `${state} at +${delay}: silence through the hold`);
+        listen.fire("blur");
+        if (state === "interrupted") {
+          assert.deepEqual(notes, [], "abandoning Space cannot end the interruption");
+          page.contexts[0].recover();
+        }
+        await settle(); timers.fire();
+        if (delay === 500) onceRunning(g, notes, g.curCall());
+        else assert.deepEqual(notes, [], `${state} arrived one millisecond too late`);
+      }
+    }
+  });
+
+  check("Close at the last millisecond of a live wait drops it or grants an expired wait a new entry", async () => {
+    for (const delay of [500, 501]) {
+      const { g, home, homeclose, clockStarts, timers, notes } = await suspendedEntry(pendingResume);
+      timers.advance(100); home.onclick(); timers.advance(delay - 100);
+      homeclose.onclick(); clockStarts(); await settle();
+      timers.advance(349); assert.deepEqual(notes, [], "even a timely Close owes the whole pause");
+      timers.advance(1); await settle();
+      if (delay === 500) onceRunning(g, notes, g.curCall()); else assert.deepEqual(notes, []);
+    }
+  });
+
+  check("the 350 ms timer racing a clickless keyup task loses or duplicates the automatic call", async () => {
+    for (const taskFirst of [false, true]) {
+      const { g, listen, timers, notes } = await freshEntry();
+      key(listen, "keydown"); timers.advance(349); key(listen, "keyup");
+      if (taskFirst) await realTurn();
+      assert.deepEqual(notes, [], "nothing at 349 ms");
+      timers.advance(1);
+      assert.equal(copies(g, notes, g.curCall()), taskFirst ? 1 : 0, "at the entry deadline");
+      await realTurn(); timers.fire();
+      onceRunning(g, notes, g.curCall());
+    }
+  });
+
+  check("Enter during Space loses the manual click or a same-stage redraw replays it", async () => {
+    const { g, listen, timers, notes } = await freshEntry();
+    key(listen, "keydown"); timers.advance(350);
+    listen.fire("keydown", { key: "Enter" }); listen.onclick();
+    onceRunning(g, notes, g.curCall());
+    listen.fire("keyup", { key: "Enter" }); g.renderLevel(); timers.fire();
+    assert.ok(callOnField(g, g.curCall()), "redraw still places the call");
+    listen.fire("blur");                           // Tab away before Space release: no second manual click
+    await realTurn(); onceRunning(g, notes, g.curCall());
+    g.openPkg(ECHO_PKG, ECHO_LVL); notes.length = 0; timers.advance(350);
+    onceRunning(g, notes, g.curStage().echo);
+  });
+
+  check("Enter completes Listen but a disarmed Space still holds the next stage past its deadline", async () => {
+    const { g, listen, timers, notes } = await freshEntry();
+    // Chrome 158: while Space is down, Enter clicks; the eventual Space keyup has no native click.
+    key(listen, "keydown"); listen.fire("keydown", { key: "Enter" }); listen.onclick();
+    listen.fire("keyup", { key: "Enter" }); onceRunning(g, notes, g.curCall());
+    notes.length = 0;
+    openOn(g, ECHO_PKG, ECHO_LVL); g.renderLevel();
+    timers.advance(350); const atDeadline = copies(g, notes, g.curStage().echo);
+    timers.advance(500); key(listen, "keyup"); await realTurn();
+    assert.deepEqual([atDeadline, copies(g, notes, g.curStage().echo)], [1, 1],
+      "Enter consumed the native activation; the destination echo was due before Space went up");
+  });
+
+  check("a redraw hiding Listen leaks its held call or leaves the next package waiting for Space", async () => {
+    const { g, listen, timers, notes } = await freshEntry();
+    key(listen, "keydown"); timers.advance(350);
+    openOn(g, QA, 1); g.renderLevel();             // Q&A 2/9 has no melody
+    assert.equal(listen.style.display, "none");
+    listen.fire("blur"); timers.fire();            // hidden button loses focus; keyup goes elsewhere
+    assert.deepEqual(notes, []);
+    g.openPkg(ECHO_PKG, ECHO_LVL); timers.advance(350); await settle();
+    onceRunning(g, notes, g.curStage().echo);
+  });
+
+  check("Play spends a Space-held call but its cleanup silences the player's Next", async () => {
+    const { g, listen, play, next, timers, notes } = await freshEntry();
+    key(listen, "keydown"); timers.advance(350);
+    const phrases = []; const original = g.playPhrase;
+    g.playPhrase = n => { phrases.push(n); original(n); };
+    finishStep(g, next, notes, play);              // completes the real goals and shows Next
+    key(listen, "keyup"); next.onclick(); await realTurn();
+    assert.equal(g.lessonStepIdx, 1);
+    timers.advance(349); assert.deepEqual(phrases, [], "no release of step one's call");
+    timers.advance(1); assert.equal(phrases.length, 1); onceRunning(g, notes, g.curCall());
+  });
+
+  check("a form redraw onto the same stage loses the call withheld by Space behind Home", async () => {
+    const { g, listen, timers, notes, home, homeclose } = await freshEntry();
+    key(listen, "keydown"); timers.advance(350); home.onclick(); listen.fire("blur");
+    const pull = deferred();
+    const signedIn = playerSignIn(g, null, { pull: pull.promise }); await settle();
+    homeclose.onclick(); timers.advance(700);
+    assert.equal(g.homeUp(), true, "the pending form kept Home open");
+    pull.resolve(progressOn(QA, CALM_BOLD, { updatedAt: 2 })); assert.equal((await signedIn).ok, true);
+    assert.ok(callOnField(g, g.curCall())); assert.deepEqual(notes, [], "still behind Home");
+    homeclose.onclick(); timers.advance(349); assert.deepEqual(notes, []);
+    timers.advance(1); onceRunning(g, notes, g.curCall());
+  });
+}

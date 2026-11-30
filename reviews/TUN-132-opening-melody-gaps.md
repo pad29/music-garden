@@ -206,3 +206,84 @@ Built as amended above, inside the opening block of `js/level-engine.js` and the
   expiry, each key handler, each line of `bookOpening` / `openingKeyGone`, `spendOpening`'s clear, Listen's and ▶ Play's
   `spendOpening`, `cancelOpening`'s drop of the kept-aside phrase). Every one fails at least one test.
 - Docs: README's "Opening melody" line, DESIGN.md's "🔊 Listen & Echo" entry, `tests/README.md` (`holdLookup`).
+
+## Test pass (gpt-6.2-astra, through `ask.sh`, workspace-write), on 7d17784
+
+<details><summary>GPT's test-pass report, verbatim</summary>
+
+**Five cases failed on `7d17784`, including two double bookings I also reproduced with trusted input in Chrome 158.** All 77 existing opening-melody tests passed, including your 20.
+
+I added 12 scenarios and ran each under both `RESUME_MODES`. The focused file finished with **91 passed, 10 failed**. The full suite finished with **1,458 passed, 10 failed, 5 skipped**. All ten failures were the new tests. The syntax check passed for all 31 scripts. The only file changed was [opening-melody.test.mjs](tests/opening-melody.test.mjs:1091).
+
+### Failing tests
+
+Each row failed under **both** resume models. I found no High or Blocker.
+
+| Severity | Test | Exact sequence and observed result |
+|---|---|---|
+| **Medium** | An old keyup task releases a second Space press | Complete Space on Q&A 6/9. Press Space again before the first keyup’s queued task runs. Let that task run, then redraw onto the echo stage and hold past its 350 ms deadline. The game booked **one echo while the second press was down and another on release**. Expected zero, then one. Chrome reproduced both bookings. |
+| **Medium** | A primary Listen press spans a cloud move | Enter Q&A 6/9 with the boot pull outstanding. Press Listen at 300 ms. Let the pull move the player to the echo stage, keep the pointer down through its 350 ms deadline, then release on the same Listen button. The game booked **one destination echo at the deadline and another at the click**. The Node test exercised the cloud restore. Chrome reproduced the double with a controlled stage change and native pointer input. This also failed against `0792516`. |
+| **Medium** | Manual Listen books on an interrupted clock | Hold Space through 350 ms on a running clock, interrupt it, then release Space and click Listen before recovery. The game booked **the entire manual call during interruption**. The total was already one before recovery and stayed one afterward. Expected zero bookings during interruption, then one on recovery. This is in the manual Listen path and also failed against `0792516`. I verified it with the audio fake. |
+| **Low** | Enter consumes activation but Space still holds the next entry | Hold Space on Listen, press and release Enter, then redraw onto the echo stage while still holding Space. Chrome clicked once for Enter and sent **no click** on the eventual Space release. The destination booked **zero at 350 ms** and one only after Space went up. The same test passed against `0792516`. |
+| **Low** | Close loses its fresh pause when Space already holds a ready call | Hold Space through 350 ms, open Home, leave it up for one second, then Close before Listen receives blur. Blur at Close +1 ms booked the call immediately. At **+1, +349, and +350 ms**, the observed counts were **1, 1, 1**. Expected **0, 0, 1**. I reproduced this in Chrome with scripted Home and Close followed by native Tab. Ordinary pointer navigation through Home remains unverified for this ordering. |
+
+### Passing tests
+
+Each row passed under **both** resume models.
+
+| Test | Observed result |
+|---|---|
+| Space abandonment at the suspended cutoff | `running` or `interrupted` delivered exactly 500 ms into the wait preserved one call. At 501 ms it stayed silent. |
+| Home Close at the suspended cutoff | Close at exactly 500 ms preserved one call after the full 350 ms pause. Close at 501 ms produced silence. |
+| Clickless keyup racing the 350 ms timer | Both task orders produced exactly one automatic call. Neither booked at 349 ms. |
+| Enter during Space, same-stage redraw, then blur | Enter booked one manual call immediately. The redraw restored the call on the field. Blur added nothing, and the following package played normally. |
+| Redraw onto a stage with no melody | Hiding Listen and delivering blur discarded the old ready call. The next melody package opened once. Chrome also delivered native blur when the button became hidden. |
+| Play and Stop, then the player’s Next | Play spent the held call. Key cleanup added nothing, and step two booked once at its own 350 ms deadline. |
+| Same-stage form sign-in while Home holds the call | Close stayed blocked during authentication. The redraw restored the field, Home stayed silent, and the call played once exactly 350 ms after Close. |
+
+**I would keep the clickless-keyup exit. Its callback needs to belong to the press that scheduled it.** Chrome delivered the ordinary Space click on release before cleanup, and the clickless timer race passed in either order. The failure occurred when the *next keydown* beat the previous cleanup. The Enter result also disproves the claim that eventual keyup or blur always clears `openingKeyDown` soon enough.
+
+I disagree with **none of your 20 expected outcomes**. Two descriptions overstate what they establish. The completed-Space test waits for the cleanup task before the next entry, so it misses overlapping presses. The L2 test correctly expects silence, but `dropSync()` discards the released boot result before it draws. Its title says the restore lands on 6/9.
+
+The native checks measured events and phrase bookings in headless Chrome. Audible output and a real iOS interruption remain unverified.
+
+</details>
+
+(Its links' absolute worktree paths were made repo-relative. GPT also tried to delete its own headless-Chrome
+scratch folders under `tests/`; the sandbox refused, and none was left in the worktree.)
+
+### My answers — GPT's 12 scenarios reviewed; 10 kept, 2 moved to Backlog tickets with their tests
+
+1. **Medium — an old Space keyup task releases a second press. Agreed; fixed.** Each Space press has a number
+   (`openingKeyDown=++openingKeyPresses`). `openingKeyUp()` captures it, and its task ends only that press:
+   `openingKeyGone(p)` does nothing if a later press is down. Blur ends whatever press is down.
+2. **Medium — a primary pointer press held across a cloud move books the destination twice. Agreed it is real; not
+   fixed here.** It fails on `main` (0792516) too. It is the pointer version of L1: `pointerdown` still *cancels*
+   instead of deferring, and deferring it needs the abandon signal that TUN-155 is about (a pointer released off the
+   button reaches no Listen event). Fixing it here would widen this ticket's mechanism to the pointer path; it went
+   to TUN-155 as a second case, with GPT's test verbatim. Removed from this file.
+3. **Medium — a manual Listen books on an interrupted clock. Agreed it is real; out of scope.** It fails on `main`
+   too, and it is 🔊 Listen's own playback (`playPhrase`), not the opening rule. What a Listen press during an iOS
+   interruption should do has more than one defensible answer, so it is filed as TUN-157 (S, `needs-owner`), with
+   GPT's test verbatim. Removed from this file.
+4. **Low — Enter mid-Space consumes the activation, and Space then holds the next entry. Agreed; fixed.** It
+   disproves my claim (departure 3 in the prompt) that `spendOpening` need not end the press: Listen's click ends it
+   again (`openingKeyDown=0`).
+5. **Low — Close loses its fresh pause when Space already kept a ready call aside. Agreed; fixed.**
+   `releaseOpening()` takes a kept-aside phrase too, and gives it the pause from Close (a press still down when the
+   pause ends keeps it aside again).
+6. **The 7 passing scenarios: kept** (both resume models each): the 500/501 ms cutoffs for a Space abandonment and
+   for Close; the keyup task racing the 350 ms timer; Enter during Space with a same-stage redraw; a redraw that hides
+   Listen; Play then Next; a same-stage form redraw with Home holding the call.
+7. **My test titles.** GPT: the completed-Space test "waits for the cleanup task before the next entry, so it misses
+   overlapping presses" — GPT's own test (1) now covers those; and the L2 title "says the restore lands on 6/9" while
+   `dropSync()` discards it first — retitled.
+8. **GPT's verdict on my keyup exit: keep it, "its callback needs to belong to the press that scheduled it"** — done
+   in (1).
+
+### Verification after the test pass
+
+`tests/opening-melody.test.mjs`: 97/97 (77, plus GPT's 10 scenarios under both resume models). GPT's three fixed
+scenarios failed on 7d17784 (GPT's own run). Mutation script: 24 mutations, one per new or changed line, including
+the press number, the keyup task's own-press check, Listen's click ending the press, and the release taking a
+kept-aside phrase — every one fails at least one test.

@@ -23,9 +23,9 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // Behind 🏠 Home it is held, and leaving Home (any way) starts the 350 ms pause afresh, which a Listen press cancels.
 // (Notes already booked on a running clock are left to finish.)
 let openingTimer=null, openingNotes=null, openingWaits=null, openingUntil=0, openingHooked=null,
-  openingStage=null, openingSilenced=false, openingQuiet=true, openingKeyDown=false, openingReady=null;
+  openingStage=null, openingSilenced=false, openingQuiet=true, openingKeyDown=0, openingKeyPresses=0, openingReady=null;   // openingKeyDown: the Space press now down (its number), or 0
 function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // Listen's press; leaving
-function spendOpening(){ cancelOpening(); openingSilenced=false; }   // heard: Listen's click, ▶ Play
+function spendOpening(){ openingKeyDown=0; cancelOpening(); openingSilenced=false; }   // heard: Listen's click (which ends a Space press too: Enter's, mid-Space, leaves Space no click), ▶ Play
 function leaveOpening(){ cancelOpening(); openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
 function playerEnters(){ openingQuiet=false; leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
 function openingSoon(notes){ clearTimeout(openingTimer); openingNotes=notes;
@@ -52,10 +52,12 @@ function clockStarted(){ if(!openingWaits) return;
   if(homeUp()){ openingUntil=Infinity; return; }   // started behind Home in time: held until Home is left
   const n=openingWaits; openingWaits=null; bookOpening(n); }
 function releaseOpening(){ if(performance.now()>openingUntil) openingWaits=null;   // every way off Home — but a wait that ran out stays dropped
-  const n=openingWaits || openingNotes; if(!n) return;   // the pause starts now
-  openingWaits=null; openingSoon(n); }
-function openingKeyPress(){ openingKeyDown=true; }   // Space down on Listen: its click comes on release, if at all
-function openingKeyGone(){ openingKeyDown=false; const n=openingReady; openingReady=null; if(n) openingDue(n); }   // no click came: book what was kept aside
+  const n=openingWaits || openingNotes || openingReady; if(!n) return;   // the pause starts now — for one a Space press kept aside, too
+  openingWaits=openingReady=null; openingSoon(n); }
+function openingKeyPress(){ openingKeyDown=++openingKeyPresses; }   // Space down on Listen: its click comes on release, if at all
+function openingKeyUp(){ const p=openingKeyDown; setTimeout(()=>openingKeyGone(p)); }   // one task on: after the release's click, if one came
+function openingKeyGone(p=openingKeyDown){ if(p!==openingKeyDown) return;   // a later press is down: not this one's to end
+  openingKeyDown=0; const n=openingReady; openingReady=null; if(n) openingDue(n); }   // no click came: book what was kept aside
 function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/modes/grids/flags so a level or step starts clean
   pendingReveal=null; revealRestore=null; revealHarm=revealSync=false;   // drop any reveal in flight
   clearContourGhost(); hideChoices(); setBeatGuide(false); setPhraseGuide(false); setDensityMeter(false); setColorReveal(null); setMood(null); setMotifGuide(false); setFeelRow(false); setWobbleMeter(false);   // drop any contour/pulse/phrase/density/color-reveal/mood/motif/feel/wobble UI
