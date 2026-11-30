@@ -68,7 +68,9 @@
   button.toggle.on:active{ box-shadow:0 1px 0 var(--leaf-deep);}
   select{ background:var(--card); color:var(--soil);
     box-shadow:0 3px 0 #D6CBB2, 0 4px 8px rgba(62,58,57,.10), inset 0 0 0 1px var(--line); padding-right:30px;}
-  .settings{ margin-top:-2px; }
+  /* isolation: the row is its own layer-0 stacking context, so the Tempo number's z-index counts only inside it and the
+     open ☰ menu (40) and the phones' pinned band (30) paint over it (TUN-150), with no dimming (TUN-148). */
+  .settings{ margin-top:-2px; isolation:isolate; }
   label.ctl, #tempoCtl{ display:flex; align-items:center; gap:6px; font-size:.85rem; }
   label.ctl{ opacity:.92; }
   /* The settings row's .95 dimming times a control's .92, put on each control rather than the row, so the Tempo number
