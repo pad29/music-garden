@@ -382,7 +382,7 @@ listenBtn.addEventListener("blur",()=>openingKeyGone());
 // ▶ pressed while Space holds Listen (its mousedown takes the focus): cancelled from the press, as Listen's own pointerdown
 // does, so its click plays the field, call and all, and nothing else (PR review rounds 1–3). Dragged off, it is lost, as
 // on main, where the Space keydown cancels it (the abandoned-pointer family: TUN-155).
-playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown) cancelOpening(); });
+playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown && !playing) cancelOpening(); });   // ■ Stop starts nothing: no cancel (round 4)
 function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice too
   tempoEl.value=GROOVES[grooveIdx].bpm;
   Transport.retime(); }

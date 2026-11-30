@@ -83,6 +83,7 @@ const button = () => { const ls = {};
  */
 function pageLoad({ progress = null, session = false, pendingResume = false, noUserActivation = false, holdLookup = false } = {}) {
   const lookups = [];   // holdLookup: the session lookups wait here until releaseLookup() (TUN-132: boot's first one)
+  const windowLs = [];  // every listener the game registers on the window (the harness drops them); win() delivers to all
   const listen = button(), next = button(), home = button(), loop = button(), play = button(), jam = button(), homeclose = button();
   const homeoverlay = { style: { display: "none" }, onclick: null };
   const box = () => ({ value: "", style: {}, setAttribute() {}, focus() {}, addEventListener() {} });   // the landing form's two boxes
@@ -91,6 +92,8 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
   const g = loadGame({ fresh: true, elements: { listen, nextBtn: next, home, loop, play, jam, homeclose, homeoverlay,
     landingUser, landingPass, landingDo }, setup: w => {
     page = browserAudio(w, { pendingResume, noUserActivation }); timers = openingTimers(w);
+    w.addEventListener = (type, fn) => { windowLs.push({ type, fn }); };
+    w.removeEventListener = (type, fn) => { const i = windowLs.findIndex(l => l.type === type && l.fn === fn); if (i >= 0) windowLs.splice(i, 1); };
     if (progress) w.localStorage.setItem("mg_progress", JSON.stringify(progress));
     w.localStorage.setItem("mg_settings", JSON.stringify({ speak: false }));
     // Who the shared session names, with a cached ID token that agrees (TUN-128's account checks read it): `ann` on a
@@ -116,8 +119,12 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
   const landingSignIn = () => { landingUser.value = "brave-otter-42"; landingPass.value = "acorn map tulip wren";
     page.gesture(); landingDo.onclick(); };
   const releaseLookup = () => { holdLookup = false; for (const answer of lookups.splice(0)) answer(); };
+  /** An event on the window — a pointer press anywhere, the window's blur — delivered to every listener the game registered there. */
+  const win = (type, props = {}) => { const e = { type, button: 0, pointerId: 1, ...props,
+    preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} };
+    for (const l of windowLs.filter(l => l.type === type)) l.fn(e); };
   return { g, page, timers, listen, next, home, loop, play, jam, homeclose, homeoverlay, notes, cloud, tap, unlock, played,
-    landingSignIn, releaseLookup };
+    landingSignIn, releaseLookup, win };
 }
 /** How many whole copies of `phrase` the booked notes hold (and that they hold nothing else). */
 function copies(g, notes, phrase) {
@@ -1319,4 +1326,77 @@ test("TUN-132 round 3 (GPT's sequences, no carry left to go wrong): a mouse pres
       onceRunning(g, notes, g.curStage().echo);
     }
   }
+});
+
+// ---- TUN-132: PR review round 4 (owner's option A) ----
+
+test("TUN-132 round 4: Jam playing, Space held on Listen, then ■ Stop pressed (the same button as ▶): Stop is no Play — the echo still plays once", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    for (const [down, up] of [[200, 210], [400, 410]]) {
+      const what = `${label}, Stop down ${down} → up ${up}`;
+      const { g, timers, listen, play, jam, played, win } = pageLoad({ progress: progressOn("intro", 0), pendingResume });
+      await played();
+      g.openPkg(ECHO_PKG, ECHO_LVL);
+      const phrases = []; const real = g.playPhrase; g.playPhrase = n => { phrases.push(n); real(n); };
+      timers.advance(50); jam.onclick(); assert.equal(g.playing, true, "Jam started the transport");
+      timers.advance(50); listen.fire("keydown", { key: " " });
+      timers.advance(down - 100); win("pointerdown", { target: play }); play.fire("pointerdown"); listen.fire("blur");
+      timers.advance(up - down); win("pointerup", { target: play }); play.onclick();   // ■: stops the transport
+      assert.equal(g.playing, false, "stopped");
+      await realTurn();
+      if (down < 350) {                                   // Stop is over before the deadline: the echo at its own 350 ms
+        timers.advance(350 - up - 1); await settle(); assert.deepEqual(phrases, [], `${what}: nothing before 350 ms`);
+        timers.advance(1); await settle();
+      } else {                                            // kept aside at 350 under Space; the blur at 400 gives the pause
+        timers.advance(750 - up - 1); await settle(); assert.deepEqual(phrases, [], `${what}: nothing before 750 ms`);
+        timers.advance(1); await settle();
+      }
+      assert.equal(phrases.length, 1, what);
+      assert.deepEqual(phrases[0], g.curStage().echo, `${what}: the stage's echo`);
+      assert.equal(g.playing, false, "the transport stays stopped");
+    }
+  }
+});
+
+test("TUN-132 round 4: GPT's round-3 sequences with the window's own events delivered — every listener the game registered on the window hears them", async () => {
+  for (const [label, pendingResume] of RESUME_MODES) {
+    {   // Play down at 50 ms (no Space), Tab back to Listen, Space at 250, the mouse released off Play at 300, Space up at 400
+      const { g, timers, notes, listen, play, played, win } = pageLoad({ progress: progressOn("intro", 0), pendingResume });
+      await played();
+      g.openPkg(QA, CALM_BOLD);
+      timers.advance(50); win("pointerdown", { target: play }); play.fire("pointerdown"); listen.fire("blur");
+      timers.advance(200); listen.fire("keydown", { key: " " });
+      timers.advance(50); win("pointerup", { target: g.document && g.document.body });   // released elsewhere: no click
+      timers.advance(100); await settle();
+      assert.deepEqual(notes, [], `${label}: nothing before the Space click`);
+      listen.fire("keyup", { key: " " }); listen.onclick(); await realTurn(); timers.fire(); await settle();
+      assert.equal(copies(g, notes, g.curCall()), 1, `${label}: Listen's copy only`);
+    }
+    {   // Space at 100, Play down at 200, the window blurs at 230 (both released in another window); back by keyboard
+      const { g, timers, notes, listen, play, played, win } = pageLoad({ progress: progressOn("intro", 0), pendingResume });
+      await played();
+      g.openPkg(QA, CALM_BOLD);
+      timers.advance(100); listen.fire("keydown", { key: " " });
+      timers.advance(100); win("pointerdown", { target: play }); play.fire("pointerdown"); listen.fire("blur");
+      timers.advance(30); win("blur");
+      timers.advance(770); notes.length = 0;
+      g.openPkg(ECHO_PKG, ECHO_LVL); timers.advance(349); await settle();
+      assert.deepEqual(notes, [], `${label}: nothing before the new entry's deadline`);
+      timers.advance(1); await settle();
+      onceRunning(g, notes, g.curStage().echo);
+    }
+  }
+});
+
+test("TUN-132 round 4: Space held, an early right-press on ▶ Play blurs Listen at 200 ms and is held through 350: the call at its own 350 ms", async () => {
+  const { g, timers, notes, listen, play, played, win } = pageLoad({ progress: progressOn("intro", 0) });
+  await played();
+  g.openPkg(QA, CALM_BOLD);
+  timers.advance(100); listen.fire("keydown", { key: " " });
+  timers.advance(100); win("pointerdown", { target: play, button: 2 }); play.fire("pointerdown", { button: 2 }); listen.fire("blur");
+  timers.advance(149); await settle(); assert.deepEqual(notes, [], "nothing before 350 ms");
+  timers.advance(1); await settle();
+  onceRunning(g, notes, g.curCall());
+  timers.advance(50); win("pointerup", { target: play, button: 2 }); await realTurn(); timers.fire(); await settle();
+  onceRunning(g, notes, g.curCall());
 });

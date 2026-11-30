@@ -454,3 +454,58 @@ requirement that forced a pointer carry, and every version of the carry has had 
 (D12, relayed by the coordinator): keep this rule, or go back to bc05fb2's carry and fix round 3's three Mediums there.
 
 Verification: `tests/opening-melody.test.mjs` 101/101. Mutation checks: see the next section.
+
+## PR review — round 4 (gpt-6.2-astra, through `ask.sh`), on a087a28 — the last round
+
+The owner chose the simple rule before this round (D12, 12:34 PM, relayed by the coordinator: "D12: agree with (a)").
+GPT was told so and asked not to re-open it. (My script filled the brief with two wrong facts: "0 of 28" mutations
+killed so far and CI "could not read". In fact at least 3 were killed and CI was pending. Neither changes what GPT
+reviewed; I told the coordinator at once.)
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Medium — pressing ■ Stop cancels an unheard echo.** The new `pointerdown` handler also runs when the button says Stop. Its click then stops Jam without playing the echo. D12 covers a press on ▶ Play that can start the field. [Play/Stop and Jam handlers](https://github.com/pad29/music-garden/blob/a087a28/js/playback.js#L365-L394)
+
+I reproduced this under both resume models. Enter *Answer the Garden* with the clock running, start Jam at 50 ms, hold Space on Listen at 100 ms, then press ■ Stop at 200 ms. Listen blurs. Release on Stop at 210 ms. The transport stops on all three revisions. At 350 ms, `bc05fb2` books the three-note echo. `a087a28` books zero and stays silent. **Main `e77c01d` also loses it**, because Space keydown already canceled the opening there.
+
+Require `!playing` in the Play `pointerdown` guard. I verified that change in memory. Add the Stop regression under both resume models, including the second timing where Stop goes down at 400 ms and clicks at 410 ms. With the guard, the early press gives all three notes at 350 ms. The late press gives zero through 749 ms and all three at 750 ms. The transport stays stopped in both cases.
+
+**Medium — the regression tests still skip the window events that caused two round-3 failures.** The 300 ms mouse release is represented by advancing time. The 230 ms window blur is omitted. I restored the old window listeners and blur handler **in memory**, keeping the new Play listener. All **101 tests passed**. Dispatching the events exposed both failures under both resume models. [Regression tests](https://github.com/pad29/music-garden/blob/a087a28/tests/opening-melody.test.mjs#L1295-L1319)
+
+| Missing test | `a087a28` and main | With the old listeners restored |
+|---|---|---|
+| Play down at 50 ms, Tab back to Listen, Space down at 250, release off Play at 300, Space click at 400 | Zero notes before the click, four afterward | Four before, eight afterward |
+| Space down at 100 ms, Play down at 200, window blur at 230, both inputs released elsewhere. Enter *Answer the Garden* at 1,000 | Three destination notes at 1,350 ms | Zero |
+
+Deliver pointer events through registered window capture listeners and then to the target. Deliver window blur in the lost-release case. **Low — also pin the early secondary press.** Hold Space at 100 ms, right-press Play and blur Listen at 200, then keep the button down through 350. The head books four notes at 350. The restored listeners delay them until 750 after release at 400. Main books zero. The committed right-press test starts after the original deadline. [Right-press test](https://github.com/pad29/music-garden/blob/a087a28/tests/opening-melody.test.mjs#L1286-L1293)
+
+**Medium consequence for TUN-155 — a cloud move during a held Play press can double the destination call.** Enter *Answer the Garden* with the boot pull outstanding. Hold Space at 100 ms, press Play at 200, and let the pull move the player to Q&A 6/9 at 250. Its automatic call books four notes at 600. Release on Play at 650 and the field books the same four again. I measured **eight on `a087a28`, eight on main, four on `bc05fb2`** under both models. This belongs with TUN-155’s existing cross-stage pointer case. The same-stage dragged-off behavior matches D12.
+
+The committed head passed all 101 focused tests and the 31-script syntax check. The timing comparisons used Git objects in memory. No files changed. Native input, audible playback, and full-suite CI remain unverified. GitHub CLI could not read its configuration.
+
+Changes requested at a087a28
+
+</details>
+
+### Owner's decisions (this ticket)
+
+- **D12, 2026-11-30, 12:34 PM (relayed by the coordinator):** "D12: agree with (a)". Keep the simple rule: a ▶ Play
+  press while Space holds Listen cancels the opening; a Play press dragged off loses it, as on `main` (TUN-155's
+  family). The round-2 pointer carry is not coming back.
+- **D13 (round 4 not clean), pending at 1:05 PM:** (A) one small change, not reviewed by GPT: the `!playing` guard GPT
+  verified in memory, plus GPT's Stop test and the three missing tests; (B) merge a087a28 as it is, with the rest to
+  Backlog; (C) hold. Option A is prepared locally (below) and is not pushed until the owner chooses it.
+
+### Option A, prepared (not reviewed by GPT; the cap of four rounds is reached)
+
+1. **Medium — ■ Stop cancels an unheard echo. Agreed.** The Play listener cancels only when the button would start
+   the field: `if(e.button===0 && openingKeyDown && !playing)`, exactly as GPT described. GPT's Stop regression is
+   added under both resume models, at both timings (Stop 200 → 210: the echo at its own 350 ms; Stop 400 → 410:
+   nothing through 749 ms, the echo at 750). The transport stays stopped. It fails on a087a28.
+2. **Medium — tests skipped the window's own events. Agreed.** `pageLoad` records every listener the game registers on
+   the window, and `win()` delivers an event to all of them. GPT's two sequences now dispatch the real
+   `pointerdown`/`pointerup` and the window's `blur`. Both fail on bc05fb2's carry.
+3. **Low — pin the early secondary press. Agreed; added.** It books at 350 ms with the right button still down, and it
+   fails on bc05fb2.
+4. **Medium, for TUN-155 — a cloud move during a held Play press doubles the destination call.** It fails on `main` too.
+   Added to TUN-155 with GPT's sequence.
