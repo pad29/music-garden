@@ -285,3 +285,119 @@ test("TUN-138: ordinary toasts with no raised one showing behave exactly as befo
   assert.equal(seen(), null);
   assert.equal(clock.pending(), 0);
 });
+
+// GPT's PR review, round 3 (Low): a toast that a held line's check makes stands — it isn't erased by the end of
+// the old one, nor overwritten by the held line — and the held line is dropped.
+for (const [what, check, want] of [
+  ["a raised toast, then false", t => { t("new refusal", true); return false; }, "↑new refusal"],
+  ["a raised toast, then a throw", t => { t("new refusal", true); throw new Error("x"); }, "↑new refusal"],
+  ["an ordinary toast, then true", t => { t("newer"); return true; }, "newer"],
+]) {
+  test(`TUN-138 review: a held line's check that makes a toast itself (${what}) leaves that toast standing`, () => {
+    const { toast, clock, seen } = loadHelpers();
+    toast(REFUSAL, true);
+    toast("held", false, () => check(toast));
+    clock.advance(2600);
+    assert.equal(seen(), want, "at 2,600 ms the check's own toast shows, as asked; the held line doesn't");
+    clock.advance(2599);
+    assert.equal(seen(), want, "for its own whole 2.6 s");
+    clock.advance(1);
+    assert.equal(seen(), null, "and clears at 5,200 ms");
+    assert.equal(clock.pending(), 0);
+    toast("after");
+    assert.equal(seen(), "after", "nothing raised is left behind: the next ordinary toast shows at once");
+  });
+}
+
+test("TUN-138 review: a held line replaced by a later one — only the later one's check counts", () => {
+  {
+    const { toast, clock, seen } = loadHelpers();
+    let askedA = 0;
+    toast(REFUSAL, true);
+    toast("A", false, () => { askedA++; return true; });
+    toast("B");
+    clock.advance(2600);
+    assert.equal(askedA, 0, "A's check is never asked: A was replaced");
+    assert.equal(seen(), "B", "B shows, not raised");
+  }
+  {
+    const { toast, clock, seen } = loadHelpers();
+    let askedB = 0;
+    toast(REFUSAL, true);
+    toast("A");
+    toast("B", false, () => { askedB++; return false; });
+    clock.advance(2600);
+    assert.equal(askedB, 1, "B's check is asked once");
+    assert.equal(seen(), null, "neither line shows: B was stale, and A had been replaced");
+  }
+});
+
+test("TUN-138 review: a retried Share whose upload is still out at 2.6 s shows 'Saving…' then, and its failure after", async () => {
+  const { g, clock, seen } = shareGame([]);
+  const FULL = g.SHARE_REFUSED.full;
+  let answer;
+  g.cloudSongCreate = () => new Promise(r => { answer = r; });
+  const first = g.shareSong(BIG()); answer("full"); await first;
+  assert.equal(seen(), "↑" + FULL);
+  clock.advance(200);
+  const retry = g.shareSong(BIG());                    // its upload stays out
+  clock.advance(2399);
+  assert.equal(seen(), "↑" + FULL, "the first failure raised at 2,599 ms");
+  clock.advance(1);
+  assert.equal(seen(), "☁️ Saving to the cloud…", "at 2,600 ms the upload is still out, so 'Saving…' is true: shown, not raised");
+  answer("full"); await retry;
+  assert.equal(seen(), "↑" + FULL, "the retry's failure replaces it at once, raised");
+});
+
+// GPT's round 3 (Medium): "The cloud is resting just now — try again later" claims the cloud's state now, so if it
+// waited behind a raised toast it is shown only while the cloud is still resting. Driven through the real Jukebox
+// cloud row (its 🗑 and ▶ Load); the cloud calls are stubbed, setting cloudResting as cloudCall does.
+function jukebox() {
+  const g = loadGame({ fresh: true, elements: { moverlay: { style: { display: "flex" } } } });
+  const h = loadHelpers();
+  g.toast = h.toast;
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann", signOut() {} }) };
+  let listed = [{ id: "c1", title: "Cloud tune" }];
+  g.cloudSongList = async () => listed;
+  const rows = []; g.mkBtn = (label, fn) => { rows.push({ label, fn }); return {}; };
+  const row = label => rows.filter(r => r.label === label).at(-1);
+  return { g, ...h, rows, row, empty: () => { listed = []; } };
+}
+const RESTING = "☁️ The cloud is resting just now — try again later.";
+for (const recovers of [true, false]) {
+  test(`TUN-138 review: a failed 🗑 Delete's 'resting' line, held behind a raised toast, ${recovers ? "dropped once a retry succeeds" : "shown while the cloud still rests"}`, async () => {
+    const { g, clock, seen, row, empty } = jukebox();
+    await g.openMelodies();
+    assert.equal(g.CLOUD_RESTING.song, RESTING);
+    const FULL = g.SHARE_REFUSED.full;
+    g.toast(FULL, true);                                // 0 ms: a Share's failure, raised
+    clock.advance(200);
+    g.cloudSongDelete = async () => { g.cloudResting = true; return false; };   // 200 ms: a 503
+    await row("🗑").fn();
+    assert.equal(seen(), "↑" + FULL);
+    clock.advance(800);
+    if (recovers) {                                     // 1,000 ms: the retry deletes it, and the list is empty
+      g.cloudSongDelete = async () => { g.cloudResting = false; empty(); return true; };
+      await row("🗑").fn();
+      assert.equal(g.cloudResting, false);
+    }
+    clock.advance(1599);
+    assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+    clock.advance(1);
+    assert.equal(seen(), recovers ? null : RESTING, recovers ? "no 'try again later' from a cloud that is awake" : "the line, not raised");
+  });
+}
+
+test("TUN-138 review: a cloud ▶ Load's 'resting' line, held behind a raised toast, follows the cloud's state too", async () => {
+  for (const recovers of [true, false]) {
+    const { g, clock, seen, row } = jukebox();
+    await g.openMelodies();
+    g.toast(REFUSAL, true);
+    clock.advance(200);
+    g.cloudSongGet = async () => { g.cloudResting = true; return false; };   // the cloud is resting
+    await row("▶ Load").fn();
+    if (recovers) g.cloudResting = false;               // another call has found it awake meanwhile
+    clock.advance(2400);
+    assert.equal(seen(), recovers ? null : RESTING, recovers ? "dropped" : "shown, not raised");
+  }
+});

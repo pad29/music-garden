@@ -106,3 +106,54 @@ garden card, cloud resting, share limit, backend handlers, cloud sync): 184/184.
 
 **Re-review: skipped** (the owner's delegation, 2026-11-30): round 2 found Mediums and a Low, no High, and each fix
 is what GPT asked.
+
+### Round 3 (`gpt-6.2-astra`, `ask.sh`, on `2543566`) — changes requested
+
+Run at the coordinator's decision (2026-11-30): round 2's fixes were a new mechanism no round had read.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Changes requested** on `2543566b0e6113d7bd9019486585485ca79c6c0e`. All 38 focused tests passed. The three round‑2 fixes hold, and I found no change to ordinary toast timing or layering when no raised toast is showing. I reproduced the following cases in memory. No files were edited.
+
+1. **Medium — A successful Delete retry can first tell the player to “try again later” after the song is already gone.** At 0 ms, Share returned `full` and raised its failure. At 200 ms, deleting a cloud song returned 503, holding “The cloud is resting just now — try again later.” At 1,000 ms, retrying Delete returned 204, the refreshed list was empty, and `cloudResting` was false. At 2,600 ms, the held instruction appeared anyway. The cloud Load failure uses the same unconditional wording. Preserve feedback about a failed request, but recheck any claim about the cloud’s *current* state before first displaying it. **Regression test:** drive those Delete responses through the Jukebox row. Assert the Share failure is still raised at 2,599 ms and the recovered cloud produces no “try again later” instruction at 2,600 ms. With the cloud still resting, assert the held instruction appears on its ordinary layer. [js/save-share.js:260] · [js/save-share.js:258] · [js/cloud.js:28]
+
+2. **Low — A `stillTrue` callback can erase a newer toast.** I held a line whose predicate called `toast("new refusal", true)` and returned `false`. At 2,600 ms the new refusal was already hidden. Its timer and raised state were still active, so subsequent ordinary messages could wait behind an invisible refusal. I also reproduced the converse: a predicate emitted a newer ordinary toast and returned `true`, and the older held text immediately overwrote it. Neither current production predicate emits a toast, so this is a helper-contract defect. **Regression test:** run both callbacks at expiry, including a throw after emitting the refusal. Assert the nested toast has the requested text and layer at 2,600 and 5,199 ms, then clears at 5,200 ms. [js/helpers.js:19] · [js/helpers.js:21]
+
+3. **Low — A held lesson cue can first appear after the player has acted on it.** In *Call the Band*, I held “Listen — the garden answers your tune in harmony…” behind a raised toast, then advanced to *Finish the Path*. At 2,600 ms playback had stopped, but the listening instruction appeared. In *Finish the Path* itself, I held “Nice — next one!”, pressed Next, and saw the old cue first appear on the following step. **Regression tests:** start the raised toast at 0 ms, trigger the reveal or step completion at 200 ms, and press Next at 1,000 ms. Assert the raised line at 2,599 ms and no old cue at 2,600 ms. A player who stays on the completed step should still receive its cue. [js/packages.js:17] · [js/level-engine.js:48] · [js/level-engine.js:183]
+
+4. **Low — A shared-song toast can outlive the Studio visit its caller already guards.** I resolved a `#song=` request in the Studio at 200 ms while a raised toast was showing, then opened *Wake the Seeds* at 1,000 ms. “A song from a friend!” first appeared over that lesson at 2,600 ms. The callback checks `songLoadToken` and the Studio scope when the response arrives. Deferring its toast introduces a second point where those conditions matter, for both its success and error lines. **Regression test:** use that sequence and assert no shared-song toast appears at expiry after navigation. With the same Studio visit still active, assert the ordinary message appears. [js/boot.js:56] · [js/boot.js:58] · [js/boot.js:60]
+
+**Two additional missing tests, both Low.** Both cases behaved correctly on this head.
+
+- Hold a guarded A, then replace it with unguarded B. At expiry, assert A’s predicate was never called and B shows on the ordinary layer. Reverse the setup with unguarded A and guarded B returning false. Assert B’s predicate runs once and neither line shows. The existing replacement test uses only unguarded messages. [tests/raised-toast.test.mjs:102]
+- Retry Share at 200 ms and leave the **upload** pending through 2,600 ms. Assert the original failure is raised at 2,599 ms, “Saving to the cloud…” appears on the ordinary layer at 2,600 ms, and resolving the upload as `full` immediately replaces it with the raised failure. An always-false upload predicate would pass the existing settled-upload cases. [tests/raised-toast.test.mjs:170]
+
+**Declined part accepted.** I separately drove three real `openMelodies` Load handlers with controlled network responses and sign-in pending when the responses landed. I observed the raised refusal at 3,799 ms, the ordinary missing-song error at 3,800 ms, and a hidden toast at 6,400 ms. The direct helper test accurately represents that sequence. Browser paint was outside this harness review. [tests/raised-toast.test.mjs:116]
+
+</details>
+
+My answers:
+
+1. **Medium, a successful Delete retry's held "try again later" — agreed, fixed.** Both of a cloud row's
+   `CLOUD_RESTING.song` lines (🗑 and ▶ Load) pass `()=>cloudResting`: the line claims the cloud's state now, and
+   `cloudCall` sets that flag on every answer. A Load's "Couldn't load that song." (no such song) is about the
+   request, and stays unconditional. Tests: through the real Jukebox cloud row, a 503 then a successful retry
+   (nothing at 2,600 ms) and a cloud still resting (the line, ordinary); the same for ▶ Load.
+2. **Low, a `stillTrue` that makes a toast — agreed, fixed:** `toastSeq` counts toasts; if the check made one,
+   `toastEnd` leaves it standing and drops the held line. Tests as asked: a raised toast then false, a raised toast
+   then a throw, an ordinary toast then true; each stands for its 2.6 s (2,600 and 5,199 ms) and clears at 5,200 ms.
+3. **Low, a held lesson cue after the player moved on — agreed, not fixed here:** the callers are in
+   `js/packages.js` and `js/level-engine.js`, which TUN-132 is changing today. Filed to Backlog: TUN-156.
+4. **Low, a held shared-song toast after the Studio visit — agreed, not fixed here:** `js/boot.js`, which TUN-139
+   is changing today. Filed with 3 in TUN-156.
+5. **Missing tests (Low) — both added:** a guarded line replaced by an unguarded one (its check never asked) and
+   the reverse (the later check asked once, nothing shown); a retried Share whose upload is still out at
+   2,600 ms ("Saving…" shown, ordinary; the failure replaces it at once, raised).
+6. **Declined part — accepted by GPT** ("The direct helper test accurately represents that sequence").
+
+Mutation audit, each against `tests/raised-toast.test.mjs`, all caught: ignore `stillTrue` (12 fail), round 1's
+drop (1), no re-entrancy guard (3), upload never settles (4), "Saving…" always stale (1), guest line unchecked
+(1), Load's resting line unchecked (1), Delete's (1). Focused files: 192/192.
+
+**Re-review: none.** This is round 3 of 4; it found one Medium and Lows, no High. Under the coordinator's terms
+for this round, the quick ones are fixed and the work goes to READY. A fourth round is the owner's call.
