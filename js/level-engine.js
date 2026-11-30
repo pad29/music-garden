@@ -8,7 +8,8 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // sign-in onto the same stage does not give it back (TUN-132) — and a scripted start() (a reveal, Jam) does not.
 // Listen's primary pointerdown cancels what is pending. A Space press on Listen only DEFERS the booking (TUN-132):
 // a phrase due while the key is down is kept aside (openingReady); the click spends it, and a press that goes nowhere
-// (focus moved away, or a release with no click) books it then.
+// (focus moved away, or a release with no click) gives what was kept aside the 350 ms pause (nothing else: a timer
+// still pending keeps its time, and a wait keeps its half-second).
 // The page's OWN draws never play it: the boot's, and a signed-in reload's cloud load, wherever it lands. Until the
 // player navigates — a package or the Studio from Home, Next, a quest — or signs in themselves (authBusy: the
 // sign-in form's load, which also gives a stage the reload silenced its entry back), every entry is silent, and
@@ -57,7 +58,8 @@ function releaseOpening(){ if(performance.now()>openingUntil) openingWaits=null;
 function openingKeyPress(){ openingKeyDown=++openingKeyPresses; }   // Space down on Listen: its click comes on release, if at all
 function openingKeyUp(){ const p=openingKeyDown; setTimeout(()=>openingKeyGone(p)); }   // one task on: after the release's click, if one came
 function openingKeyGone(p=openingKeyDown){ if(p!==openingKeyDown) return;   // a later press is down: not this one's to end
-  openingKeyDown=0; const n=openingReady; openingReady=null; if(n) openingDue(n); }   // no click came: book what was kept aside
+  openingKeyDown=0; const n=openingReady; openingReady=null; if(n) openingSoon(n); }   // no click came: what was kept aside plays after the
+  // 350 ms pause, as from Home — a ▶ Play press that took the focus (blur on its mousedown) spends it with its click
 function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/modes/grids/flags so a level or step starts clean
   pendingReveal=null; revealRestore=null; revealHarm=revealSync=false;   // drop any reveal in flight
   clearContourGhost(); hideChoices(); setBeatGuide(false); setPhraseGuide(false); setDensityMeter(false); setColorReveal(null); setMood(null); setMotifGuide(false); setFeelRow(false); setWobbleMeter(false);   // drop any contour/pulse/phrase/density/color-reveal/mood/motif/feel/wobble UI

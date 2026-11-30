@@ -287,3 +287,57 @@ scratch folders under `tests/`; the sandbox refused, and none was left in the wo
 scenarios failed on 7d17784 (GPT's own run). Mutation script: 24 mutations, one per new or changed line, including
 the press number, the keyup task's own-press check, Listen's click ending the press, and the release taking a
 kept-aside phrase — every one fails at least one test.
+
+## PR review — round 1 (gpt-6.2-astra, through `ask.sh`), on 151c072
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Medium — clicking ▶ Play can book the Q&A call twice.** I reproduced this on `151c072` under both resume behaviours. It passes on main `0792516`.
+
+1. Enter Q&A 6/9 with the clock running. Focus Listen and press Space at 340 ms.
+2. At 350 ms the opening becomes ready. Keep Space down.
+3. At 400 ms press the primary mouse button on ▶ Play. When Play takes focus, Listen’s `blur` handler books all four notes.
+4. Release the mouse at 410 ms. Play’s `onclick` calls `spendOpening()`, but those four notes are already booked. The transport then plays the four pre-placed notes. I measured **eight note bookings on the PR and four on main**.
+
+The Play press begins while the opening can still be spent. Preserve it through that focus transfer so a completed Play click produces only the field rendition. The existing Play/Next test calls `play.onclick()` directly and skips the blur that exposes the regression. [Listen blur handler](https://github.com/pad29/music-garden/blob/151c072/js/playback.js#L379-L381) · [Booking on blur](https://github.com/pad29/music-garden/blob/151c072/js/level-engine.js#L58-L60) · [Existing Play test](https://github.com/pad29/music-garden/blob/151c072/tests/opening-melody.test.mjs#L1213-L1222) · [Mouse-down focus order](https://www.w3.org/TR/uievents/event-algo.html#handle-native-mouse-down)
+
+**Missing tests.** Add both endings of that gesture under both resume behaviours.
+
+- **Completed Play press.** Use the timings above, deliver Listen’s blur before Play’s click, then advance the transport through the last call column. Require zero automatic bookings and exactly four field notes.
+- **Abandoned Play press.** At 400 ms press Play and transfer focus as above, then drag off and release at 410 ms without clicking. Release Space away from Listen. Require one complete automatic call and a stopped transport. This guards against fixing the double by permanently spending the opening on Play’s pointerdown.
+
+**Low — qualify the Space rule in both docs.** The README says a clickless press “books it,” and DESIGN says it is “booked then, once.” On a running clock, Space at 340 ms followed by blur at 345 ms books nothing at blur. The original timer books at 350 ms. On a suspended clock, an expired wait can produce silence throughout. Both behaviours are intentional and already tested. Say that abandonment releases only a phrase that was ready and withheld, subject to Home and the audio clock. This wording is new in the PR. The descriptions of same-stage sign-in, Home expiry, and mid-wait interruption otherwise match the code. [README](https://github.com/pad29/music-garden/blob/151c072/README.md#L150) · [DESIGN](https://github.com/pad29/music-garden/blob/151c072/DESIGN.md#L197) · [Early-blur regression](https://github.com/pad29/music-garden/blob/151c072/tests/opening-melody.test.mjs#L902-L911)
+
+**TUN-155 and TUN-157 belong in Backlog.** TUN-155 concerns a pointer held **on Listen across a stage change**. The Play regression above occurs on one stage and is introduced by the new blur handler. TUN-157 concerns what a **manual** Listen request should do during an interruption and needs the owner’s playback decision. Both backlog cases also fail on main.
+
+I verified all **97 focused tests** and the syntax check for **31 scripts** at `151c072`. The comparison above ran in memory. `placeCall(st.call)` still runs on every Q&A draw. No files changed. I could not verify the full-suite CI result for this head, and the owner’s audible guest playtest remains pending.
+
+Changes requested at 151c072
+
+</details>
+
+### My answers — all agreed; fixed in the commit after 151c072
+
+1. **Medium — Space held on Listen, then a ▶ Play press: the blur books the call, then Play plays the field's. Agreed;
+   fixed.** A press that goes nowhere (blur, or a Space release with no click) no longer books the kept-aside phrase
+   at once: it gives it the same 350 ms pause as leaving Home (`openingSoon`). A ▶ Play click inside that pause
+   spends it (`spendOpening` clears the timer). An abandoned Play press plays it once, after the pause, with the
+   transport stopped. Only a kept-aside phrase gets the pause: a pending timer keeps its time and a wait its
+   half-second, as your design review asked. **The limit, stated plainly:** a ▶ Play press held down for more than
+   350 ms after it took the focus would still give the call and then the field. Closing that needs a pointer
+   abandon signal — TUN-155's mechanism. I judged a press that long, starting while Space is held on Listen, too
+   narrow to widen this PR for; say if you disagree.
+2. **Missing tests — both added**, under both resume models: the completed Play press (no automatic phrase, the
+   transport started) and the abandoned one (nothing through +349 ms after the blur, one call at +350, transport
+   stopped). The test counts automatic phrases through `playPhrase` rather than the transport's own notes. My L1
+   tests that expected a booking at the blur now expect nothing at the blur, nothing at +349 ms, once at +350
+   (`afterPause`).
+3. **Low — the docs overstated the Space rule. Agreed; fixed.** README and DESIGN.md now say only a phrase that came
+   due during the press is released, after the pause, with Home and the clock still deciding. A pending timer keeps
+   its time, and a wait its half-second.
+4. **TUN-155 and TUN-157 stay in Backlog**, as you ruled.
+
+Verification: `tests/opening-melody.test.mjs` 98/98, stable over five runs. The new Play test fails on 151c072's
+`openingKeyGone`, which booked at once. Mutation script: 25 mutations, the pause among them. Each fails at least one
+test in four of five runs. In one run my count showed 24 kills and the survivor was not printed; three later runs
+killed all 25.
