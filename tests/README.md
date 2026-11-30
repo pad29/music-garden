@@ -388,7 +388,8 @@ contour. Use it instead of poking `g.grid` directly.
   *heard*, and when, installs its own in `setup`. `opening-melody.test.mjs` (TUN-125) has one that follows
   the autoplay rule. It is suspended with its clock frozen until the page's first gesture, can report that
   gesture through `navigator.userActivation` (or lack the API), and can be interrupted as iOS does. It records each note `voice()` books, with the clock's state at the moment of
-  booking.
+  booking. Its `pageLoad({ holdLookup: true })` holds a signed-in boot's session lookup until `releaseLookup()`
+  (TUN-132), as `cloud-sync.test.mjs`'s `holdBoot` does.
 - **`fetch`/`XMLHttpRequest` are deliberately absent from the harness.** `index.html` must never
   use them for local assets (AGENTS.md hard invariant). If a test dies on a missing `fetch`,
   that is a real bug in the game, not a missing stub.
