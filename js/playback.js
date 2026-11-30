@@ -378,7 +378,8 @@ listenBtn.addEventListener("pointerdown",e=>{ if(e.button===0) cancelOpening(); 
 // (Enter's click comes on keydown itself.)
 listenBtn.addEventListener("keydown",e=>{ if(e.key===" ") openingKeyPress(); });
 listenBtn.addEventListener("keyup",e=>{ if(e.key===" ") openingKeyUp(); });
-listenBtn.addEventListener("blur",()=>openingKeyGone());
+listenBtn.addEventListener("blur",openingKeyBlur);   // …unless a pointer press elsewhere took the focus: it carries the press
+for(const t of ["pointerdown","pointerup","pointercancel"]) window.addEventListener(t,openingPointer,true);
 function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice too
   tempoEl.value=GROOVES[grooveIdx].bpm;
   Transport.retime(); }

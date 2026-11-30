@@ -341,3 +341,55 @@ Verification: `tests/opening-melody.test.mjs` 98/98, stable over five runs. The 
 `openingKeyGone`, which booked at once. Mutation script: 25 mutations, the pause among them. Each fails at least one
 test in four of five runs. In one run my count showed 24 kills and the survivor was not printed; three later runs
 killed all 25.
+
+## PR review — round 2 (gpt-6.2-astra, through `ask.sh`), on 50c6811 — a re-review
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Medium — a completed Play press can still sound the Q&A call twice.** The 400–410 ms click from round 1 is fixed. The remaining regression also occurs with an ordinary 10 ms click. I measured eight note bookings at `50c6811` and four on main `e77c01d` for both failing sequences, under both resume models.
+
+Enter Q&A 6/9 with the audio clock running. Focus Listen, press Space at 340 ms, and keep it down. The primary mouse press on Play transfers focus away from Listen.
+
+| Play down → click | What happens at `50c6811` | PR / main note bookings |
+|---|---|---|
+| 400 → 410 ms | Listen’s blur starts a new pause. Play’s click spends the opening before that pause ends. | 4 / 4 |
+| **345 → 355 ms** | At blur, the phrase is still pending. The original timer books all four notes at 350 ms while the mouse is down. The click starts the field five milliseconds later. | **8 / 4** |
+| **400 → 751 ms** | The phrase came due at 350 ms while Space was down. Blur at 400 ms reschedules it for 750 ms. It books while the mouse is down, one millisecond before the click starts the field. | **8 / 4** |
+
+Keep the opening spendable for the duration of a primary Play press that takes focus from a held Listen Space press. A completed click should produce only the field rendition. A release off Play should allow one automatic call and leave the transport stopped. An ordinary blur at 345 ms can still keep its original 350 ms deadline. The disclosed long hold is part of this same Medium finding. Both failures happen on one stage and pass on main, so I would keep them in TUN-132. TUN-155 and TUN-157 can stay in Backlog. [Opening timer and blur cleanup](https://github.com/pad29/music-garden/blob/50c6811/js/level-engine.js#L32-L62) · [Play and Listen handlers](https://github.com/pad29/music-garden/blob/50c6811/js/playback.js#L365-L381)
+
+**Missing regression coverage — Medium.** Exercise the 345–355 ms and 400–751 ms gestures under both resume models. Deliver primary `pointerdown` on Play, then Listen’s blur, then either release on Play and click or release off it without a click. The current test starts at `listen.fire("blur")`, so even a fix that permanently spends the opening on Play’s `pointerdown` could pass its abandonment branch. For an abandoned press, require one complete automatic call and a stopped transport. Main loses that call because Space keydown cancels it. [Round‑1 regression test](https://github.com/pad29/music-garden/blob/50c6811/tests/opening-melody.test.mjs#L1248-L1271)
+
+For a completed press, `playing === true` and zero `playPhrase` calls are insufficient to prove the four field notes sounded. `timers.advance(1000)` advances the opening timers while the fake audio clock stays at zero. On the fixed 400–410 ms path I counted **one** field note at that point and **four** after advancing `actx.currentTime` and running `pump()`. Assert zero automatic phrases and the four expected field notes through the last call column. [Fake clocks](https://github.com/pad29/music-garden/blob/50c6811/tests/opening-melody.test.mjs#L32-L74)
+
+The README and DESIGN now qualify the Space rule. The merge preserved the opening block, Listen handlers, and `placeCall(st.call)` on Q&A draws. All 98 focused tests and the 31-script syntax check passed. The measurements above used the in-memory harness. I did not perform an audible browser check or change any files.
+
+Changes requested at 50c6811
+
+</details>
+
+### My answers — all agreed; fixed in the commit after 50c6811
+
+1. **Medium — a completed Play press can still sound the call twice (Play 345 → 355 ms; 400 → 751 ms). Agreed;
+   fixed by the mechanism GPT described, replacing round 1's stopgap.** Round 1's pause covered only a click inside
+   350 ms of the blur. It is not the fix any more; it stays only as the pause a kept-aside phrase gets when a press
+   really ends with no click. The fix: a pointer press that takes the focus from a Space press on Listen **carries**
+   that press until the pointer is released. Window capture listeners for `pointerdown`/`pointerup`/`pointercancel`
+   (`openingPointer`) know a pointer is down when Listen's blur comes (`openingKeyBlur`). While carried, the entry's
+   timer and the clock may come due, and the phrase is kept aside. Play's click spends it. A release with no click
+   ends the press one task later (`openingKeyUp`, as for Space's keyup), and the kept-aside phrase plays after the
+   pause, with the transport stopped. Round 1's stated limit (a Play press held past 350 ms) is gone with it. A blur
+   with no pointer down (Tab) ends the press at once, as before.
+2. **Missing coverage, Medium — agreed; added.** The test now drives the real gesture: `pointerdown` on the window
+   (the game's own listener, through a recorded window in `pageLoad`), then Listen's blur, then `pointerup`, then
+   Play's click or none. It covers GPT's three timings (345 → 355, 400 → 410, 400 → 751) × click/abandoned × both
+   resume models. For a completed press it books the field through its end (fake `currentTime` moved on, `pump()`)
+   and requires the call's four notes once, with no automatic phrase. Two more tests: Tab away with no pointer down
+   ends the press at the blur, and a released carry carries nothing later (a right-press on Listen itself during a
+   second Space press).
+3. The `openingPointer` primary-button check I first wrote was removed. A secondary press elsewhere ends the same
+   way, so the check could not be tested.
+4. Docs: README and DESIGN.md say a pointer press that took the focus carries the press until it is released.
+
+Verification: `tests/opening-melody.test.mjs` 100/100. The new Play test fails on 50c6811's code at 345 → 355 ms
+(GPT's first failing timing). Mutation script: 32 mutations, one per new or changed line, all killed.
