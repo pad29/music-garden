@@ -12,21 +12,22 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { boot, keep } from "./helpers/vine-grips-fixtures.mjs";
+import { completed, clone } from "./helpers/quest-e6-fixtures.mjs";
 
 const QUEST = "firefly-crossing";   // the quest the owner left: three given stones and an opening beat
 
-// #questhome: renderQuestHome empties it (textContent = "") and appends its lines and buttons.
+// #questhome and #questFriendsRows: their renderers empty them (textContent = "") and appends its lines and buttons.
 function homeBox() {
   const kids = [];
   return keep({ kids, get textContent() { return ""; }, set textContent(v) { kids.length = 0; }, appendChild(k) { kids.push(k); return k; } });
 }
 
 function questBoot() {
-  const friends = keep({ style: {} }), rows = keep({ textContent: "" });
+  const friends = keep({ style: {} }), rows = homeBox(), friendsTitle = keep({ textContent: "" });
   const progress = keep({ style: {}, textContent: "" }), finale = keep({ style: { display: "none" } });
   const homeoverlay = keep({ style: { display: "none" } }), questhome = homeBox();
   const devquestclear = keep(), devquestunlock = keep(), homeclose = keep();
-  const t = boot({ questFriendsCard: friends, questFriendsRows: rows, questProgress: progress, questfinale: finale,
+  const t = boot({ questFriendsCard: friends, questFriendsRows: rows, questFriendsTitle: friendsTitle, questProgress: progress, questfinale: finale,
     homeoverlay, questhome, homeclose, devquestclear, devquestunlock }, {
     setup: (w) => {
       w.location = { ...w.location, search: "?dev", pathname: "/index.html" };
@@ -38,7 +39,7 @@ function questBoot() {
   assert.strictEqual(typeof devquestclear.onclick, "function", "?dev installs 🧹 Clear quest runs");
   const pick = (id) => { devpkg.value = id; devpkg.onchange({ target: devpkg }); };
   devquestunlock.onclick();   // 🗝️ Unlock quests, so Home deals the quest card
-  return { ...t, friends, progress, finale, homeoverlay, questhome, homeclose, devquestclear, pick };
+  return { ...t, friends, rows, friendsTitle, progress, finale, homeoverlay, questhome, homeclose, devquestclear, pick };
 }
 
 // Home's quest card, opened and pressed the way the player does: its first button is the card's own action.
@@ -61,18 +62,23 @@ const dealt = (run) => ({
   pads: run.setup.fragment.hits.map((h) => `${h.lane},${h.c}`).sort(),
 });
 const storedRun = (g, runId) => JSON.stringify((g.Store.get("questRuns", null) || { runs: {} }).runs[runId]);
+const storedRuns = (g) => JSON.stringify(g.Store.get("questRuns", null));   // the whole record: runs AND history
+const friendRows = (t) => t.rows.kids.filter((k) => k.className === "qvoice").length;
 
-// The quest as the player sees it: exactly the dealt stones and opening beat ringed, the friends and the line up.
-function assertQuestShown(t, runId, line, when) {
+// The quest as the player sees it: exactly the stones and opening beat dealt BEFORE leaving (read from the stored run
+// at Begin, so a fresh deal on the way back fails), the same friends' title and rows, and the same line.
+function assertQuestShown(t, runId, expect, when) {
   assert.ok(t.g.isQuestScope() && t.g.activeScope.runId === runId, `${when}: in this run`);
-  const d = dealt(t.g.QUEST_RUNS[runId]);
-  assert.ok(d.cells.length === 3 && d.pads.length > 0, `${when}: the run was dealt three stones and an opening beat`);
+  assert.strictEqual(t.homeoverlay.style.display, "none", `${when}: Home is not covering the quest`);
+  const d = expect.deal;
   // Joined strings, not deepStrictEqual on arrays: the game's arrays come from its own vm realm.
   assert.strictEqual(ringedCells(t.g).join(" "), d.cells.join(" "), `${when}: exactly the dealt stones are ringed`);
   assert.strictEqual(ringedPads(t.g).join(" "), d.pads.join(" "), `${when}: exactly the opening beat is ringed`);
   assert.strictEqual(t.friends.style.display, "", `${when}: the friends panel shows`);
+  assert.strictEqual(t.friendsTitle.textContent, expect.title, `${when}: the same friends`);
+  assert.strictEqual(friendRows(t), expect.rows, `${when}: a row for each friend`);
   assert.strictEqual(t.progress.style.display, "", `${when}: the progress line shows`);
-  if (line !== undefined) assert.strictEqual(t.progress.textContent, line, `${when}: the same progress line`);
+  assert.strictEqual(t.progress.textContent, expect.line, `${when}: the same progress line`);
 }
 
 // Home's Begin, with all three leftovers checked ON in the quest — so a clean screen afterwards means the route
@@ -82,10 +88,14 @@ function inQuest() {
   pressHomeCard(t, "Begin quest");
   const runId = t.g.activeScope && t.g.activeScope.runId;
   assert.ok(runId && t.g.QUEST_RUNS[runId] && t.g.QUEST_RUNS[runId].questId === QUEST, `Begin started ${QUEST}`);
+  const deal = dealt(JSON.parse(storedRun(t.g, runId)));
+  assert.ok(deal.cells.length === 3 && deal.pads.length > 0, "the stored run was dealt three stones and an opening beat");
   assert.ok(t.progress.textContent, "the progress line has the quest's words");
-  const line = t.progress.textContent;
-  assertQuestShown(t, runId, line, "after Begin");
-  return { ...t, runId, line };
+  assert.strictEqual(t.friendsTitle.textContent, "Flutter & Hopper", "the quest's two friends");
+  assert.strictEqual(friendRows(t), 2, "…each with a row");
+  const expect = { deal, line: t.progress.textContent, title: t.friendsTitle.textContent, rows: friendRows(t) };
+  assertQuestShown(t, runId, expect, "after Begin");
+  return { ...t, runId, expect };
 }
 
 function assertClean(t, route) {
@@ -96,6 +106,7 @@ function assertClean(t, route) {
   assert.strictEqual(t.progress.style.display, "none", `${route}: the progress line is hidden`);
   assert.strictEqual(t.progress.textContent, "", `${route}: …and emptied`);
   assert.strictEqual(t.finale.style.display, "none", `${route}: no finale over the destination`);
+  assert.strictEqual(t.homeoverlay.style.display, "none", `${route}: Home closed, so the destination is what shows`);
 }
 
 const draftSong = (t) => t.g.jclone(t.g.QUEST_RUNS[t.runId].versions[t.g.QUEST_RUNS[t.runId].draft].song);
@@ -120,48 +131,64 @@ const ROUTES = [
 for (const [route, leave, landed, keepsRun] of ROUTES) {
   test(`leaving a quest by ${route} leaves no ring, friends panel or progress line`, () => {
     const t = inQuest();
-    const run = JSON.stringify(t.g.QUEST_RUNS[t.runId]), stored = storedRun(t.g, t.runId);
-    assert.ok(stored, "the run is in storage before leaving");
-    leave(t);
+    const run = JSON.stringify(t.g.QUEST_RUNS[t.runId]), stored = storedRuns(t.g);
+    assert.ok(storedRun(t.g, t.runId), "the run is in storage before leaving");
+    // Every write the exit makes, the cleanup included (package entry legitimately saves progress: the key is what counts).
+    const realSet = t.g.Store.set, writes = [];
+    t.g.Store.set = (k, v) => { writes.push(k); return realSet.call(t.g.Store, k, v); };
+    try { leave(t); } finally { t.g.Store.set = realSet; }
     assert.ok(landed(t.g), `${route}: the player landed where the route goes`);
     assertClean(t, route);
     if (keepsRun) {
       assert.strictEqual(JSON.stringify(t.g.QUEST_RUNS[t.runId]), run, `${route}: the QuestRun is untouched`);
-      assert.strictEqual(storedRun(t.g, t.runId), stored, `${route}: …and so is its stored copy`);
+      assert.ok(!writes.includes("questRuns"), `${route}: nothing on the way out wrote questRuns (wrote: ${writes.join(", ")})`);
+      assert.strictEqual(storedRuns(t.g), stored, `${route}: …and the stored record, runs and history, is unchanged`);
     } else {
       assert.strictEqual(t.g.QUEST_RUNS[t.runId], undefined, `${route}: the run is gone, as the button says`);
     }
   });
 }
 
-test("a finale still up when the player is taken elsewhere does not stay over the destination", () => {
-  // The finale's own buttons hide it; these two routes do not go through them. The finale is shown by hand: completing
-  // the quest in the harness would test the quest, not this seam.
-  for (const [route, leave, landed] of [
-    ["the Dev bar's Studio", (t) => t.pick("studio"), (g) => g.isStudioScope()],
-    ["a cloud melody landing late (loadSong)", (t) => t.g.loadSong(draftSong(t)), (g) => g.isStudioScope()],
+test("a real finale still up when the player is taken elsewhere does not stay over the destination", (t) => {
+  // The finale's own buttons hide it; these two routes do not go through them. A run completed through the quest's own
+  // actions (tests/helpers/quest-e6-fixtures.mjs), its finale shown the way the Offer button shows it.
+  for (const [route, leave] of [
+    ["the Dev bar's Studio", (f) => { const p = f.g.__document.getElementById("devpkg"); p.value = "studio"; p.onchange({ target: p }); }],
+    ["a cloud melody landing late (loadSong)", (f) => f.g.loadSong(clone(f.run().versions[f.run().artifact.versionId].song))],
   ]) {
-    const t = inQuest();
-    t.finale.style.display = "";
-    leave(t);
-    assert.ok(landed(t.g), `${route}: landed`);
-    assertClean(t, route);
+    const els = { questfinale: keep({ style: { display: "none" } }), questFriendsCard: keep({ style: {} }),
+      questProgress: keep({ style: {}, textContent: "" }) };
+    const f = completed(t, undefined, { elements: els, setup: (w) => {
+      w.location = { ...w.location, search: "?dev", pathname: "/index.html" };
+      w.history = { state: null, replaceState() {} };
+    } });
+    assert.strictEqual(f.g.questShowFinale(f.id), true, `${route}: the finale, shown as Offer shows it`);
+    assert.strictEqual(els.questfinale.style.display, "flex", `${route}: the finale is up`);
+    leave(f);
+    assert.strictEqual(f.g.isStudioScope(), true, `${route}: in the Studio`);
+    assert.strictEqual(els.questfinale.style.display, "none", `${route}: the finale is gone from over it`);
+    assert.strictEqual(els.questFriendsCard.style.display, "none", `${route}: …with the friends panel`);
+    assert.strictEqual(els.questProgress.style.display, "none", `${route}: …and the progress line`);
   }
 });
 
 test("a 🧹 Clear quest runs that cannot write leaves the player in the same quest, and the quest still saves", () => {
   const t = inQuest();
+  const run = JSON.stringify(t.g.QUEST_RUNS[t.runId]), stored = storedRuns(t.g);
   const realSet = t.g.Store.set;
   t.g.Store.set = (k, v) => (k === "questRuns" ? false : realSet.call(t.g.Store, k, v));
   try { t.devquestclear.onclick(); } finally { t.g.Store.set = realSet; }
-  assert.ok(t.g.QUEST_RUNS[t.runId], "the run is still there");
-  assertQuestShown(t, t.runId, t.line, "after a failed clear");
-  // …and the quest still persists: the player's next note reaches this run's stored copy.
-  const before = storedRun(t.g, t.runId), notes = t.g.melTrack().notes.length;
+  assert.strictEqual(JSON.stringify(t.g.QUEST_RUNS[t.runId]), run, "the whole run is unchanged in memory");
+  assert.strictEqual(storedRuns(t.g), stored, "…and in storage");
+  assertQuestShown(t, t.runId, t.expect, "after a failed clear");
+  // …and the quest still persists: the player's next note is in the saved draft.
+  const notes = t.g.melTrack().notes.length, tracksBefore = JSON.stringify(t.g.currentSong().tracks);
   const c = [...Array(t.g.COLS).keys()].find((k) => !t.g.grid[0][k]);
   t.g.cellClick(0, c, t.g.cells[0][c]);
   assert.strictEqual(t.g.melTrack().notes.length, notes + 1, "the click planted a seed in the quest");
-  assert.notStrictEqual(storedRun(t.g, t.runId), before, "and the stored run took it");
+  const saved = JSON.parse(storedRun(t.g, t.runId)), tracksNow = JSON.stringify(t.g.currentSong().tracks);
+  assert.notStrictEqual(tracksNow, tracksBefore, "the field changed");
+  assert.strictEqual(JSON.stringify(saved.versions[saved.draft].song.tracks), tracksNow, "the saved draft holds the new note");
 });
 
 test("a Studio edit after a quest draws no ring back, nor does its undo", () => {
@@ -183,7 +210,7 @@ test("Home's Continue brings the quest back exactly: the dealt rings, the friend
   t.g.leaveQuest(); t.g.openStudio();
   assertClean(t, "Home → Studio");
   pressHomeCard(t, "Continue");
-  assertQuestShown(t, t.runId, t.line, "after Continue");
+  assertQuestShown(t, t.runId, t.expect, "after Continue");
 });
 
 test("Home opened and closed from inside the quest keeps the quest on screen", () => {
@@ -192,13 +219,13 @@ test("Home opened and closed from inside the quest keeps the quest on screen", (
   assert.strictEqual(t.homeoverlay.style.display, "flex", "Home is open over the quest");
   t.homeclose.onclick();
   assert.strictEqual(t.homeoverlay.style.display, "none", "Close shut Home");
-  assertQuestShown(t, t.runId, t.line, "after Home → Close");
+  assertQuestShown(t, t.runId, t.expect, "after Home → Close");
 });
 
 test("the cleanup never strips a quest's rings while the player is in the quest, and never writes storage", () => {
   const t = inQuest();
   t.g.questClearLeftovers();   // the trap the ticket names: a quest repaint must keep its rings
-  assertQuestShown(t, t.runId, t.line, "the cleanup called mid-quest");
+  assertQuestShown(t, t.runId, t.expect, "the cleanup called mid-quest");
   t.g.leaveQuest(); t.g.openStudio();
   const realSet = t.g.Store.set, writes = [];
   t.g.Store.set = (k, v) => { writes.push(k); return realSet.call(t.g.Store, k, v); };

@@ -100,3 +100,52 @@ For the three named leftovers, successful Studio and package entries reach the c
 
 Missing tests 1–5: all added, as above. Each of the two code fixes was reverted to `75f9526` alone: its test (and only
 it) fails. `tests/quest-leftovers.test.mjs`: 14/14; related suites 550/550.
+
+### Round 2 (`gpt-6.2-astra`, `ask.sh fresh read-only`) — on `ca5d22a`: Changes requested (one Medium, three Low; all test coverage)
+
+<details><summary>GPT's review, verbatim</summary>
+
+**CHANGES REQUESTED** on `ca5d22ab2e654b61eb16fd280b160be4bebcdea9`.
+
+The runtime fixes look correct. A failed Clear returns before changing scope or replacing `QUEST_RUNS`. The quest branch remains the first executable branch in `renderStage()`, and the cleanup only changes the DOM. I found no path where the finale should survive a non-quest render. Home → Close stays in quest scope, and a refused Studio entry returns before rendering. The finale’s own exit buttons still commit the typed name. The remaining findings concern regression coverage.
+
+1. **Medium — Continue can pass with an empty friends panel or a different deal.** The fixture discards every child appended to `#questFriendsRows`, and `assertQuestShown()` checks only the card’s `display`. It also derives the expected rings from the live run *after* Continue. A player could return to a blank card or a newly dealt, consistently ringed board. Record the rendered friend rows and capture the expected coordinates from the stored run before leaving. [tests/quest-leftovers.test.mjs:25](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:25) · [tests/quest-leftovers.test.mjs:68](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:68)
+
+2. **Low — The failed-Clear test accepts a lost edit.** Any change to the serialized run satisfies the last assertion. An `editRev` increment with the old song would pass, and the planted note would disappear on reload. Compare the run before and immediately after the refused Clear, then verify the clicked pitch and column in the persisted draft. [tests/quest-leftovers.test.mjs:157](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:157)
+
+3. **Low — The storage spy misses the cleanup that actually removes the quest UI.** `openStudio()` has already cleared the screen when the spy starts. A write conditional on finding visible quest UI would escape it. The route check also compares only `runs[runId]`, so losing completion history while retaining that run would pass. Instrument the helper during the actual exit and compare the full persisted `questRuns` record across it. [tests/quest-leftovers.test.mjs:63](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:63) · [tests/quest-leftovers.test.mjs:202](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:202)
+
+4. **Low — The finale test never starts from the state it claims to clear.** It assigns `display = ""` in an active quest. The real finale opens with `display = "flex"` on a completed run with an artifact. A cleanup that handled only the fixture’s display value would pass while the real overlay still covered Studio. The existing `completed()` fixture and `questShowFinale()` provide that starting state without duplicating the quest walkthrough. [tests/quest-leftovers.test.mjs:145](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:145) · [tests/signin-song-load.test.mjs:181](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/signin-song-load.test.mjs:181)
+
+### Missing tests
+
+1. After Home → Studio → Continue, assert that Flutter and Hopper each have a rendered row and that the ringed cells and pads match the **pre-exit** stored deal. On the outbound Home → Studio and Home → package routes, also assert that Home closed so the destination is visible.
+2. On a refused Clear, assert that the complete run is unchanged. After restoring writes and planting a note, read the saved draft and assert that it contains that note.
+3. On an ordinary exit, count every `Store.set` call made inside the first cleanup while quest UI is still present. Assert zero calls and an unchanged full `questRuns` record.
+4. Show a completed run’s finale through `questShowFinale()`, verify it is visible, then take the Dev Studio and `loadSong()` exits. Verify Studio is active and the finale is hidden.
+
+Read-only source review. I did not execute the PR, its tests, or a browser session.
+
+</details>
+
+**My answers** (all agreed, one in part; test-only, in the commit that records this round):
+
+1. **Medium — Continue with an empty panel or a different deal:** agreed. `#questFriendsRows` and `#questFriendsTitle`
+   now record what is rendered; Begin must show "Flutter & Hopper" with two rows, and Continue the same title, rows,
+   line, and exactly the stones and opening beat read from the **stored** run at Begin. Home must be closed both
+   ways: every route's clean check also asserts Home is not covering the destination.
+2. **Low — failed Clear accepts a lost edit:** agreed. The whole run, in memory and in storage, is compared across
+   the refused Clear; after the click, the saved draft's tracks must equal the field's.
+3. **Low — storage spy:** agreed in part. Every route now records each `Store.set` across the real exit, the cleanup
+   included, and asserts no `questRuns` write and the whole stored `questRuns` record (runs and history) unchanged. I
+   did not isolate the writes made inside the first cleanup call: the harness exposes the game's functions as
+   read-only bindings, so `renderStage`'s call cannot be wrapped, and package entry legitimately writes progress in
+   the same exit. The key-level assertion over the whole exit is a superset for what the player could lose; the
+   direct zero-writes check on the helper stays.
+4. **Low — the finale test's starting state:** agreed. It now completes a run through `completed()`
+   (`tests/helpers/quest-e6-fixtures.mjs`), shows the finale with `questShowFinale()` (`display: "flex"`), then takes
+   the Dev bar's Studio and `loadSong()`.
+
+Missing tests 1, 2 and 4 added; 3 as in answer 3. No runtime change, so **no round 3** (today's terms: only Medium
+and Low, and the fixes change no behaviour). Reverting either round-1 code fix alone still fails exactly its test.
+`tests/quest-leftovers.test.mjs`: 14/14.
