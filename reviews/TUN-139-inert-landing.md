@@ -346,3 +346,245 @@ and 4 here and run round 4 as the last [recommended], (c) also validate restore-
 3. **High, Home's final redraw loss after the apply — agreed, small**; needs one consistent outcome across the
    decision, the draw and the form. Same microtask-only window.
 4. **Medium, no-load outcomes skip the final ownership check — agreed, small.**
+
+## Design 2 (Claude) — closing round 3's findings, for the owner's decision D9 (not built)
+
+Two separable parts. Nothing here is implemented; the owner decides (b) Part A only, or (c) Parts A and B.
+
+### Part A — one outcome for a form's sign-in (round-3 findings 1, 3, 4). Size: **S**.
+The cause of all three: since the widening, `signedInRun` hands a form's *load* back for the form to apply, but
+its other counted outcomes (a resting cloud, an unreadable body, an empty account seeded by a push) are still
+drawn inside the run, and a result the form never accepts leaves the run's writer on. One mechanism replaces both:
+- **Every counted outcome of a form's run comes back unapplied and undrawn**, as `{ signedIn, saved,
+  accept(before), drop() }` (a `forForm` helper in `signedInRun`). Boot's resume and the garden card's upload
+  (no form) keep drawing and applying inside the run, unchanged.
+- **`accept(before)`** — run by `signInWith` after its last decision (`replaced()`, `r.signedIn`), inside its
+  `try` (so `authBusy` still covers it, as PR #228 needs): checks ownership once more; if lost → `loseSync()`,
+  returns false (not a sign-in, nothing applied or drawn, the form and its words stay). Otherwise: **no load** →
+  draw (`finish`, which may still put the form back if the redraw finds the account lost — nothing was applied,
+  so "not a sign-in" stays true) and only then `before()` (`discardCongrats`); **a load** → `before()`, store,
+  apply, then draw with `counted`: a loss found by that draw is a later change — the sync ends and the panel
+  shows it, the form is **not** put back, and the sign-in returns ok (finding 3: one outcome across the decision,
+  the draw and the submit handler).
+- **`drop()`** — run by `signInWith` on every way out that doesn't accept (`replaced()`, an exception): if the run
+  is still the tab's, `loseSync()`, so an older sign-in never stays a writer for a garden it didn't put on screen
+  (finding 1). (Its window — between `onSignedIn` returning and `signInWith` continuing — is microtasks only in a
+  browser, but the state must be consistent whatever the timing.)
+- Seeding an empty account (a PUT inside the run) still happens before the form's decision, as today; finding 1's
+  test pins that B's seed carries exactly this device's garden.
+- **Tests** (GPT's round-3 missing tests 1, 3, 4, 5): (1) A held, B's real Home sign-in **refused** while A stays
+  cached → A says *replaced*, then an ordinary save past the push debounce → zero PUTs, sync off, the device
+  garden intact; the B-succeeds variant compares B's whole first PUT body with `cloudCopy(device)`. (3) Home's
+  form, a valid 200 load, the final redraw the first read to see another account → the mounted form's identity,
+  values, message and enabled controls checked; the level applied, sync off, no form put back with an empty
+  passphrase and *Signing in…*. (4) Each no-load result (503, unreadable, empty) held after the run returns, the
+  session cleared before delivery → the landing keeps its words, the guest card stays up and inert, sync ends;
+  with ownership kept: zero PUTs for 503 and unreadable, exactly one seed PUT for an empty account. (5) The late
+  replacement on a stage with an opening, the audio clock advanced past 350 ms → zero notes booked for A.
+- Mutations to run: accept without the ownership check; drop not called on `replaced()`; the counted draw
+  putting the form back; no-load outcomes drawn inside the run.
+
+### Part B — a pulled garden that can't be restored is never half-applied (round-3 finding 2). Size: **M**.
+- **The defect** (predates this PR; TUN-159): the cloud returns old rows as stored. `loadableProgress` checks only
+  the shape. Some fields, if odd, make the restore throw partway — after `Store.set` and part of the render, and
+  possibly the story's first words: e.g. a level that isn't a whole number (`setPlayScope` clamps the range but
+  not the fraction, so `stages[0.5]` is undefined), or `metRegions` that isn't an array (`greetRegionFriend`
+  calls `.includes`).
+- **Approach:** one pure function at the load boundary, `restorableCopy(cloud)`, run before the outcome is
+  decided: it walks the fields the restore reads — `packages.*.level / done / maxLevel / completed`, `current`,
+  `metRegions`, `instruments`, `colors`, `companion.type`, `settings.voice / tempo / mix / speak / click` — and
+  makes each one the restore can't use into what a fresh garden would have, leaving everything else as stored.
+  A garden whose shape is unusable (`loadableProgress` false) stays TUN-106's failed load.
+- **Owner's question — refuse or normalise?** TUN-159 (filed by me) says "prefer refusing". Refusing keeps the
+  cloud copy untouched but locks that player out of their cloud garden on every device (the panel says the cloud
+  is resting, forever) until someone repairs the row. Normalising lets them in at once and repairs the row on the
+  next save, changing only fields that could not have worked. **My recommendation: normalise** (round a level
+  down, an odd list to empty, an odd setting to the default), and log once to the console.
+- **Size M, not S:** the field audit has to be complete (every reader of `progress.*` on the restore path,
+  `js/play-scope.js`, `js/level-engine.js`, `js/playback.js`, `js/persistence.js`), and each rule needs a test.
+- **Tests** (GPT's round-3 missing test 2): the fractional level and the `metRegions: {}` rows, each through the
+  real landing form and Home's form: the load restores (normalised) with no exception, the story read once; and a
+  table test of `restorableCopy` over every field it touches, including that well-formed gardens pass unchanged
+  (deep-equal) — the guard against locking anyone out.
+
+### Estimates (if the owner answers at 12:45)
+- **(b) Part A only:** build and tests about 45 minutes, round 4 about 15 → **READY about 2:00 PM**, i.e. the 3:30
+  window, not 1:45. GPT's High 2 stays open, and GPT has rejected its deferral, so round 4 will not be clean.
+- **(c) Parts A and B:** about 2 hours more with round 4 → **READY about 3:15 PM**, for the 3:30 window, if round 4
+  is clean; otherwise GPT DONE at round 4 and the owner decides.
+
+### Design review of Design 2 (`gpt-6.2-astra`, `ask.sh`, working tree on `2febf43`) — changes requested (both parts)
+<details><summary>GPT's design review, verbatim</summary>
+
+**Part A — changes requested. Part B — changes requested.** Part A closes round-3 finding 4 for the local game if every no-load result reaches the final ownership check. It still grants write permission too early and changes Home’s established outcome on a valid load. Part B can fix both reported malformed rows, but its field list and its account of when repairs reach the cloud are incomplete.
+
+## Findings
+
+1. **High · Part A — A can overwrite its cloud garden before `drop()` gets control.** Hold A’s level-4 result while the device is still on level 0. Make an ordinary settings save and let the 900 ms debounce expire **while A is held**. The design leaves `cloudSync` ready, so the PUT can carry level 0 to A. Releasing A, reporting replacement, and turning sync off cannot recover level 4. The proposed test saves only *after* release, so cleanup alone passes it. Keep a prepared form load registered as in flight and unwritable until acceptance. A newer submission must revoke it when that submission starts, even if its credentials later fail. Cleanup also needs to belong to the run independently of the returned object, since a rejected handoff gives `signInWith()` no `r.drop()` to call. [Design 2:369](reviews/TUN-139-inert-landing.md#L369) · [js/cloud.js:116](js/cloud.js#L116) · [js/cloud.js:196](js/cloud.js#L196) · [js/cloud.js:226](js/cloud.js#L226) · [existing throwing handoff:1064](tests/garden-card.test.mjs#L1064)
+
+2. **High · Part A — The counted redraw fixes the blank retry form by taking the retry away.** Give Home a valid 200, then let its final `renderAuth()` be the first read to see another account. Design 2 deliberately applies the level, ends sync, removes the form, and clears its password. That is internally consistent, but TUN-128 explicitly included the **loaded-progress** branch in its rule that loss discovered by the final redraw preserves the submitting form and returns failure. The proposed 200 test would bless a change to that rule. Put the panel’s ownership decision before `discardCongrats`, `Store.set`, and the level draw. Preserve the exact mounted form on loss. Publish “loaded” after successful application, without making publication a second sign-in decision. Keep the ownership check when a foreign Home form prevents a panel redraw. A subsequent independent redraw can still end an accepted run. [Design 2:365](reviews/TUN-139-inert-landing.md#L365) · [TUN-128:418](reviews/TUN-128-tab-account-sync.md#L418) · [js/cloud.js:213](js/cloud.js#L213) · [js/cloud.js:257](js/cloud.js#L257) · [Home submit:369](js/cloud.js#L369)
+
+3. **Medium · Part A — An uncounted sign-in can still store the guest garden remotely.** Return explicit `null`, let the seed PUT succeed, and clear the cached session before the form receives the result. The proposed final check correctly keeps the landing, its words, and the inert guest card. The account nevertheless contains the device garden. This is a pre-existing behavior that Design 2 explicitly retains. If the guarantee includes cloud storage, the form must accept before authorizing the seed, with the send still bound to that account. If the guarantee covers local restoration only, record the seed as an exception. Also recheck save freshness at publication. A held seed result can otherwise say “saved to cloud” after a newer local save has made that statement false. [Design 2:373](reviews/TUN-139-inert-landing.md#L373) · [js/cloud.js:124](js/cloud.js#L124) · [js/cloud.js:243](js/cloud.js#L243) · [js/cloud.js:258](js/cloud.js#L258)
+
+4. **High · Part B — The restore contract omits package containers and readers beyond the level draw.** A historical `packages.intro: []` passes the outer shape check. `pkgProg()` returns that array, `savePackageProgress()` assigns named fields to it, and JSON serialization drops those fields. The level can render and narrate once while its stored package is still `[]`. A catalog lookup also needs an *own*, playable package ID. An inherited property name can pass `PACKAGES[current]` without providing stages. Specify accepted record shapes and catalog membership before applying anything. Include `loadScopeToolbox()` and its existing `isToolShape()` filtering, `applyMix()` and its individual numeric gains, `renderQuestHome()` and its completion reads, and the post-submit `renderPkgs()` map draw. The landing clears the password and calls that last reader **before** hiding itself. `updateTitle()` also reads a name, but `keepLocalName()` supplies it from the device, so it does not justify accepting a cloud name. [Design 2:393](reviews/TUN-139-inert-landing.md#L393) · [js/persistence.js:8](js/persistence.js#L8) · [js/persistence.js:59](js/persistence.js#L59) · [js/play-scope.js:87](js/play-scope.js#L87) · [js/audio.js:5](js/audio.js#L5) · [js/home.js:25](js/home.js#L25) · [js/home.js:220](js/home.js#L220) · [js/boot.js:140](js/boot.js#L140)
+
+5. **High · Part B — “Odd list to empty” can erase earned instruments on a recoverable save.** Take a pre-reveal garden with a visited later region, intro progress, a saved `pluck` voice, and a missing or malformed `instruments` field. `ensureInstruments()` already reconstructs unlocks from those records and maps `pluck` to guitar. Supplying `[]` skips that migration and adds only the music box. The next progress write can persist the loss. Preserve the migration trigger or derive exactly the same set. Specify separate rules for absent, supported historical, and unusable values. A modern well-formed fixture passing deep equality proves none of those distinctions. [Design 2:401](reviews/TUN-139-inert-landing.md#L401) · [js/playback.js:12](js/playback.js#L12) · [js/playback.js:45](js/playback.js#L45)
+
+6. **Medium · Part B — The owner is being offered the wrong persistence tradeoff.** A repaired level is saved by `renderLevel()` itself. With the writer ready, that commit schedules a whole-row PUT about 900 ms later, even if the child touches nothing. Conversely, a row with a repairable level and a preserved unknown top-level field can render successfully, then have every PUT refused by `checkProgress()`. “Repairs the row on the next save” promises both less immediate replacement and more reliable repair than the code provides. Refusal under TUN-106 still counts owned authentication, allows device play, and disables progress writes for that visit. Present the owner with those actual outcomes. Specify whether automatic whole-row replacement is authorized and what happens when a locally restorable row cannot be uploaded. [Design 2:398](reviews/TUN-139-inert-landing.md#L398) · [js/level-engine.js:92](js/level-engine.js#L92) · [js/persistence.js:19](js/persistence.js#L19) · [js/cloud.js:129](js/cloud.js#L129) · [backend/src/progress-api.mjs:25](backend/src/progress-api.mjs#L25) · [backend/src/validate.mjs:185](backend/src/validate.mjs#L185)
+
+For normal counted paths, the proposed Congratulations ordering is sound. Discarding before a replacement render lets the account earn its own card. Discarding after an accepted no-load outcome removes the guest card. A restore exception after the discard still defeats that distinction, which is why Part A alone cannot satisfy D6. Boot can keep applying inside its run, and the garden card can keep consuming `{signedIn, saved}`. Synchronous form application inside `signInWith()`’s `try` preserves #228’s `authBusy` window. [js/cloud.js:314](js/cloud.js#L314) · [js/boot.js:146](js/boot.js#L146) · [js/garden-card.js:75](js/garden-card.js#L75) · [js/level-engine.js:28](js/level-engine.js#L28)
+
+## Missing tests
+
+1. **Test the writer on both sides of delivery.** Hold A’s valid result. Save and advance past 900 ms before releasing it. Repeat with B’s real Home credentials refused while A remains cached, and with delivery throwing before A receives its result. Assert zero A PUTs, the expected device changes only, and sync off after rejection. In the B-success case, compare the exact stored device save **before B proceeds**, compare B’s entire first PUT body with the independently captured `cloudCopy(device)`, then prove B can still save after A’s cleanup. [tests/landing-modal.test.mjs:218](tests/landing-modal.test.mjs#L218) · [tests/garden-card.test.mjs:1058](tests/garden-card.test.mjs#L1058)
+
+2. **Make the Home 200 test distinguish the two product outcomes.** If TUN-128 stands, assert the same form is attached to `authbox`, both original values survive, the retry message and enabled buttons are correct, the device level and exact save survive, and sync is off. If the owner changes the rule, assert the guest panel is mounted, the old form is detached, the loaded level is active, and no queued PUT escapes. “No form put back with an empty passphrase and *Signing in…*” accepts too many broken states. [Design 2:377](reviews/TUN-139-inert-landing.md#L377) · [tests/garden-card.test.mjs:996](tests/garden-card.test.mjs#L996)
+
+3. **Observe no-load results before delivery.** For 503, unreadable data, and `null`, record auth-panel draws while the result is held. Final landing and card assertions can pass after a premature redraw. Change the cache by both sign-out and same-name/different-sub replacement. For owned failed loads, make a later ordinary save, advance the debounce, and assert zero PUTs. For `null`, assert the exact seed count and body under the owner’s chosen timing, including a newer save before publication. [Design 2:380](reviews/TUN-139-inert-landing.md#L380) · [js/cloud.js:63](js/cloud.js#L63)
+
+4. **Test restore outcomes through persistence and publication.** For normalization, use a distinctive account garden. Assert the exact corrected level, retained package progress, toolbox, instrument unlocks, settings, story identity, stored record, card identity, and eventual PUT body. A fallback that loads a fresh intro garden can narrate once and pass the proposed integration assertion. Exercise the map’s progress reads, which the landing tests currently stub out. Include a legacy migration, a non-record package, and a row that restores but fails PUT validation. For refusal, drive both forms and boot through the failed-load branch. Assert unchanged device progress and settings, zero account story or opening, and zero later PUTs. Assert the guest card separately according to whether authentication counted. [Design 2:405](reviews/TUN-139-inert-landing.md#L405) · [tests/landing-modal.test.mjs:201](tests/landing-modal.test.mjs#L201) · [tests/landing-modal.test.mjs:240](tests/landing-modal.test.mjs#L240)
+
+5. **Make zero opening notes a meaningful assertion.** Use an account stage with a known call and a running clock. Keep Home closed when the timer fires, or leave Home and advance a fresh 350 ms. Otherwise Home can hold a wrongly scheduled opening and the zero-note assertion passes. Count actual note bookings independently of narration and retain the slow successful landing case as the positive control. [js/level-engine.js:35](js/level-engine.js#L35) · [tests/opening-melody.test.mjs:654](tests/opening-melody.test.mjs#L654)
+
+**Sizing.** I would size Part A **M** with the run lifetime, writer gate, and Home contract included. Part B is **M** for preflight refusal with existing migrations preserved. The proposed normalization and automatic cloud repair need defined field rules and a verified write-back policy before the 3:15 readiness estimate is credible. This was a static design review of the working tree. I ran no game code, commands, or tests and edited no files. [Design estimates:410](reviews/TUN-139-inert-landing.md#L410)
+
+## Questions only the owner can answer
+
+1. Should a valid 200 lose Home’s retry form when the final panel redraw first discovers account loss? TUN-128 says to preserve it. Design 2 changes that decision for successful pulls.
+2. May a landing sign-in that ultimately reports failure seed an empty cloud account with the device garden? D6 settles the local level and guest card. Design 2 retains a remote write before that decision.
+3. For a damaged historical row, should Tune Garden preserve the cloud original and use device progress for this visit, or apply specified repairs and automatically replace the cloud row? If automatic repair is authorized, which earned progress may be discarded when it cannot be reconstructed?
+
+</details>
+
+**My answers (for the owner's D9; nothing built):**
+1. **High, Part A, the writer is open while a form's result is held — agreed.** Part A gains a writer gate: a
+   form's prepared load stays registered as the tab's run in flight (`_syncRunOut`) and unwritable (`cloudSync`
+   not ready) until `accept`; a newer submission revokes it when it starts; cleanup belongs to the run, not the
+   returned object.
+2. **High, Part A, the counted redraw takes Home's retry away — agreed.** TUN-128's rule stands: the panel's
+   ownership decision moves before the discard, the store and the render (a loss there keeps the mounted form,
+   its words, and fails); after the apply, "loaded" is published without being a second decision. GPT's owner
+   question 1 then needs no answer: the rule is kept.
+3. **Medium, Part A, an empty account is seeded before the form decides — the owner's question 2.** It predates
+   this PR (the seed is the account's own first save). My recommendation: record it as an exception, and recheck
+   the save's freshness before saying "saved to cloud".
+4. **High, Part B, the field list is incomplete — agreed** (package records that aren't objects, own catalog IDs,
+   the toolbox, the mix gains, the quest card, the map after a landing sign-in).
+5. **High, Part B, an odd `instruments` must not become `[]` — agreed:** absent or unusable stays absent, so the
+   existing migration rebuilds it.
+6. **Medium, Part B, the owner's trade-off was framed wrongly — agreed.** A repaired level is saved by the render
+   at once and uploaded about 900 ms later; a row the backend's `checkProgress` refuses can't be repaired by
+   upload at all. **I change my recommendation to refusing** (TUN-106's failed load: the account counts, the child
+   plays this device's garden, writes are off for the visit), with migrations preserved.
+
+**Sizes and estimates, revised:** Part A **M** (agreed with GPT). Part B **M** (refusal). If the owner answers at
+12:45: (b) Part A → READY about 2:45 PM, for the 3:30 window; round 4 will still report finding 2 (Part B) open.
+(c) Parts A and B → about 5:00 PM at the earliest — not credible for today's windows; Part B is better as TUN-159.
+
+### Part A, revised after GPT's review (A1, A2, A3) — design only, not built
+**The rule:** a form's sign-in run prepares its outcome but neither writes, stores, applies, draws nor reads aloud
+anything until the form (`signInWith`) accepts it after its own last check; one that is never accepted ends with
+the run.
+- **A1 — the run stays in flight and unwritable until accepted.** For a form's run, `signedInRun` leaves
+  `cloudSync` at `"loading"` (every cloud write — `scheduleCloud`, `cloudPush` — requires `"ready"`) and returns
+  `{ signedIn, saved, accept(before) }`. `onSignedIn` keeps the run registered as the tab's run in flight
+  (`_syncRunOut`) instead of clearing it when the run returns; `accept` and the run's own end clear it. So:
+  (i) a save made while the result is undelivered sends nothing; (ii) a newer sign-in revokes it **when it
+  starts** — `signInWith`'s existing `if(_syncRunOut && _syncRunOut===_cloudRun) dropSync()` — even if that
+  newer sign-in is then refused; (iii) cleanup belongs to the run, not to the returned object: `signInWith`'s
+  `replaced()` exit and its `catch` (a hand-off that threw before the form got `r`) both end the tab's run in
+  flight if it is still this sign-in's (`dropSync` when `_syncRunOut===_cloudRun` and it was this submission's).
+- **A2 — decide before anything changes; publish after.** `accept(before)`: (1) the decision —
+  `run===_cloudRun && accountIs(who,sub)`, made whether or not a foreign Home form stops the panel being drawn;
+  on a loss: `loseSync()`, return false, **nothing drawn, the mounted form and its words kept** (TUN-128's rule,
+  unchanged, for the loaded branch too); (2) then `before()` (`discardCongrats`), then for a load `Store.set`,
+  the apply and `enterPlay` as today; (3) `cloudSync="ready"`; (4) publication — `renderAuth(status)` when the
+  panel may be drawn. Publication is not a second decision: a loss it finds (only possible if the apply itself
+  changed the shared session) ends the sync like any later change, and the sign-in has counted. No-load outcomes
+  (a resting cloud, an unreadable body) take steps (1), (2), (4), with `cloudSync` as the run set it.
+- **A3 — an empty account (`GET` answers null). Written both ways; the owner's Q2 decides.**
+  - **A3-keep (seed as a recorded exception):** the run seeds the account with this device's garden (the PUT)
+    before the form decides, as today, and returns the outcome for `accept`. A sign-in that then isn't accepted
+    leaves that account holding this device's garden as its first save — recorded in `DESIGN.md` §11b as the
+    one write a not-counted sign-in may have made. At publication, "saved to cloud" only if no newer save was
+    queued since the seed (`_pushSeq===push`, rechecked at `accept`).
+  - **A3-accept-first:** the run returns `{ seed:true }` without pushing; `accept` decides (1), discards (2), sets
+    `"ready"` (3), then **awaits** the seed push inside `signInWith`'s `try` (`authBusy` up), rechecks
+    `owns()` and `_pushSeq===push` after it, and publishes "saved to cloud" or the resting text. The sign-in has
+    counted at (1); a push that fails or finds the account gone is the cloud resting or a later change, not a
+    refusal. Cost: the form's success arrives one network round trip later, as today's does.
+  - My recommendation: **A3-keep** (it is that account's own first save, and the code stays as it is).
+- **Tests** (GPT's missing tests 1, 2, 3 and 5 for Part A):
+  (1) The writer on both sides of delivery: A's valid result held; a save, then the clock past 900 ms **before**
+  release → zero PUTs for A; repeat with B's real Home credentials refused while A stays cached, and with the
+  hand-off throwing → zero A PUTs, sync off; B-succeeds: the stored device save captured before B proceeds, B's
+  whole first PUT body deep-equal to `cloudCopy(device)`, and B can still save afterwards.
+  (2) Home's valid 200 with the decision finding the account lost: the same form object still in `authbox`, both
+  values, the retry message, its buttons enabled, the device level and exact save, sync off.
+  (3) No-load results held: auth-panel draws counted while held (zero); the cache changed by a sign-out and by a
+  same-name/different-sub account; owned failed loads then a later save past the debounce → zero PUTs; null →
+  the seed count and body under the chosen A3, including a newer save before publication.
+  (5) Zero opening notes for A on a stage with a known call, a running clock, Home closed, with the slow
+  successful landing case as the positive control.
+- **Size M.** Estimate if the owner answers at 12:45: READY about 2:45 PM (A3-keep) or about 3:00 PM
+  (A3-accept-first), for the 3:30 window.
+
+### Re-check of the revised Part A (`gpt-6.2-astra`, `ask.sh`, working tree on `2febf43`) — changes requested (both A3 variants)
+<details><summary>GPT's re-check, verbatim</summary>
+
+**PART A — CHANGES REQUESTED for both A3 variants.** A1 closes the original overwrite for a held, valid GET. The revised design also puts the guest Congratulations discard on the correct side of the ownership decision and before the account can raise its own card. The following failures remain.
+
+1. **High — A3-keep cannot enforce its one-PUT exception with the existing writer.** `cloudPush()` refuses to seed while `cloudSync` is `"loading"`. Setting it to `"ready"` for the seed also enables ordinary saves. Hold the seed response, change a setting, and advance 900 ms. A second PUT can reach the account before the form accepts. Closing the gate immediately after the seed still leaves a freshness bug: `scheduleCloud()` returns before incrementing `_pushSeq` while the gate is closed, so a later device save can go undetected and the panel can falsely say “saved to cloud.” Give the seed a single run- and account-bound send while the ordinary writer stays closed. Track device commits independently of queued PUTs, and queue any newer device progress once the form accepts. [Revised design:506](reviews/TUN-139-inert-landing.md#L506) · [js/cloud.js:116](js/cloud.js#L116) · [js/cloud.js:129](js/cloud.js#L129)
+
+2. **High — A2 still calls the ownership-checking redraw after discarding the card.** The existing Home 503 test switches accounts on entry to the final `renderAuth()`. Under the proposed steps, acceptance succeeds, `discardCongrats()` runs, then `renderAuth()` detaches the form and discovers the loss. Home receives success and clears the password. This case involves **no apply at all**. Another tab can also change the shared cache between reads. Move the panel’s validating read into the pre-discard decision, including when a foreign form suppresses drawing. Publish the accepted status from that decision without calling the account-validating redraw again. Keep independent Home redraws able to revoke sync. [Revised design:497](reviews/TUN-139-inert-landing.md#L497) · [js/cloud.js:252](js/cloud.js#L252) · [tests/garden-card.test.mjs:996](tests/garden-card.test.mjs#L996) · [TUN-128 rule:418](reviews/TUN-128-tab-account-sync.md#L418)
+
+3. **High — A stale form can revoke the run that replaced it.** Step (1) calls `loseSync()` for either a run mismatch or an account mismatch. `loseSync()` unconditionally drops the *current* run. If the garden card starts its own `onSignedIn(true, …)` while A’s form result is held, `_cloudRun` changes but `_signInSeq` does not. A can pass `replaced()`, enter `accept()`, and cancel the card’s upload. Check the run first. A stale run must return failure without touching sync, timers, or the panel. Only the still-current run may revoke itself on account loss. Apply the same distinction after an awaited seed. [Revised design:498](reviews/TUN-139-inert-landing.md#L498) · [js/cloud.js:88](js/cloud.js#L88) · [js/cloud.js:338](js/cloud.js#L338) · [js/garden-card.js:75](js/garden-card.js#L75)
+
+4. **Medium — An accepted restore loses the save made by its own level draw.** Step (3) enables writes after `applyProgress()`. On a valid unfinished finale, `renderLevel()` marks the finale done, saves it, and raises the account’s Congratulations card. With sync still `"loading"`, the local commit succeeds but its cloud save is dropped. Reloading before another player action can pull the unfinished finale and award it again. Preserve the commit made during successful application and schedule it once the accepted run becomes ready. Owned failed loads must stay `"unreachable"` and schedule nothing. [Revised design:500](reviews/TUN-139-inert-landing.md#L500) · [js/level-engine.js:92](js/level-engine.js#L92) · [js/persistence.js:19](js/persistence.js#L19) · [js/cloud.js:129](js/cloud.js#L129)
+
+5. **High — A3-accept-first changes the outcome of a lost session and leaves a superseded submit handler able to act.** The existing landing test holds the seed PUT, signs out, then releases it. It requires the landing and words to survive. The variant has already counted the sign-in and discarded the guest card. There is also a same-tab case: if B submits while A awaits the seed and B’s credentials fail, A can remain cached. Neither `owns()` nor `_pushSeq` proves A is still the latest submission. A’s late success can clear its words and hide the landing. The owner’s choice must explicitly cover loss **during** the seed as well as permission to send it. If acceptance is final before sending, complete the form’s success effects at acceptance and confine the later result to that run’s save status. Distinguish a superseded save from an outage, and prevent a thrown seed lookup from reaching the outer catch that reports sign-in failure after the discard. [Revised design:511](reviews/TUN-139-inert-landing.md#L511) · [tests/garden-card.test.mjs:747](tests/garden-card.test.mjs#L747) · [js/cloud.js:345](js/cloud.js#L345) · [js/boot.js:137](js/boot.js#L137)
+
+Boot’s immediate resume and the garden card’s `{signedIn, saved}` result can retain their existing paths. Applying a valid form load synchronously inside `signInWith()`’s `try` preserves PR #228’s `authBusy` window. The proposed zero-note test has the necessary running clock, closed Home, and successful-opening control. [js/boot.js:146](js/boot.js#L146) · [js/garden-card.js:75](js/garden-card.js#L75) · [js/level-engine.js:28](js/level-engine.js#L28) · [Revised test plan:527](reviews/TUN-139-inert-landing.md#L527)
+
+## Missing tests
+
+- **A3-keep:** Hold the seed PUT itself, make an ordinary save, advance past 900 ms, and assert exactly one pre-accept PUT with the original body. Separately, save after the seed succeeds but before delivery. Assert no “saved to cloud” claim and, after acceptance, a PUT containing the newer progress.
+- **A2:** Exercise both a valid 200 and a 503 with the pre-discard panel validation as the first read to see loss. Assert the exact mounted form, both values, enabled retry controls, unchanged device save, and intact guest card. On success, distinguish publication from a subsequent independent redraw. Retain the existing garden-card half of the final-redraw test.
+- **Run cleanup:** Hold A, start the card’s real upload, then release or reject A while the card’s PUT is pending. Assert that the card receives the correct credit and its writer still works. For a throwing handoff with no successor, assert that A’s run registration is cleared as well as sync turned off.
+- **Accepted restore:** Extend the existing account-finale case past the debounce without another player action. Assert that the PUT carries the account’s completed finale and that its own card remains visible. [tests/landing-modal.test.mjs:262](tests/landing-modal.test.mjs#L262)
+- **A3-accept-first:** Hold the seed across sign-out, a refused B submission, and a successful B submission. Pin the agreed landing, password, guest-card, navigation-lock, and panel outcomes in each case. Include a thrown lookup and a successful seed overtaken by a newer save. The latter must produce neither a “saved” claim nor a false outage.
+
+</details>
+
+**My assessment (12:08):** the re-check confirms A1 and the Congratulations ordering, and finds four more Highs in
+the form sign-in's state (a one-PUT seed channel the writer can't give today, the panel's validating redraw still
+after the discard, a stale run revoking its successor, an accepted restore's own save dropped). Each pass on this
+design has found new Highs in TUN-128's state machine: it does not converge in a day, and the 2:45 PM estimate
+does not hold. Recommendation changed: **(d) land the landing fix without the widening** — `js/cloud.js` back to
+`main`'s, the D6 tests out, the landing's inert page, z-index and their tests kept — and move the sign-in ordering
+and the guest card to TUN-154, re-scoped as its own design-first ticket with this record; or **(a)** as before.
+
+## Option (d), prepared locally for the owner's D9 (12:15) — the landing fix without the widening
+- **In:** the page behind the landing is inert while it is up (`setLandingModal`, `js/boot.js`); the landing in
+  front of every other overlay (`#landingoverlay{ z-index:71 }`, `index.html`); `tests/landing-modal.test.mjs`'s
+  seven tests (as on `9a0068d`: the gate's own landing, Start playing, a refused and a counted sign-in, show/hide
+  twice, a boot card waiting under the landing, the z-order); the docs for these.
+- **Out:** the widening — `js/cloud.js` is `main`'s again (no load deferral, no `discardCongrats`), the D6 tests
+  and the TUN-128 round-3 test's move are undone (`tests/garden-card.test.mjs` is `main`'s), and the D6 sentences
+  in `DESIGN.md`, `README.md`, `tests/README.md`. The sign-in ordering and the guest card go to TUN-154,
+  re-scoped design-first, carrying this record (its design reviews included).
+- **Round 2's two Highs, exactly, with (d) merged:**
+  1. *A landing sign-in whose account changes after `applyProgress()` and before `finish()`* — **production today
+     behaves exactly this way** (`js/cloud.js` is `main`'s). It needs the shared session to change inside one
+     synchronous step; (d) doesn't change when or whether it happens. If it happens, the level and possibly its
+     story change under the landing and the landing stays; with (d) the page behind stays inert, so nothing more
+     is reachable than in production — the same, not worse.
+  2. *A guest's Congratulations card coming alive over the signed-in account's level* — **(d) makes this outcome
+     reachable where production makes it unlikely**, for one state only: a save with no companion on an unfinished
+     finale (only a hand-made save, or one from before 2026-06-12; normal play can't make it). In production that
+     card paints over the landing and stays live, so the player meets and closes it first (the landing's buttons
+     are under it to the pointer; only Tab reaches them). With (d) the card waits under the landing (z 71, inert);
+     a sign-in that loads another level then uncovers it over that level, where its 🎵 Studio button takes the
+     account's current song. A refused sign-in or ▶ Start playing uncovers it over its own finale, as a card after
+     the landing. Dropping z 71 would undo this but bring back round 1's finding 1 (the card painting over the
+     landing). Owned by TUN-154.

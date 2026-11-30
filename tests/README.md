@@ -151,12 +151,7 @@ keep `inert` — the same objects as the game's id lookups, in place before the 
 first-load gate itself did: everything behind the landing is inert (☰ and its menu among it) but the landing,
 the toast and the scripts, and what was inert before stays so; ▶ Start playing and a sign-in give the page back,
 a refused one keeps it inert (empty boxes, with the sign-in library there: the exact refusal, nothing sent); a card boot's first render opened (a stored finale) waits inert under the landing;
-and no CSS rule puts another overlay at or above the landing's z-index. With a fake account service and the real
-sign-in (the owner's decision D6): a counted landing sign-in applies the account's level once and reads its story
-once; one replaced before it is decided applies, stores and reads nothing, and the newer sign-in's push carries
-this device's garden; the guest's Congratulations card is discarded on every counted sign-in (a load, a resting
-cloud, an unreadable body, an empty account) and kept on a refused one; an account's own unfinished finale gets
-its own card. What `inert` does in a browser, and the native Tab
+and no CSS rule puts another overlay at or above the landing's z-index. What `inert` does in a browser, and the native Tab
 walk, it cannot reach: those are the browser check's and the owner's keyboard steps.
 
 **The cloud resting (TUN-87).** `cloud-resting.test.mjs` answers every way a switched-off or busy API can
