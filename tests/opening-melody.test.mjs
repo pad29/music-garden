@@ -1258,23 +1258,25 @@ test("TUN-132 rounds 1–3: Space held on Listen, then ▶ Play pressed (its mou
       for (const ends of ["click", "dragged off"]) {
         const what = `${label}, Play down ${down} → up ${up}, ${ends}`;
         const { g, page, timers, notes, listen, play, played } = pageLoad({ progress: progressOn("intro", 0), pendingResume });
-        await played();
-        g.openPkg(QA, CALM_BOLD);
-        const phrases = []; const real = g.playPhrase; g.playPhrase = n => { phrases.push(n); real(n); };
-        timers.advance(340); listen.fire("keydown", { key: " " });
-        timers.advance(down - 340); play.fire("pointerdown"); listen.fire("blur");   // Play's own press, then the focus moves
-        timers.advance(up - down); await settle();
-        if (ends === "click") play.onclick();
-        await realTurn(); timers.advance(1000); timers.fire(); await settle();
-        assert.deepEqual(phrases, [], `${what}: no automatic copy`);
-        if (ends === "click") {
-          assert.equal(g.playing, true, "▶ started the field");
-          page.contexts[0].currentTime = 30; g.pump(); g.stop();   // the transport books the field through its end
-          onceRunning(g, notes, g.curCall());               // the field's call: its four notes, once
-        } else {
-          assert.equal(g.playing, false, "the transport never started");
-          assert.deepEqual(notes, [], `${what}: nothing (main loses it too: its Space keydown cancels)`);
-        }
+        try {   // the transport is stopped however this ends: a failed assertion must not leave it scheduling (GPT, round 5)
+          await played();
+          g.openPkg(QA, CALM_BOLD);
+          const phrases = []; const real = g.playPhrase; g.playPhrase = n => { phrases.push(n); real(n); };
+          timers.advance(340); listen.fire("keydown", { key: " " });
+          timers.advance(down - 340); play.fire("pointerdown"); listen.fire("blur");   // Play's own press, then the focus moves
+          timers.advance(up - down); await settle();
+          if (ends === "click") play.onclick();
+          await realTurn(); timers.advance(1000); timers.fire(); await settle();
+          assert.deepEqual(phrases, [], `${what}: no automatic copy`);
+          if (ends === "click") {
+            assert.equal(g.playing, true, "▶ started the field");
+            page.contexts[0].currentTime = 30; g.pump(); g.stop();   // the transport books the field through its end
+            onceRunning(g, notes, g.curCall());               // the field's call: its four notes, once
+          } else {
+            assert.equal(g.playing, false, "the transport never started");
+            assert.deepEqual(notes, [], `${what}: nothing (main loses it too: its Space keydown cancels)`);
+          }
+        } finally { if (g.playing) g.stop(); }
       }
     }
   }
@@ -1367,8 +1369,11 @@ test("TUN-132 round 4: GPT's round-3 sequences with the window's own events deli
       timers.advance(50); win("pointerdown", { target: play }); play.fire("pointerdown"); listen.fire("blur");
       timers.advance(200); listen.fire("keydown", { key: " " });
       timers.advance(50); win("pointerup", { target: g.document && g.document.body });   // released elsewhere: no click
-      timers.advance(100); await settle();
-      assert.deepEqual(notes, [], `${label}: nothing before the Space click`);
+      await realTurn();                                  // any task the release set runs now, at 300 ms (GPT, round 5)
+      timers.advance(50); await settle();
+      assert.deepEqual(notes, [], `${label}: nothing at 350 ms — the Space press is still down`);
+      timers.advance(50); await settle();
+      assert.deepEqual(notes, [], `${label}: nothing before the Space click at 400 ms`);
       listen.fire("keyup", { key: " " }); listen.onclick(); await realTurn(); timers.fire(); await settle();
       assert.equal(copies(g, notes, g.curCall()), 1, `${label}: Listen's copy only`);
     }

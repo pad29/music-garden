@@ -511,3 +511,42 @@ Changes requested at a087a28
    fails on bc05fb2.
 4. **Medium, for TUN-155 — a cloud move during a held Play press doubles the destination call.** It fails on `main` too.
    Added to TUN-155 with GPT's sequence.
+
+## PR review — round 5 (gpt-6.2-astra, through `ask.sh`), on bff4666 — the owner's fifth round (D13)
+
+<details><summary>GPT's review, verbatim</summary>
+
+The `!playing` guard fixes the Stop regression. I found two required test changes and no required runtime change.
+
+**Medium — the off-button release test still passes against the regression it was meant to catch.** On Q&A 6/9, press Play at 50 ms, Tab back to Listen, press Space at 250 ms, release the pointer off Play at 300 ms, then release Space for a Listen click at 400 ms. The test delivers the 300 ms `pointerup`, but immediately advances the fake clock past 350 ms. The old handler’s zero-delay release task runs on a real timer and misses its turn before the opening deadline. The combined test fails against `bc05fb2` because its *second* scenario catches the lost-window-release bug. [Window-event test](https://github.com/pad29/music-garden/blob/bff4666/tests/opening-melody.test.mjs#L1361-L1387)
+
+I isolated the first scenario. Counts below are notes booked before and after the Listen click, under both resume models.
+
+| Runtime | Committed sequence | Release task runs at 300 ms before advancing |
+|---|---:|---:|
+| Old carry `bc05fb2` | 0 → 4 | **4 → 8** |
+| Head `bff4666` | 0 → 4 | 0 → 4 |
+| Main `31b0036` | — | 0 → 4 |
+
+The missing coverage is that task ordering. Add `await realTurn()` immediately after the off-button `pointerup`, then check for zero notes at 350 ms and four after the 400 ms click. Main passes that sequence.
+
+**Low — a failed assertion leaves the transport running and hangs the test process.** With the Space hold removed from `bookOpening`, press Space at 340 ms. The mutant books four notes at 350 ms. Press Play at 400 ms and click at 410 ms. The test then fails its “no automatic copy” assertion before reaching `g.stop()`. I reproduced the isolated failure in 206 ms. Node was still alive when I cut the run off at 12 seconds. The fake audio clock stays at zero while the transport keeps scheduling callbacks. Main passes this Play sequence. [Assertion and cleanup](https://github.com/pad29/music-garden/blob/bff4666/tests/opening-melody.test.mjs#L1264-L1273)
+
+Require unconditional transport cleanup around the started-Play case, using `try/finally` or test teardown. With cleanup applied only in memory, the full focused mutant run finished in **18.7 seconds with 28 assertion failures out of 104**. That establishes a behavioral kill independently of the timeout. Targeted mutations disabling the press number, Space keydown handling, and Play pointerdown handling also produced assertion failures.
+
+On the unchanged head, **104/104 focused tests and all 31 script syntax checks passed**. Under both resume models, Stop at 200 → 210 ms preserved the three-note echo at 350 ms. Stop at 400 → 410 ms preserved silence through 749 ms and the echo at 750 ms. The transport stayed stopped. The early right-press and window-blur regressions are covered. The toast merges did not touch the opening block or the Listen/Play handlers. No files changed. Full-suite CI and Cloudflare status are as reported by the owner. Audible browser behavior remains for the owner’s playtest.
+
+Changes requested at bff4666
+
+</details>
+
+GPT required no runtime change. Its two findings are test-only. Under the stop rule nothing was pushed after round 5.
+The owner decides D15: (a) merge the pushed head as it is, with the two test changes to Backlog; or (b) add them
+before merging. The test changes are prepared in a local commit after the pushed head:
+
+1. **Medium — the off-button release test could pass against the carry. Agreed.** `await realTurn()` right after the
+   off-button `pointerup` (300 ms), then nothing at 350 ms, nothing before the 400 ms click, and Listen's copy after
+   it. Against bc05fb2's carry the first scenario alone now fails at the 350 ms check. Before, only the second
+   scenario failed there.
+2. **Low — a failed assertion left the transport running and hung the test process. Agreed.** The started-Play test
+   stops the transport in a `finally`, however it ends.
