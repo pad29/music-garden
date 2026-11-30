@@ -393,3 +393,64 @@ Changes requested at 50c6811
 
 Verification: `tests/opening-melody.test.mjs` 100/100. The new Play test fails on 50c6811's code at 345 → 355 ms
 (GPT's first failing timing). Mutation script: 32 mutations, one per new or changed line, all killed.
+
+## PR review — round 3 (gpt-6.2-astra, through `ask.sh`), on bc05fb2 — a re-review
+
+<details><summary>GPT's review, verbatim</summary>
+
+The two round-2 mouse failures are fixed. At `bc05fb2`, all three requested single-pointer timings produce exactly four field notes on a completed Play click. Releasing off Play produces one automatic call and leaves the transport stopped. I found three ways the new listeners can release the wrong press or leave one held.
+
+### Required changes
+
+1. **Medium — another pointer can release the Play press.** On Q&A 6/9 with the clock running, hold Space on Listen at 100 ms. Press Play with the mouse at 200 ms, transferring focus. Put a finger on an inert part of the page at 220 ms and lift it at 270 ms, keeping the mouse down. The finger’s `pointerup` clears the carry. The automatic call books four notes at 350 ms, then the mouse click on Play at 400 ms produces four more. Delivering `pointercancel` for the finger gives the same result. I measured **8 notes on the PR and 4 on main** under both resume models. Record which `pointerId` took the focus and let only that pointer’s release or cancellation end the carry. [Pointer handling at `bc05fb2`](https://github.com/pad29/music-garden/blob/bc05fb2/js/level-engine.js#L63-L67)
+
+2. **Medium — an old pointer release can end a newer Space press.** Start with Listen focused and **no key down**. At 50 ms, mouse down on Play. Listen’s blur sets `openingKeyCarried` even though there is no Space press to carry. Keep the mouse down, Tab back to Listen, and press Space at 250 ms. Release the mouse off Play at 300 ms. Its cleanup takes the Space press number *at release*, ends that new press, and lets the timer book the automatic call at 350 ms. Release Space on Listen at 400 ms and its click plays the call again. I measured **8 notes on the PR and 4 on main** under both models. A carry needs the Space press number from the blur. A blur with no Space down should create no carry, and releasing an older carry must leave a later press alone. [Press number and blur cleanup](https://github.com/pad29/music-garden/blob/bc05fb2/js/level-engine.js#L58-L68)
+
+3. **Medium — losing the release outside the page can silence later entries.** Hold Space at 100 ms, mouse down on Play at 200 ms, switch away at 230 ms, and release both inputs in the other tab at 250 ms. If the game window receives blur but no terminal pointer event, its carry survives. Return by keyboard and enter *Answer the Garden* at 1,000 ms. At the new entry’s 1,350 ms deadline, the PR withholds its three-note echo for a press that already ended. I measured **0 destination notes on the PR and 3 on main** under both models. This was a simulated lost-release sequence. A browser that delivers `pointercancel` before leaving takes the working cleanup path. End the carry on window deactivation or page hiding as well, preserving the current entry’s Home and clock rules. The grid already handles this input-loss case. [Opening listeners](https://github.com/pad29/music-garden/blob/bc05fb2/js/playback.js#L373-L382) · [Grid gesture cleanup](https://github.com/pad29/music-garden/blob/bc05fb2/js/grid.js#L213-L217)
+
+**Low — the primary-button distinction is observable.** Hold Space at 100 ms, deliver a secondary press elsewhere that blurs Listen at 200 ms, and release at 400 ms. On the PR, the 350 ms deadline passes silently and the call books at 750 ms. An ordinary blur at 200 ms leaves the original 350 ms deadline intact. Main loses the abandoned call altogether. I would restrict the carry to the primary Play activation that can spend the opening. A field or secondary press can then follow the ordinary blur rule, and Home’s own hold still applies while the map is up. Update the two docs to describe that scope. [Blur decision](https://github.com/pad29/music-garden/blob/bc05fb2/js/level-engine.js#L60-L68)
+
+### Missing regression coverage
+
+- **Medium — deliver the pointer event to Play itself.** The new `pointer()` calls only the window listener named `openingPointer`. I added a primary `pointerdown` listener to Play **in memory** that cancels the opening immediately. It breaks the real 345 → 355 ms abandoned press, yet **all 100 focused tests still passed**. Give the event a target and dispatch through window capture and the target’s registered listeners. Keep the four-note field assertion and the abandoned-press assertion. [Pointer helper](https://github.com/pad29/music-garden/blob/bc05fb2/tests/opening-melody.test.mjs#L118-L125) · [Play gesture test](https://github.com/pad29/music-garden/blob/bc05fb2/tests/opening-melody.test.mjs#L1252-L1285)
+- **Medium — cover the three ownership failures above under both resume models.** For the first, exercise both a foreign `pointerup` and a foreign `pointercancel`, with a matching cancellation as the control. For the second, assert zero notes before the newer Space click. For the third, navigate by keyboard after returning and assert the destination echo at its own deadline.
+- **Low — pin the secondary-press deadline.** Assert the booking at 350 ms while the secondary button is still held. A final count of one also accepts the delayed 750 ms result.
+
+The specified touch order worked in the harness both before and after the deadline. Space still holds the opening through `pointerup`, then the compatibility `mousedown` blurs Listen and the ensuing Play click spends it. The load gate’s earlier capture listener swallows pointer input while closed and is removed when the gate opens. I found no separate defect in either path. [W3C compatibility event ordering](https://www.w3.org/TR/pointerevents3/#compatibility-mapping-with-mouse-events) · [Load gate](https://github.com/pad29/music-garden/blob/bc05fb2/js/load-gate.js#L17-L39)
+
+All 100 focused tests and the 31-script syntax check passed. The comparisons used the game harness with the PR and main scripts loaded in memory. Native input and audible playback were unverified. No files changed.
+
+Changes requested at bc05fb2
+
+</details>
+
+### My answers — the carry removed; a simpler rule; one disagreement with GPT, for the owner (D12)
+
+Rounds 1, 2 and 3 each found a new edge in one gesture: Space held on 🔊 Listen, then a mouse press on ▶ Play. Round
+2's pointer carry caused all three of round 3's Mediums (a foreign pointer's release ends it; a carry made with no
+Space press ends a later one; a release lost outside the page leaves it held). I stopped patching it.
+
+**The rule now:** a primary `pointerdown` on ▶ Play while a Space press is down on Listen cancels the opening, the
+same way Listen's own `pointerdown` already does (`playBtn`'s `pointerdown` listener in `js/playback.js`). The window
+pointer listeners, `openingPointer`, `openingKeyBlur` and `openingKeyCarried` are gone. Listen's blur ends the Space
+press as before (round 1's 350 ms pause stays for a kept-aside phrase whose press really ends with no click).
+
+- **Round 3, Mediums 1–3 and the Low: gone with the carry.** No window pointer state is left for another pointer, an
+  old release or a lost release to disturb. GPT's Medium 2 and 3 sequences are now tests and pass under both resume
+  models. Medium 1 has nothing left to reach: the game no longer listens to window pointer events.
+- **Rounds 1–2, the double: still fixed.** Play's press cancels before its blur, so a completed click at 345 → 355,
+  400 → 410 or 400 → 751 ms plays the field's call once (four notes, counted through `pump()`) and nothing automatic.
+- **Missing coverage (Medium) — agreed; done:** the tests press ▶ Play itself (`play.fire("pointerdown")`, the
+  listener the game registered), not a window stand-in. Added: Play pressed with no Space down keeps the opening's
+  own deadline; a right-press on Play is no Play.
+
+**The disagreement, plainly.** GPT, round 2: *"A release off Play should allow one automatic call and leave the
+transport stopped."* GPT, round 3: *"I would restrict the carry to the primary Play activation that can spend the
+opening."* Under my rule a ▶ Play press dragged off (while Space holds Listen) **loses** the opening. My reasons:
+(1) `main` loses it too in this gesture, because its Space keydown cancels the opening (GPT, round 2: "Main loses that
+call because Space keydown cancels it"), so nothing regresses against `main`. (2) It is the abandoned-pointer family
+already in Backlog as TUN-155 (a Listen press dragged off loses it the same way). (3) Keeping that call alive is the
+requirement that forced a pointer carry, and every version of the carry has had a new edge. The choice is the owner's
+(D12, relayed by the coordinator): keep this rule, or go back to bc05fb2's carry and fix round 3's three Mediums there.
+
+Verification: `tests/opening-melody.test.mjs` 101/101. Mutation checks: see the next section.

@@ -57,16 +57,9 @@ function releaseOpening(){ if(performance.now()>openingUntil) openingWaits=null;
   openingWaits=openingReady=null; openingSoon(n); }
 function openingKeyPress(){ openingKeyDown=++openingKeyPresses; }   // Space down on Listen: its click comes on release, if at all
 function openingKeyUp(){ const p=openingKeyDown; setTimeout(()=>openingKeyGone(p)); }   // one task on: after the release's click, if one came
-// A pointer press that takes the focus from a Space press on Listen (▶ Play's mousedown, PR review round 2)
-// CARRIES that press until the pointer is released: the timer and the clock may come due meanwhile, kept aside;
-// Play's click spends it, and a release with no click ends the press one task later, as Space's keyup does.
-let openingPointerDown=false, openingKeyCarried=false;
-function openingPointer(e){ openingPointerDown = e.type==="pointerdown";   // window, capture: down, up, cancel
-  if(!openingPointerDown && openingKeyCarried){ openingKeyCarried=false; openingKeyUp(); } }
-function openingKeyBlur(){ if(openingPointerDown) openingKeyCarried=true; else openingKeyGone(); }   // Listen's blur
 function openingKeyGone(p=openingKeyDown){ if(p!==openingKeyDown) return;   // a later press is down: not this one's to end
   openingKeyDown=0; const n=openingReady; openingReady=null; if(n) openingSoon(n); }   // no click came: what was kept aside plays after the
-  // 350 ms pause, as from Home — a ▶ Play press that took the focus (blur on its mousedown) spends it with its click
+  // 350 ms pause, as from Home (▶ Play pressed meanwhile cancels it from its pointerdown, in js/playback.js)
 function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/modes/grids/flags so a level or step starts clean
   pendingReveal=null; revealRestore=null; revealHarm=revealSync=false;   // drop any reveal in flight
   clearContourGhost(); hideChoices(); setBeatGuide(false); setPhraseGuide(false); setDensityMeter(false); setColorReveal(null); setMood(null); setMotifGuide(false); setFeelRow(false); setWobbleMeter(false);   // drop any contour/pulse/phrase/density/color-reveal/mood/motif/feel/wobble UI
