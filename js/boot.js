@@ -106,10 +106,17 @@ if(/(?:[?&]|#)dev/i.test(location.search+location.hash)){
 // ---------- Landing / welcome screen ----------
 const landingoverlay=document.getElementById("landingoverlay");
 const landingMain=document.getElementById("landingmain"), landingAuth=document.getElementById("landingauth");
+// The landing is modal (TUN-139), as the garden card is (setCardModal): while it is up, the page behind it is
+// inert — ☰ can't be reached by Tab, so no Jukebox opens above it and no song opens the Studio under it. The
+// toast stays live; only what this made inert is given back.
+let _landingInerted=[];
+function setLandingModal(on){
+  for(const el of _landingInerted) el.inert=false; _landingInerted=[];
+  if(on) for(const el of Array.from(document.body.children||[])) if(el!==landingoverlay && el!==toastEl && !el.inert && el.tagName!=="SCRIPT"){ el.inert=true; _landingInerted.push(el); } }
 function showLanding(){ landingMain.style.display=""; landingAuth.style.display="none";
   document.getElementById("landingSignin").style.display = cognitoReady() ? "" : "none";   // hide sign-in if cloud unavailable
-  landingoverlay.style.display="flex"; }
-function hideLanding(){ landingoverlay.style.display="none"; }
+  landingoverlay.style.display="flex"; setLandingModal(true); }
+function hideLanding(){ landingoverlay.style.display="none"; setLandingModal(false); }
 document.getElementById("landingStart").onclick=()=>{ hideLanding(); showCompPicker(); };
 document.getElementById("landingSignin").onclick=()=>{ landingMain.style.display="none"; landingAuth.style.display="";
   document.getElementById("landingUser").focus(); };
