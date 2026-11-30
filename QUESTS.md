@@ -601,6 +601,12 @@ Leaving preserves the complete QuestRun — phase, A/B snapshots, selected versi
 produces a normal named v3 song and records quest completion separately. Replay creates a new run
 and never overwrites an earlier song without explicit player action.
 
+Leaving takes the quest's picture down, not its run (TUN-151): every way into the Studio or a level ends in
+`renderStage()`'s package/Studio path, which hides `#questCard` and calls `questClearLeftovers()` — the
+rings on the dealt stones and opening beat, `#questFriendsCard` and `#questProgress`. It never runs inside a
+quest and never writes the run or the store. The Studio → quest direction is EDITOR-DESIGN §17 (TUN-144).
+Tests: `tests/quest-leftovers.test.mjs`.
+
 **Verification:** Node tests cover run persistence, snapshots and song round-trip. Browser tests
 cover Home entry, phase rendering, A/B playback, leave/resume, undo, completion, saving, sharing,
 and returning to ordinary Studio with no leaked quest UI, state or tray contents.

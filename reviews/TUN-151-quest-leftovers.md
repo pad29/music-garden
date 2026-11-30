@@ -28,6 +28,21 @@ Branch `ao/quest-leftovers/root`
   unchanged by leaving.
 - **Not touched:** the quest shell's design and copy, TUN-142, TUN-127.
 
+## Build
+
+As planned, with two more routes found on the way and tested: the Dev bar's package jump straight from the
+quest, and `openStudioWith` (the finale's *Open in Studio*). Plus: a Studio edit and undo after the quest
+draw no ring back (undo re-decorates through `applyStageDecor`). `boot()` in the fixtures takes an optional
+`setup(window)`, for the `?dev` location.
+
+**Fails on `main` (`0792516`):** every route test, the edit/undo test and the re-entry test (its "after the
+Studio" check); the quest preconditions pass there, so each test sees the quest draw all three first.
+
+**Mutation audit (Claude, by hand):** no call in `renderStage` → 9 of 10 fail; no ring strip → 7 fail
+(`openStudioWith` and edit/undo rebuild the field anyway, so they catch only the panel and line); no
+friends-panel hide → 9; progress hidden but text kept → 9; text cleared but shown → 9; no quest guard → the
+mid-quest test fails.
+
 ## Owner's decisions
 
 None needed: the ticket's *Decisions already made* (§17's quarantine, in the other direction; leaving keeps the
