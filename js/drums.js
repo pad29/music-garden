@@ -2,7 +2,8 @@
 const DRUMS=[{name:"Kick",emoji:"🥁",play:t=>kick(t,1.0,drumBus)},
              {name:"Snare",emoji:"👏",play:t=>snare(t,0.7,drumBus)},
              {name:"Hi-hat",emoji:"🎩",play:t=>hat(t,0.4,drumBus)}];
-let drumG=DRUMS.map(()=>Array(COLS).fill(false)); const dcells=[]; let drumsOn=false; let drumCursorEl=null, drumBarsEl=null;
+let drumG=DRUMS.map(()=>Array(COLS).fill(false));
+const dcells=[]; let drumsOn=false; let drumCursorEl=null, drumBarsEl=null;   // dcells leads its own line: the test harness sees only a line's first declaration (TUN-151)
 function buildDrums(){ const rows=document.getElementById("drumrows"); rows.innerHTML="";
   const bar=document.getElementById("drumbar"); if(bar) bar.innerHTML="";   // the labels live OUTSIDE the scroller now — one per row, same order, same heights
   DRUMS.forEach((dm,d)=>{ dcells[d]=[];
