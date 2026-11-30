@@ -47,3 +47,56 @@ mid-quest test fails.
 
 None needed: the ticket's *Decisions already made* (§17's quarantine, in the other direction; leaving keeps the
 QuestRun whole) settle the rule.
+
+## PR review
+
+### Round 1 (`gpt-6.2-astra`, `ask.sh fresh read-only`) — on `75f9526`: Changes requested (one High, two Medium, two Low; five missing tests)
+
+<details><summary>GPT's review, verbatim</summary>
+
+**CHANGES REQUESTED** on `75f95269f12c1786fa9857860ca6c28312ae5165`.
+
+1. **High — A failed “Clear quest runs” leaves package logic under a live quest screen.** The handler calls `restoreLastPackage()` before attempting the storage write. If the write fails, it returns before `renderLevel()`. All three leftovers remain visible, quest buttons now refuse actions as `wrong-scope`, and subsequent edits bypass quest persistence. This is reachable in `?dev` if browser storage becomes unwritable after the run starts. Move `restoreLastPackage()` after the successful write and before replacing `QUEST_RUNS`. A failed clear should leave the player in the same playable quest. [js/boot.js:90](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/js/boot.js:90)
+
+2. **Medium — The quest finale can cover the Studio after a successful exit.** `#questfinale` is outside `#questCard`. Its own exit buttons dismiss it, but the common cleanup leaves it displayed. In `?dev`, a keyboard player can Tab to the package selector behind the finale and select Studio. There is also an ordinary route: request a cloud melody while the quest is ready to offer, close Melodies while the request is pending, then offer the quest. When the load resolves, `loadSong()` opens the Studio with the finale still on top. Dismiss `#questfinale` on the successful non-quest render. Keep the existing name-commit behavior on the finale’s own exits and preserve the overlay when Studio entry is refused. [js/quest-shell.js:323](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/js/quest-shell.js:323) · [js/save-share.js:254](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/js/save-share.js:254)
+
+3. **Medium — The resume test can pass with Home still covering the quest.** The test opens Home and calls `enterQuestRun()` directly. The actual Resume button calls `leaveHome()` first. The test never observes the overlay, accepts any three ringed cells and any one ringed pad, and accepts any nonempty progress text. A player could see the map, an incomplete opening beat, or an empty friends panel while those assertions pass. Exercise the rendered Home action and check the visible quest against the saved deal. [tests/quest-leftovers.test.mjs:103](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:103) · [js/home.js:40](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/js/home.js:40)
+
+4. **Low — Undo can erase the evidence of a bad first Studio edit.** The first cleanliness assertion comes after `undoEdit()`, which rebuilds both grids. A ring drawn by the click can disappear during that rebuild. The test also passes if the click and undo both do nothing. Verify the note and the screen immediately after each action. [tests/quest-leftovers.test.mjs:94](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:94)
+
+5. **Low — The persistence assertion observes only the in-memory run.** An accidental cleanup write that erased `questRuns` from storage would pass every `keepsRun` comparison. The player would discover the loss on reload. Record store writes around the cleanup itself, since package entry legitimately saves package progress. [tests/quest-leftovers.test.mjs:85](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-75/tests/quest-leftovers.test.mjs:85)
+
+For the three named leftovers, successful Studio and package entries reach the cleanup. The quest branch remains first, the helper returns in quest scope, and its current body writes only to the DOM. I found no later package render that restores those elements. Undo re-rings only in quest scope, `resetTransient()` clears the comparison buttons, and the destination replaces the status text. Home alone keeps the quest active so Close can return to it. Sign-out also keeps the scope. A successful cloud profile restore renders the package, and reload and shared-link boot start with fresh markup. I found no conflict with the `AGENTS.md` hard invariants. This was a read-only source review. I did not execute the PR, its tests, or a browser session.
+
+### Missing tests
+
+1. Make the `questRuns` write fail after entering Firefly, then press the real Clear button. Verify the same run, scope, rings, friends and progress remain. Restore writes and verify the next edit persists to that run.
+2. Show a completed quest’s finale, then change scope through the Dev selector or a deferred cloud melody load. Assert the destination is active and `#questfinale` is hidden before pressing either finale button.
+3. Use the actual Home controls for Begin and Resume. Include Home → Close while the quest is active. Check that Home is dismissed, the ringed coordinates exactly match `setup.waypoints` and `setup.fragment.hits`, the friends are rendered, and the original progress line returns.
+4. In Studio after Firefly, click an empty cell. Verify the note was added and all three leftovers are absent immediately. Undo, verify the note was removed, and check the screen again.
+5. Record every `Store.set` call during `questClearLeftovers()` outside quest scope and assert zero calls. On an ordinary exit, also compare the persisted `questRuns` record before and after navigation.
+
+</details>
+
+**My answers** (all agreed; fixed in the commit that records this round):
+
+1. **High — failed Clear quest runs:** agreed. `restoreLastPackage()` now runs after `saveQuestRuns` succeeds, before
+   `QUEST_RUNS` is replaced (`js/boot.js`, the `?dev` block). On severity: only reachable in `?dev` with unwritable
+   storage, so a player never meets it; the fix is one moved line either way. Test: Clear with `questRuns` writes
+   refused → same run, scope, exact rings, panel and line; then a click reaches the stored run.
+2. **Medium — finale over the destination:** agreed. `questClearLeftovers()` also hides `#questfinale`. The finale's
+   own exits still commit the typed name first (`questFinaleLeave`, unchanged); a refused Studio entry never reaches
+   `renderStage`, so it keeps the overlay. Choice: a name typed but not committed when another route takes the player
+   away is dropped with the finale (committing it from outside the quest scope would be refused anyway). Test: a
+   finale shown by hand (completing the run in the harness would test the quest, not this seam), then the Dev bar's
+   Studio, and `loadSong` — the late cloud load's landing; `loadSong` is also a route of its own now.
+3. **Medium — resume test:** agreed. Begin and Continue are pressed through Home's rendered quest card (via
+   `#questhome`), Home's overlay is checked closed, the rings must match `setup.waypoints` and `setup.fragment.hits`
+   exactly, and the progress line must be the original text. Added Home → Close from inside the quest.
+4. **Low — edit/undo evidence:** agreed. The note count and the screen are checked after the click and again after
+   the undo.
+5. **Low — storage:** agreed. Every route that keeps the run also compares the stored `questRuns` record before and
+   after; `Store.set` is recorded around `questClearLeftovers()` outside a quest: zero writes.
+
+Missing tests 1–5: all added, as above. Each of the two code fixes was reverted to `75f9526` alone: its test (and only
+it) fails. `tests/quest-leftovers.test.mjs`: 14/14; related suites 550/550.

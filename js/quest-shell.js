@@ -325,6 +325,9 @@ function questClearLeftovers(){
   questMarkLandmarks(null, null);   // strips every ring, adds none
   questRenderVoices(null);
   const prog=document.getElementById("questProgress"); if(prog){ prog.textContent=""; prog.style.display="none"; }
+  // …and the finale, which its own buttons hide on the way out; any OTHER way out (a melody loaded from the
+  // cloud while it was up, the Dev bar) left the party on top of the Studio (GPT's PR review).
+  const fin=document.getElementById("questfinale"); if(fin) fin.style.display="none";
 }
 
 // The renderer. textContent everywhere — the authored-text guard in the catalog is the belt, and this

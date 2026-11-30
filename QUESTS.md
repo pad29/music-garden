@@ -603,8 +603,10 @@ and never overwrites an earlier song without explicit player action.
 
 Leaving takes the quest's picture down, not its run (TUN-151): every way into the Studio or a level ends in
 `renderStage()`'s package/Studio path, which hides `#questCard` and calls `questClearLeftovers()` — the
-rings on the dealt stones and opening beat, `#questFriendsCard` and `#questProgress`. It never runs inside a
-quest and never writes the run or the store. The Studio → quest direction is EDITOR-DESIGN §17 (TUN-144).
+rings on the dealt stones and opening beat, `#questFriendsCard`, `#questProgress`, and a finale still up
+(`#questfinale`, when a way out other than its own buttons took the player). It never runs inside a
+quest and never writes the run or the store. 🧹 Clear quest runs (`?dev`) leaves the quest only once its write has
+succeeded, so a failed clear leaves the player in the same quest. The Studio → quest direction is EDITOR-DESIGN §17 (TUN-144).
 Tests: `tests/quest-leftovers.test.mjs`.
 
 **Verification:** Node tests cover run persistence, snapshots and song round-trip. Browser tests
