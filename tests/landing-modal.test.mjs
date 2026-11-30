@@ -26,8 +26,9 @@ function el(tag = "div") {
 // first render opens the congratulations card, and the gate then shows the landing (GPT, PR review round 1).
 const FINALE_SAVE = { v: 1, name: "", current: "intro", packages: { intro: { level: 12, done: 12 } }, settings: {}, updatedAt: 0 };
 
-/** The game booted with a <body> whose children keep `inert`; `save` is the progress stored before load. */
-function landingGame({ save = null } = {}) {
+/** The game booted with a <body> whose children keep `inert`; `save` is the progress stored before load; `cognito`:
+ *  the sign-in library is there (so the landing shows ☁️ Sign in), with no session stored. */
+function landingGame({ save = null, cognito = false } = {}) {
   const ids = { landingoverlay: "div", landingmain: "div", landingauth: "div", landingStart: "button", landingSignin: "button",
     landingUser: "input", landingPass: "input", landingShow: "button", landingMsg: "div", landingLost: "div",
     landingBack: "button", landingDo: "button", compoverlay: "div", compchoices: "div",
@@ -46,6 +47,7 @@ function landingGame({ save = null } = {}) {
   const ours = new Set(children);
   const g = loadGame({ fresh: true, elements, setup: w => {
     if (save) w.localStorage.setItem("mg_progress", JSON.stringify(save));
+    if (cognito) w.AmazonCognitoIdentity = { CognitoUserPool: class { getCurrentUser() { return null; } } };
     // Every element the scripts make is one of these too, so the toast helpers.js makes keeps `inert`.
     Object.defineProperty(w.document, "createElement", { configurable: true, value: tag => el(tag) });
     const stub = w.document.body;
@@ -86,14 +88,24 @@ test("TUN-139: ▶ Start playing gives the page back, and the companion picker i
   assert.equal(t.g._landingInerted.length, 0, "nothing left on the books");
 });
 
-test("TUN-139: a refused landing sign-in keeps the page inert behind the landing; a good one gives it back", async () => {
-  const t = landingGame();
+test("TUN-139: with the sign-in service there, Sign in shows; empty boxes are refused on the landing, nothing sent, the page still inert", async () => {
+  const t = landingGame({ cognito: true });
+  assert.equal(t.elements.landingoverlay.style.display, "flex", "no session stored: the gate showed the landing");
+  assert.equal(t.elements.landingSignin.style.display, "", "☁️ Sign in to resume is shown");
+  let sent = 0; t.g.cogSignIn = async () => { sent++; throw new Error("nothing should be sent"); };
   t.elements.landingSignin.onclick();
-  await t.elements.landingDo.onclick();   // both boxes empty: refused before anything is sent
-  assert.notEqual(t.elements.landingMsg.textContent, "", "the refusal is on the landing");
+  assert.equal(t.elements.landingauth.style.display, "", "the form is open");
+  await t.elements.landingDo.onclick();   // both boxes empty
+  assert.equal(t.elements.landingMsg.textContent, "Type your garden name and the four secret words from your card.");
+  assert.equal(sent, 0, "refused before anything is sent");
+  assert.equal(t.elements.landingBack.disabled, false, "← Back works again");
   assert.equal(t.elements.landingoverlay.style.display, "flex", "the landing stays up");
   assert.equal(t.behind.sidetoggle.inert, true, "and ☰ still can't be reached: no Jukebox, no Studio underneath");
   assert.equal(inertBehind(t), allBehind(t));
+});
+
+test("TUN-139: a failed landing sign-in keeps the page inert behind the landing; a good one gives it back", async () => {
+  const t = landingGame();
   let answer = { ok: false, msg: "Those don't match." };
   t.g.signInWith = async () => answer;
   t.g.renderPkgs = () => {};
@@ -133,13 +145,19 @@ test("TUN-139: a card boot's first render opened waits, inert, under the landing
 
 test("TUN-139: the landing paints in front of every other overlay, and under the garden card and a raised toast", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  const z = sel => { const m = html.match(new RegExp("\\n\\s*" + sel.replace(/[.#]/g, "\\$&") + "\\{[^}]*?z-index:(\\d+)"));
-    assert.ok(m, `${sel} has a z-index`); return Number(m[1]); };
-  const landing = z("#landingoverlay"), overlay = z(".overlay");
+  const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+  // Every rule that sets a z-index: its selectors, and the number (whatever the spacing).
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, sel, body]) => {
+    const z = body.match(/z-index\s*:\s*(-?\d+)/); return z ? [{ sels: sel.split(",").map(x => x.trim()), z: Number(z[1]) }] : []; });
+  const zOf = sel => { const r = rules.filter(r => r.sels.includes(sel)); assert.equal(r.length, 1, `one z-index rule for ${sel}`); return r[0].z; };
+  const landing = zOf("#landingoverlay"), overlay = zOf(".overlay");
   assert.ok(landing > overlay, `the landing (${landing}) is in front of the other overlays (${overlay}), whatever their DOM order`);
-  assert.ok(landing < z("#cardoverlay"), "the garden card stays in front of it");
-  assert.ok(landing < z(".toast.above"), "and a toast raised above everything (TUN-135)");
-  // Every overlay but the landing and the card takes .overlay's z-index: none has a z-index of its own above it.
-  for (const m of html.matchAll(/\n\s*#(\w+overlay|questfinale)\{[^}]*?z-index:(\d+)/g))
-    if (!["landingoverlay", "cardoverlay"].includes(m[1])) assert.ok(Number(m[2]) < landing, `#${m[1]} stays behind the landing`);
+  assert.ok(landing < zOf("#cardoverlay"), "the garden card stays in front of it");
+  assert.ok(landing < zOf(".toast.above"), "and a toast raised above everything (TUN-135)");
+  // No rule anywhere raises another overlay to the landing's level or above.
+  const overlays = [...html.matchAll(/<div id="(\w+)" class="overlay"/g)].map(m => m[1]);
+  assert.ok(overlays.includes("congratsoverlay") && overlays.includes("landingoverlay"), "the overlays were found");
+  for (const id of overlays) if (!["landingoverlay", "cardoverlay"].includes(id))
+    for (const r of rules) if (r.sels.some(x => new RegExp("#" + id + "(?![\\w-])").test(x)))
+      assert.ok(r.z < landing, `#${id} (${r.sels.join(", ")}: ${r.z}) stays behind the landing`);
 });

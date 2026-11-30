@@ -43,9 +43,9 @@ Branch `ao/inert-landing/root` · PR #223
     Lost your card?) are the only ones in the tree. No page errors.
   - *Unfixed (`HEAD`'s `js/boot.js` served in its place, then restored):* with the landing up, the whole Studio
     is in the tree, ☰ first; Tab, Enter → ☰'s menu opens (`expanded=true`) with the landing still up.
-- **Not reached:** the Tab walk *inside* the sign-in form and past its last control, and a sign-in that fails
-  in a browser (it needs a network round trip to the sign-in service) — the owner's keyboard steps, and
-  `landing-modal.test.mjs`'s failed-sign-in test.
+- **Not reached:** the Tab walk *inside* the sign-in form and past its last control — the owner's keyboard
+  steps. (This first check also left out a refused sign-in, wrongly saying it needed the network: an empty-box
+  refusal needs none, and round 2's browser check below covers it.)
 
 ## PR review
 
@@ -102,3 +102,60 @@ Static review of `0792516...eac1f56`. I did not execute PR code or edit files. G
 **Mutations after the fixes (each caught):** the gate sets only `display:flex` (4 fail); `showLanding` without
 the modal (5 fail); the toast not exempt (2 fail); `hideLanding` without the modal (4 fail); no landing z-index
 (1 fails).
+(The z-index test of this round was a source scan that GPT's round 2 showed could be fooled; it was rewritten
+then — see round 2, finding 4.)
+
+### Round 2 (`gpt-6.2-astra`, `ask.sh`, on `e28592f`) — changes requested
+<details><summary>GPT's review, verbatim</summary>
+
+## Required changes
+
+1. **High — Resolve the landing sign-in before applying the account’s progress. I reject the TUN-154 deferral.** Start on intro level 0 and sign in to an account saved at level 4. If the cached account changes after `applyProgress()` and before `finish()`, the form reports failure, but level 4 is already active, its progress is in local storage, and its narration can already be playing. The existing race test supplies exactly that ordering. Making the controls inert cannot prevent those effects. TUN-154 records the defect, but the owner’s condition still applies to this PR. [js/cloud.js:230](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:230) · [tests/garden-card.test.mjs:1098](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/garden-card.test.mjs:1098)
+2. **High — Discard the guest’s Congratulations card when sign-in resumes a different level.** Boot with the PR’s companion-less `{level: 12, done: 12}` intro save, then use the now-visible Sign in button to resume an account on intro level 0. Boot has already opened Congratulations. The successful pull renders level 0, then `hideLanding()` makes the old card interactive. The player sees “You completed” over the account’s first level, and the card’s Studio button takes the *current* level’s song. This needs no second tab. I accept the narrow decline on changing what **Start playing** does after the landing closes. It does not cover carrying a guest reward across a successful account switch. [js/boot.js:138](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/boot.js:138) · [js/level-engine.js:225](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/level-engine.js:225) · [js/level-engine.js:232](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/level-engine.js:232)
+3. **Medium — Exercise a visible Sign in button and assert the actual empty-box refusal.** The revised fixture fixes round‑1 finding 3 for ☰ and Jukebox. Its sign-in test still boots without Cognito, so the game hides `landingSignin` and the test calls its `onclick` directly. It also accepts any nonempty status, including the `Signing in…` text set *before* validation. The test can pass if Sign in is permanently hidden or if empty submission leaves the child staring at `Signing in…`. The review record should also correct its claim that this browser refusal requires a network round trip. [tests/landing-modal.test.mjs:91](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/landing-modal.test.mjs:91) · [js/boot.js:117](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/boot.js:117) · [reviews/TUN-139-inert-landing.md:46](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/reviews/TUN-139-inert-landing.md:46)
+4. **Low — Verify the finale’s effective paint order.** Adding the valid rule `#congratsoverlay { z-index: 72; }` puts Congratulations back above the landing. The new test still passes because its selector scan requires `{` immediately after the ID and a digit immediately after `z-index:`. Put this exact restored-finale case on the browser checklist or check the effective styles in a browser. The review record currently credits the source scan with proving more than it does. [tests/landing-modal.test.mjs:143](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/landing-modal.test.mjs:143) · [reviews/TUN-139-inert-landing.md:93](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/reviews/TUN-139-inert-landing.md:93)
+
+The current **71** rule itself has the intended order. `Signing in…` is inside the landing. The raised TUN-135 toast remains visible at 95. Instrument and power cards can wait behind the form without blocking sign-in. The note tip belongs to the grid, and the map tip at 80 is shown by pointer movement on the map, which is inert while the landing is up. I found no landing action that needs either tip or the garden card. [index.html:408](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/index.html:408) · [js/boot.js:134](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/boot.js:134) · [js/home.js:315](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/home.js:315)
+
+## Missing tests
+
+1. Drive the real landing sign-in through the existing account-switch race with a different saved level and narration enabled. On refusal, assert the original active level and local save, zero loaded-level narration, and the landing still in front. Repeat with ownership retained and assert one successful resume.
+2. Boot the PR’s finale fixture and successfully sign in to an account on intro level 0. Assert that level 0 is active and the guest’s Congratulations card and its Studio action are gone.
+3. Boot with Cognito available and no cached session. Verify Sign in is visible, open the form, submit empty boxes, and assert the exact refusal and zero authentication calls. Keep the forward and backward native Tab walk on the owner’s checklist.
+4. In a browser, boot the finale fixture and verify that the pointer reaches both landing buttons. Raising Congratulations to 72 must fail that check.
+
+Static review of `eac1f56..e28592f`. I executed no PR code and edited no files.
+
+</details>
+
+**My answers:**
+1. **High, resolve the landing sign-in before applying progress; GPT rejects the TUN-154 deferral — still
+   declined here, the owner decides.** Between `signedInRun`'s last ownership check after its await and
+   `applyProgress()` nothing awaits, so the account can only change there inside one synchronous step; the
+   TUN-128 test fakes it by patching `applyProgress`. It predates this PR and is `js/cloud.js`'s sign-in
+   ordering. Two rounds in a row found a High, so this went to the owner as options (2026-11-30, 10:20).
+2. **High, a guest's boot Congratulations card survives a successful sign-in to another level — disputed,
+   the owner decides.** True for the hand-made save (no companion, an unfinished finale): my round-1 z-index
+   keeps that card under the landing, and a successful sign-in then uncovers it over the account's level.
+   Normal play can't make that save (the companion is only ever set; entering a finale counts it done at once;
+   `finaleQuiet` is set only on the way into the Studio, which is no package). Same report to the owner.
+3. **Medium, a visible Sign in and the exact empty-box refusal — agreed, fixed.** New test: the sign-in
+   library there with no session stored, so the gate shows the landing with ☁️ Sign in visible; the form
+   opens; empty boxes give exactly *"Type your garden name and the four secret words from your card."*, nothing
+   sent, ← Back enabled again, the page still inert. The record's "needs a network round trip" is corrected
+   (above). Browser, this worktree (`js/boot.js` and `index.html` byte-checked against the server): Tab, Tab,
+   Enter, then Tab ×3, Enter on the empty form — the refusal shows on the landing; only the form's six controls
+   are reachable before and after; no page errors.
+4. **Low, the z-index scan can be fooled — agreed, fixed.** The test now parses every CSS rule in `index.html`
+   (spacing, comments and grouped selectors allowed) and fails if any rule naming another overlay sets a
+   z-index at or above the landing's. **Not done: the browser check of the restored finale's paint order** —
+   staging it needs a hand-made save, and this browser can't write storage or run page code; it stays under
+   *Not verified*.
+
+**Missing tests:** (1) not added — finding 1, owner's decision; (2) not added — finding 2, owner's decision;
+(3) added (above), and the Tab walk stays on the owner's checklist; (4) not added — needs a hand-made save in a
+browser; the CSS test is the stand-in.
+
+**Mutations (each caught):** GPT's `#congratsoverlay { z-index: 72; }` (1 fails); a grouped
+`#moverlay, .x { z-index:80 }` (1 fails); ☁️ Sign in always hidden (1 fails); a refusal left as *Signing in…*
+(2 fail).
