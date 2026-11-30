@@ -388,11 +388,22 @@ test("a click or tap on the word Tempo hides the keyboard's number, with no new 
   shows(r.tip, r.tempo, "a right-button press activates nothing, so the keyboard's number stays");
 });
 
-test("a press on the label leaves a mouse's own hover or drag number alone", () => {
+test("a press on the label leaves a mouse's own hover or drag number alone", async () => {
   const t = game();
   t.fire("pointerdown", MOUSE);                              // a drag shows it at once
   t.fireLabel("pointerdown", { pointerType: "touch", button: 0, pointerId: 9 });
   shows(t.tip, t.tempo, "a finger on the word during a mouse drag does not end the drag's number");
+  // GPT's PR review of TUN-150, round 1, missing test: a hybrid device, the mouse resting on the slider.
+  const h = game();
+  h.fire("pointerenter", MOUSE);
+  await wait(h.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  shows(h.tip, h.tempo, "precondition: the resting mouse's number");
+  h.fireLabel("pointerdown", { pointerType: "touch", button: 0, pointerId: 9 }); h.fireLabel("touchstart", {});
+  shows(h.tip, h.tempo, "a finger tapping the word leaves the resting mouse's number");
+  await wait(h.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  shows(h.tip, h.tempo, "and it is still up once a pause has passed");
+  h.fire("pointerleave", MOUSE);
+  assert.strictEqual(h.tip.hidden, true, "until the mouse leaves");
 });
 
 // GPT's PR review, round 3, missing test 4: hide and restore the page mid-drag; capture lost with hover pending.
@@ -496,7 +507,18 @@ test("the settings row isolates the tip, so the open menu and the pinned band pa
   const between = body.slice(band + 1, row0);
   assert.strictEqual((between.match(/<div\b/g) || []).length, (between.match(/<\/div>/g) || []).length - 1,
     "every <div> opened inside the band, and the band itself, is closed before the settings row opens");
-  assert.ok(body.indexOf('<div id="sidetools"') < band, "the menu sits outside the band and the row");
+  const menu = body.indexOf('<div id="sidetools"');
+  assert.ok(menu >= 0 && menu < band, "the menu sits outside the band and the row");
+  // The tip is held only while Tempo is inside the isolated row (GPT's PR review of TUN-150, round 1, Low 2).
+  let depth = 0, end = -1;
+  for (const m of body.slice(row0).matchAll(/<div\b|<\/div>/g)) {
+    depth += m[0] === "</div>" ? -1 : 1;
+    if (depth === 0) { end = row0 + m.index; break; }
+  }
+  const ctl = body.indexOf('<div class="ctl" id="tempoCtl">'), tipAt = body.indexOf('<span id="tempoTip"');
+  assert.ok(end > row0, "the settings row closes");
+  assert.ok(ctl > row0 && ctl < end, "the Tempo control is inside the settings row");
+  assert.ok(tipAt > ctl && tipAt < end, "and so is its number");
   assert.doesNotMatch(rule("#tempoTip"), /opacity/, "the tip stays at full strength");
 });
 
