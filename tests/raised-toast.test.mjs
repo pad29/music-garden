@@ -401,3 +401,32 @@ test("TUN-138 review: a cloud ▶ Load's 'resting' line, held behind a raised to
     assert.equal(seen(), recovers ? null : RESTING, recovers ? "dropped" : "shown, not raised");
   }
 });
+
+// GPT's round 4 (Low, test only): "Couldn't load that song." is about the request, not the cloud's state, so it
+// carries no check — pinned through the real ▶ Load and the real cloudSongGet meeting the API's own 404. A check
+// added here (as on the "resting" lines) would drop it: the 404 tells cloudCall the cloud is awake.
+test("TUN-138 review: a cloud ▶ Load the API says is gone, held behind a raised toast, still says so", async () => {
+  const g = loadGame({ fresh: true, elements: { moverlay: { style: { display: "flex" } } }, setup: w => {
+    w.fetch = async url => ({ ok: false, status: 404, json: async () => ({ error: "not found" }), url: String(url) }); } });
+  const { toast, clock, seen } = loadHelpers();
+  g.toast = toast;
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann", signOut() {},
+    getSession: cb => cb(null, { isValid: () => true, getIdToken: () => ({ payload: { "cognito:username": "ann" }, getJwtToken: () => "t" }) }) }) };
+  g.cloudSongList = async () => [{ id: "c1", title: "Cloud tune" }];
+  const rows = []; g.mkBtn = (label, fn) => { rows.push({ label, fn }); return {}; };
+  await g.openMelodies();
+  const FULL = g.SHARE_REFUSED.full;
+  g.toast(FULL, true);                                  // 0 ms: a Share's failure, raised
+  clock.advance(200);
+  await rows.filter(r => r.label === "▶ Load").at(-1).fn();   // 200 ms: the API answers 404 {"error":"not found"}
+  assert.equal(g.cloudResting, false, "the API answered: the cloud is awake");
+  assert.equal(seen(), "↑" + FULL);
+  clock.advance(2399);
+  assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+  clock.advance(1);
+  assert.equal(seen(), "⚠️ Couldn't load that song.", "at 2,600 ms the Load's line, not raised");
+  clock.advance(2599);
+  assert.equal(seen(), "⚠️ Couldn't load that song.");
+  clock.advance(1);
+  assert.equal(seen(), null, "cleared at 5,200 ms");
+});

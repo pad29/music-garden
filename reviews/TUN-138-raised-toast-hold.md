@@ -157,3 +157,46 @@ drop (1), no re-entrancy guard (3), upload never settles (4), "Saving…" always
 
 **Re-review: none.** This is round 3 of 4; it found one Medium and Lows, no High. Under the coordinator's terms
 for this round, the quick ones are fixed and the work goes to READY. A fourth round is the owner's call.
+
+### Round 4, the last of 4 (`gpt-6.2-astra`, `ask.sh`, on `55e0be9`) — changes requested; its Medium is OPEN, awaiting the owner (D7)
+
+Run at the coordinator's decision (2026-11-30): round 3's fixes changed two callers and the helper. Its terms: no behaviour patch after this round, whatever it found.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Changes requested** on `55e0be953ce542acdffde6a819db1e8d2287709b`. All 46 focused tests passed. I reproduced one remaining behavior issue in memory using the real Jukebox handlers, cloud response handling, and toast helper. I found no defect in the `toastSeq` guard. No files were edited.
+
+### Behavior finding
+
+**Medium — An unrelated progress save can revive a resolved Delete warning or suppress feedback for a failed action.** Both Jukebox predicates check the shared `cloudResting` flag at expiry. A background `PUT /progress` updates that same flag, independently of what happened to the song. [Delete handler](js/save-share.js:262) · [Load handler](js/save-share.js:260) · [Progress save](js/cloud.js:128)
+
+- **Resolved Delete.** Share returned `409` at 0 ms. Delete returned `503` at 200 ms, then its retry returned `204` at 1,000 ms and the refreshed list was empty. A progress save returned `503` at 1,200 ms. The Share failure stayed raised through 2,599 ms. At 2,600 ms, the old Delete instruction appeared on the ordinary layer and told the player to try again after the song was already gone.
+- **Unresolved Delete or Load.** With the same Share and initial `503`, I skipped the retry and let the progress save return `200`. At 2,600 ms the toast disappeared. I reproduced this with both row buttons. The song action had still failed, and the player received no feedback about it.
+
+A successful retry for the same song should retire its held warning permanently. If only an unrelated call succeeds, the player should still get factual feedback that their Load or Delete failed, without a stale claim about the cloud’s current state.
+
+### Missing tests
+
+1. **Medium — Exercise both progress-save sequences above.** Drive the row handlers and `cloudPush` with controlled responses. Assert the Share failure is raised at 2,599 ms. At 2,600 ms, expect no Delete warning after the confirmed deletion, and an ordinary action-failure message when the Load or Delete was never retried. The current Load recovery test assigns `cloudResting = false` directly. [Delete tests](tests/raised-toast.test.mjs:368) · [Load test](tests/raised-toast.test.mjs:391)
+2. **Low, test only — Pin the unconditional missing-song branch through the real Load button.** Raise a Share failure at 0 ms, then have Load return the API’s `404 {"error":"not found"}` at 200 ms. Assert the Share failure is raised at 2,599 ms, “⚠️ Couldn't load that song.” appears on the ordinary layer at 2,600 ms, and it clears at 5,200 ms. The current head handles this correctly. An in-memory mutation that incorrectly added `()=>cloudResting` to this branch still passed all 46 focused tests. [Missing-song branch](js/save-share.js:259) · [Existing immediate-call assertion](tests/cloud-resting.test.mjs:124)
+
+</details>
+
+My answers:
+
+1. **Medium, the cloud-row "resting" checks read the shared `cloudResting` flag — OPEN, awaiting the owner's
+   decision (D7, Review 2, 2026-11-30).** I agree it is real: a background progress save changes that flag
+   whatever happened to the song, so the check can revive a warning for a song already deleted, or drop the only
+   word that a Load or Delete failed. No behaviour was changed after this round. The options put to the owner:
+   - **A (my recommendation):** merge as it is; this finding goes to TUN-156, fixed there per action — a later
+     success on the same song retires its warning; otherwise a factual "couldn't load / delete that song" line.
+   - **B:** that per-action fix in this PR, landing after the last GPT round, so unreviewed by GPT.
+   - **C:** make the two cloud-row lines unconditional again (round 3's stale "try again later" after a
+     successful retry returns, but no failure goes unsaid).
+   - **D:** revisit option 1 (hold): each round found another line that can go stale while it waits; option 2
+     (drop) has no staleness but loses the line.
+2. **Missing test, both progress-save sequences (Medium) — open with finding 1:** it tests the fix the owner picks.
+3. **Missing test, the unconditional "⚠️ Couldn't load that song." through the real ▶ Load (Low, test only) —
+   added:** the real `cloudSongGet` meets the API's `404 {"error":"not found"}` behind a raised Share failure:
+   raised at 2,599 ms, the line on the ordinary layer at 2,600 ms, cleared at 5,200 ms. GPT's mutant (adding
+   `()=>cloudResting` to that branch) now fails it.
