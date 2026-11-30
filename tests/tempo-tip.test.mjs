@@ -369,6 +369,32 @@ test("a tap or click on the word Tempo never shows the keyboard's number; a key 
   }
 });
 
+// TUN-150 (GPT's PR review of TUN-148, round 4, Medium 1): a slider that keeps its focus through the label's
+// activation sends no focus or blur, so the press itself must hide the keyboard's number.
+test("a click or tap on the word Tempo hides the keyboard's number, with no new focus; the next arrow brings it back", () => {
+  for (const [press, ev] of [["pointerdown", MOUSE], ["pointerdown", FINGER], ["touchstart", {}]]) {
+    const why = press + " (" + (ev.pointerType || "Touch Events") + ")";
+    const t = game();
+    keyboardOn(t);                                           // Tab: the number is up
+    t.fireLabel(press, ev);                                  // the slider keeps focus: no focus, no blur follows
+    assert.strictEqual(t.tip.hidden, true, why + " on the label hides the keyboard's number");
+    t.fireWin("keydown", { key: "ArrowRight" }); t.tempo.value = 109; t.fire("keydown", { key: "ArrowRight" });
+    shows(t.tip, t.tempo, why + ": the next arrow brings it back, reading the new value");
+    assert.strictEqual(t.tip.textContent, "109");
+  }
+  const r = game();
+  keyboardOn(r);
+  r.fireLabel("pointerdown", { pointerType: "mouse", button: 2, pointerId: 1 });
+  shows(r.tip, r.tempo, "a right-button press activates nothing, so the keyboard's number stays");
+});
+
+test("a press on the label leaves a mouse's own hover or drag number alone", () => {
+  const t = game();
+  t.fire("pointerdown", MOUSE);                              // a drag shows it at once
+  t.fireLabel("pointerdown", { pointerType: "touch", button: 0, pointerId: 9 });
+  shows(t.tip, t.tempo, "a finger on the word during a mouse drag does not end the drag's number");
+});
+
 // GPT's PR review, round 3, missing test 4: hide and restore the page mid-drag; capture lost with hover pending.
 test("a page hidden and shown again mid-drag stays clear; a capture lost with a hover pending follows the pointer", async () => {
   let hidden = false;
@@ -395,7 +421,7 @@ test("a page hidden and shown again mid-drag stays clear; a capture lost with a 
 // GPT's PR review, round 3, Low 4: the tip is not dimmed by the row it sits in.
 test("the tip paints at the note tip's strength: the row's dimming is on each control, not on the row or Tempo's box", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /\.settings\{ margin-top:-2px; \}/, "the row itself is not dimmed");
+  assert.match(html, /\.settings\{ margin-top:-2px; isolation:isolate; \}/, "the row itself is not dimmed");
   assert.match(html, /label\.ctl, #tempoCtl\{ display:flex; align-items:center; gap:6px; font-size:\.85rem; \}/, "nor the Tempo control");
   assert.match(html, /\.settings > label\.ctl, #tempoCtl > label, #tempoBox > input\{ opacity:\.874; \}/,
     "the other controls and Tempo's word and slider keep their old .95 × .92");
@@ -445,6 +471,33 @@ test("the tip paints under every toast, card and overlay", () => {
   };
   const tip = z("#tempoTip");
   for (const sel of [".confetti", ".toast", ".overlay", "#cardoverlay"]) assert.ok(tip < z(sel), "under " + sel);
+});
+
+// TUN-150 (GPT's PR review of TUN-148, round 4, Low 2): with the row's opacity gone (round 3), nothing held the
+// tip's z-index:50 inside the row, so it painted over the open ☰ menu (40) and the phones' pinned band (30).
+test("the settings row isolates the tip, so the open menu and the pinned band paint over it", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const rule = sel => {
+    const m = html.match(new RegExp("(?:^|[\\s}])" + sel.replace(/[.#]/g, "\\$&") + "\\{([^}]*)\\}", "m"));
+    assert.ok(m, sel + " has a rule"); return m[1];
+  };
+  const row = rule(".settings");
+  assert.match(row, /isolation:isolate/, "the row is a stacking context of its own");
+  assert.doesNotMatch(row, /opacity|z-index|position/, "at layer 0, undimmed: no opacity, z-index or position");
+  // An isolated, unpositioned row paints as z-index 0 among its siblings, under any positive z-index.
+  for (const sel of ["#topband", "#sidetools", "#sidetoggle"]) {
+    const z = +(rule(sel).match(/z-index:(\d+)/) || [])[1];
+    assert.ok(z > 0, sel + " has a positive z-index, so it paints over the row");
+  }
+  // …and the row is their sibling, not their child: the band closes before the row opens, and the menu is apart.
+  const body = html.slice(html.indexOf("<body"));
+  const band = body.indexOf('<div id="topband">'), row0 = body.indexOf('<div class="controls settings">');
+  assert.ok(band > 0 && row0 > band, "the band comes first");
+  const between = body.slice(band + 1, row0);
+  assert.strictEqual((between.match(/<div\b/g) || []).length, (between.match(/<\/div>/g) || []).length - 1,
+    "every <div> opened inside the band, and the band itself, is closed before the settings row opens");
+  assert.ok(body.indexOf('<div id="sidetools"') < band, "the menu sits outside the band and the row");
+  assert.doesNotMatch(rule("#tempoTip"), /opacity/, "the tip stays at full strength");
 });
 
 // GPT's PR review, round 1, Medium 6: a focus or a press during loading must not reach the tip's handlers.
