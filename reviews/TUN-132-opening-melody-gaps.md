@@ -492,9 +492,11 @@ Changes requested at a087a28
 - **D12, 2026-11-30, 12:34 PM (relayed by the coordinator):** "D12: agree with (a)". Keep the simple rule: a ▶ Play
   press while Space holds Listen cancels the opening; a Play press dragged off loses it, as on `main` (TUN-155's
   family). The round-2 pointer carry is not coming back.
-- **D13 (round 4 not clean), pending at 1:05 PM:** (A) one small change, not reviewed by GPT: the `!playing` guard GPT
-  verified in memory, plus GPT's Stop test and the three missing tests; (B) merge a087a28 as it is, with the rest to
-  Backlog; (C) hold. Option A is prepared locally (below) and is not pushed until the owner chooses it.
+- **D13 (round 4 not clean).** The options were: (A) one small change, the `!playing` guard GPT verified in memory,
+  plus GPT's Stop test and the three missing tests; (B) merge a087a28 as it is, with the rest to Backlog; (C) hold.
+  **The owner, 2026-11-30, 1:18 PM (relayed by the coordinator): "A plus 5th GPT round".** Option A (below) is pushed,
+  and GPT reviews it in a fifth round, beyond the cap of four, as the owner allowed. Nothing is patched after round 5,
+  whatever it finds: its result goes to the owner at 3:30 PM.
 
 ### Option A, prepared (not reviewed by GPT; the cap of four rounds is reached)
 
