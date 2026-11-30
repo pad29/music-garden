@@ -410,6 +410,10 @@
   .toast.above{ z-index:95; }   /* over everything: the overlays (70), a map tip (80), the garden card (90) — TUN-135 */
   .toast.show{ opacity:1; transform:translate(-50%,0); }
   .overlay{ position:fixed; inset:0; background:rgba(62,58,57,.42); display:flex; align-items:center; justify-content:center; z-index:70;}
+  /* The landing is in front of every other overlay while it is up (TUN-139): the page behind it is inert, and a card
+     that boot's first render opened waits under it, live again once the landing goes. Still under the garden card (90)
+     and a toast raised above everything (95). */
+  #landingoverlay{ z-index:71;}
   .mpanel{ width:340px; max-width:90vw; max-height:75vh; overflow:auto;}
   .mrow{ display:flex; align-items:center; gap:6px; padding:7px 0; border-bottom:1px solid rgba(62,58,57,.10);}
   .mname{ flex:1; font-size:.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
