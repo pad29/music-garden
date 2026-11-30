@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { loadGame } from "./harness.mjs";
 
 const SRC = readFileSync(new URL("../js/helpers.js", import.meta.url), "utf8");
 
@@ -58,6 +59,12 @@ function loadHelpers() {
   return { toast: ctx.__toast, el, clock, seen };
 }
 
+// A song too big for a #s= link (as tests/cloud-resting.test.mjs builds one).
+const BIG = () => ({ v: 3, meta: { title: "Hi", created: 1, updated: 1 }, palette: "pentatonic",
+  time: { cols: 16, tempo: 108, groove: 0 },
+  tracks: [{ kind: "melody", voice: "musicbox", notes: Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 })) },
+    { kind: "drums", hits: [] }] });
+
 const REFUSAL = "☁️ Still signing in. Try again in a moment.";
 
 test("TUN-138: an ordinary toast fired during a raised one waits, then shows on its usual layer for its own 2.6 s", () => {
@@ -103,7 +110,10 @@ test("TUN-138: of several ordinary toasts held behind a raised one, only the lat
   assert.equal(seen(), null, "and nothing after it: the earlier ones were replaced, not queued");
 });
 
-test("TUN-138: a raised toast over a raised one restarts its time; a held message waits for the last one", () => {
+// GPT's PR review, round 1 (Medium): a held message is only delayed, never kept past a later toast — a raised
+// one arriving after it replaces it, as it would have replaced it on screen before. Otherwise a retried Share's
+// "Saving to the cloud…" came back after its own failure had shown.
+test("TUN-138: a raised toast over a raised one restarts its time and drops the message held before it", () => {
   const { toast, clock, seen } = loadHelpers();
   toast(REFUSAL, true);
   toast("held");
@@ -113,7 +123,47 @@ test("TUN-138: a raised toast over a raised one restarts its time; a held messag
   clock.advance(2599);
   assert.equal(seen(), "↑raised again", "for its own full 2.6 s");
   clock.advance(1);
-  assert.equal(seen(), "held", "then the held message, not raised");
+  assert.equal(seen(), null, "then the toast fades: the earlier held message was replaced, not shown late");
+  assert.equal(clock.pending(), 0);
+});
+
+test("TUN-138: a message held after the second raised toast is still shown when that one ends", () => {
+  const { toast, clock, seen } = loadHelpers();
+  toast(REFUSAL, true);
+  toast("dropped");
+  clock.advance(1000);
+  toast("raised again", true);
+  toast("kept");
+  clock.advance(2600);
+  assert.equal(seen(), "kept", "the latest message, held after the latest raised one");
+  clock.advance(2600);
+  assert.equal(seen(), null);
+});
+
+// GPT's round-1 scenario, through the real Share: a big song, signed in, the cloud full both times, the retry
+// pressed 200 ms after the first failure while it still shows. The real toast and a fake clock replace the
+// harness's swallowing toast; the game's own shareSong makes the calls.
+test("TUN-138 review: a retried Share that fails again doesn't show 'Saving to the cloud…' after its failure", async () => {
+  const g = loadGame({ fresh: true });
+  const { toast, clock, seen } = loadHelpers();
+  g.toast = toast;
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann" }) };
+  const asked = [];
+  g.cloudSongCreate = async () => { asked.push(clock.now); return "full"; };
+  const FULL = g.SHARE_REFUSED.full;
+  assert.ok(g.encodeSong(BIG()).length > g.SHARE_MAX, "too big for a link, so it goes to the cloud");
+  await g.shareSong(BIG());
+  assert.equal(seen(), "↑" + FULL, "the first Share's failure, raised");
+  clock.advance(200);
+  await g.shareSong(BIG());
+  assert.deepEqual(asked, [0, 200], "two requests, both answered");
+  assert.equal(seen(), "↑" + FULL, "the retry's failure, raised");
+  clock.advance(2599);
+  assert.equal(seen(), "↑" + FULL, "for its whole 2.6 s from the retry's answer");
+  clock.advance(1);
+  assert.equal(seen(), null, "then nothing: the retry's 'Saving to the cloud…' isn't shown after both requests ended");
+  clock.advance(5200);
+  assert.equal(seen(), null);
 });
 
 test("TUN-138: a raised toast still replaces an ordinary one at once, as before", () => {

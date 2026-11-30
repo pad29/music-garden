@@ -10,9 +10,11 @@ let toastT, toastRaised=false, toastHeld=null;
 const toastEl=document.createElement("div"); toastEl.className="toast"; document.body.appendChild(toastEl);
 // above: over the overlays too (.toast.above), for a word about the card the player is looking at (TUN-135).
 // While a raised toast shows, an ordinary one waits (the latest only) and is shown, not raised, when the
-// raised one's time is up — so it can't wipe the raised word before the player reads it (TUN-138).
+// raised one's time is up — so it can't wipe the raised word before the player reads it (TUN-138). Waiting
+// only delays it: a later toast still replaces it, so a second raised one drops it (a retried Share's
+// "Saving…" must not show after its own failure has).
 function toast(msg, above){ if(toastRaised && above!==true){ toastHeld={msg}; return; }
-  toastEl.textContent=msg; toastEl.classList.toggle("above", above===true); toastEl.classList.add("show");
+  toastHeld=null; toastEl.textContent=msg; toastEl.classList.toggle("above", above===true); toastEl.classList.add("show");
   toastRaised=above===true; clearTimeout(toastT); toastT=setTimeout(toastEnd,2600); }
 function toastEnd(){ const held=toastHeld; toastHeld=null; toastRaised=false;
   if(held) toast(held.msg); else toastEl.classList.remove("show"); }
