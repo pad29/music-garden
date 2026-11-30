@@ -305,3 +305,44 @@ timers (declined, filed).
 - 433/433 across the related suites. Not reachable by hand: a sign-in replaced or switched at the last instant
   (it needs two sign-ins or another tab inside one step) and the hand-made finale save — the tests above cover
   them. A successful sign-in can only be tried on production.
+
+### Round 3 (`gpt-6.2-astra`, `ask.sh`, on `9da47b0`) — changes requested; stopped for the owner
+<details><summary>GPT's review, verbatim</summary>
+
+## Required changes
+
+1. **High — A superseded form can overwrite the account it never resumed.** Use the PR’s held-result ordering. The device is on level 0, A’s GET returns level 4, and B starts signing in before A consumes the result. At that point `cloudSync` is already `"ready"` and `onSignedIn()` has cleared `_syncRunOut`. B therefore leaves A’s writer active. If B’s credentials are refused while A remains cached, A reports *replaced* and level 0 stays active. The next ordinary device save can PUT level 0 over A’s level 4. Keep a prepared form load in flight and unwritable until the form accepts it. The new test lets B succeed before releasing A, which hides this failure. [js/cloud.js:196](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:196) · [js/cloud.js:226](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:226) · [js/cloud.js:328](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:328) · [tests/landing-modal.test.mjs:224](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/landing-modal.test.mjs:224)
+
+2. **High — A refused landing sign-in can still store, render, and narrate the load. I reject the TUN-159 deferral for fields needed to restore the game.** Start with the guest finale card up. Return a historical Question & Answer level 6/9 save with read-aloud enabled and `metRegions: {}`. The GET serves historical rows as stored. The client accepts this one, discards the guest card, writes `mg_progress`, renders the account’s stage, requests its story, and schedules its opening. Then `greetRegionFriend()` calls `.includes()` on the object and throws. `signInWith()` returns failure and the landing stays up over the account’s level. The previously reported fractional intro level also still poisons the local save. Moving the success message after the draw fixes neither failure. Restoration-critical fields must be checked before the first live change. [backend/src/progress-api.mjs:25](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/backend/src/progress-api.mjs:25) · [js/cloud.js:242](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:242) · [js/level-engine.js:125](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/level-engine.js:125) · [js/level-engine.js:322](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/level-engine.js:322) · [js/cloud.js:345](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:345)
+
+3. **High — Home puts back a retry form and then clears its passphrase as a success.** Submit Home’s form with a valid level-4 GET. Let the final `renderAuth("loaded from cloud")` be the first read to see another account, exactly as the existing TUN-128 test does for a 503. `finish()` drops sync, reattaches the submitting form, and returns `NO`. The new load callback ignores that result and returns `true`. Home consequently clears the passphrase and leaves the mounted form saying `Signing in…`, with sync off and level 4 already applied. Preserve one consistent outcome across the ownership decision, the draw, and the submit handler. Simply propagating `NO` after applying would reopen the round-2 defect. [js/cloud.js:215](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:215) · [js/cloud.js:242](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:242) · [js/cloud.js:372](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:372) · [tests/garden-card.test.mjs:996](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/garden-card.test.mjs:996)
+
+4. **Medium — Sign-ins without a prepared load skip the final account check.** Boot the guest finale, return a 503, and sign out in another tab after `onSignedIn()` resolves but before `signInWith()` consumes its result. No newer submission has started in this tab, so `replaced()` is false. The bare `signedIn:true` goes straight to `discardCongrats()`. The landing closes and the guest loses the card even though the cached session is gone. An unreadable body or a completed empty-account seed takes the same path. Check ownership at the form’s decision for these outcomes too. [js/cloud.js:225](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:225) · [js/cloud.js:250](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:250) · [js/cloud.js:343](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/js/cloud.js:343)
+
+## Missing tests
+
+1. Hold A’s valid level-4 result, submit B’s real Home form, and refuse B’s credentials while A remains cached. Release A, make an ordinary settings save, and advance past the push debounce. Assert zero PUTs to A, sync off, and the device garden intact. In the B-succeeds variant, compare the exact stored device save before B proceeds and B’s entire first PUT body with `cloudCopy(device)`. The current assertions would accept `{}` as B’s payload. [tests/landing-modal.test.mjs:221](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/landing-modal.test.mjs:221)
+2. Drive the fractional-level and malformed-`metRegions` rows through the real form. Assert the failed-load outcome, unchanged device save, level and settings, zero account narration and opening notes after timers fire, and no PUT on a later save. Assert the guest card separately according to whether the form counted the authentication.
+3. Repeat the existing Home final-redraw loss test with a **200 and valid progress**. Check the mounted form’s identity, both values, message, enabled controls, sync state, and active level. A restored form with an empty password and `Signing in…` must fail. [tests/garden-card.test.mjs:999](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/garden-card.test.mjs:999)
+4. Hold each no-load result after the real sync function returns, then clear the cached session before delivery. Assert that the landing retains its words, the guest finale stays up and inert, and sync ends. For the corresponding owned results, assert zero PUTs for 503 and unreadable data, and exactly one seed PUT for `null`.
+5. On the late-replacement path, use a stage with an opening and advance the audio timer past 350 ms. Assert zero booked notes for A independently of the narration count. The existing slow successful landing test already checks one complete opening on a running clock. [tests/landing-modal.test.mjs:230](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/landing-modal.test.mjs:230) · [tests/opening-melody.test.mjs:654](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-77/tests/opening-melody.test.mjs:654)
+
+Boot still applies its pull inside its run. The garden card still consumes `{signedIn, saved}` on its upload path. The form applies inside the `authBusy` window used by PR #228 at local head `50c6811`. I accept the TUN-158 deferrals for boot’s stale map and previously scheduled rewards, and the existing **Start playing** decision.
+
+Static review of `e77c01d...9da47b0`. I executed no PR code or tests and edited no files.
+
+</details>
+
+**Not patched:** a High again after the change of approach, so by the day's rule this goes to the owner with no
+further patching (2026-11-30, 11:45). My assessment, sent with options (a) READY as is, (b) harden findings 1, 3
+and 4 here and run round 4 as the last [recommended], (c) also validate restore-critical fields here (TUN-159),
+(d) revert the widening:
+1. **High, a superseded form leaves its run's writer on — agreed it is a real inconsistency** this PR's deferral
+   introduced (an unapplied load leaves `cloudOn` set); the window it needs (between `onSignedIn` returning and
+   `signInWith` continuing) is microtasks only, so a newer sign-in can't start there in a browser — but the fix
+   is small: drop the run's sync whenever its prepared load isn't applied.
+2. **High, malformed historic rows — still the TUN-159 decline**; GPT rejects it. It predates this PR; fixing it
+   is the load's validation of every restore-critical field.
+3. **High, Home's final redraw loss after the apply — agreed, small**; needs one consistent outcome across the
+   decision, the draw and the form. Same microtask-only window.
+4. **Medium, no-load outcomes skip the final ownership check — agreed, small.**
