@@ -7,6 +7,13 @@ Branch `ao/inert-landing/root` · PR #223
    inert while it is up, as the garden card does. No ☰, no Jukebox.** The landing form must stay fully usable
    by keyboard; what the tests can't reach goes on the owner's checklist as keyboard steps. The owner, relayed
    by the orchestrator, 2026-11-30.
+2. *GPT's round-2 Highs: (a) keep the mechanism and dispute them, (b) widen this change to fix both here, or
+   (c) revert round 1's z-index* — **(b): fix both here.** (1) The sign-in ordering in `js/cloud.js`, so that a
+   landing sign-in rejected at the last instant cannot already have switched the level or started its story
+   underneath; (2) a guest's Congratulations card is discarded on sign-in, so it cannot come alive over the
+   signed-in account's first level. Decision 1 stands: nothing behind the landing can be reached. A change of
+   approach, so a design and GPT's design review first. TUN-154 is done here. The owner (D6), relayed by the
+   orchestrator, 2026-11-30, 11:20 AM.
 
 ## Plan (Claude)
 - **The bug:** the landing screen (`#landingoverlay`, z 70) covers the page to the pointer, but ☰
@@ -159,3 +166,142 @@ browser; the CSS test is the stand-in.
 **Mutations (each caught):** GPT's `#congratsoverlay { z-index: 72; }` (1 fails); a grouped
 `#moverlay, .x { z-index:80 }` (1 fails); ☁️ Sign in always hidden (1 fails); a refusal left as *Signing in…*
 (2 fail).
+
+## Design, widened scope (Claude) — owner's decision 2
+
+**1. Decide a pull's sign-in before applying it (`signedInRun`, `js/cloud.js`).** Today the pull branch stores
+the pulled progress (`Store.set`), applies it (`applyProgress()`: settings, `restoreLastPackage`, `renderLevel`
+— which may read the level's story aloud — and `renderQuestHome`), may call `enterPlay()`, and only then calls
+`finish()`, which decides the outcome: `owns()` (this run still holds the tab, and the shared session still
+names its account), then the panel redraw `renderAuth(status)`, which itself ends the run (`dropSync`) if it
+finds the account lost. So a sign-in that `finish()` rejects has already changed the level, the save and
+possibly started narration. New order, all in the same synchronous step after the pull's `await`:
+`const out=finish("loaded from cloud",{signedIn:true,saved:true}); if(!out.signedIn) return out;` and only then
+`keepLocalName` → `Store.set` → `narrateReady` → `applyProgress()` → `enterPlay()` as today, returning `out`. A
+rejected sign-in now leaves the game, its save and its sound exactly as they were; a counted one resumes the
+level once, as today. `renderAuth(status)` drawing before the apply is safe: it reads the sync state
+(`cloudSync`, `cloudResting`, the account), not `progress`. An account change *after* the outcome is decided is
+any later change: TUN-128's checks at every later write still refuse it. Covers Home's form, the landing's and
+boot's resume (all pull through here); the garden card pushes (`uploadLocal`) and applies nothing.
+
+**2. A card the replaced progress raised is discarded when a pull is applied (`applyProgress`, `js/cloud.js`,
+its only caller is the pull above).** Before re-rendering, close the reward cards — the Congratulations card
+(`congratsoverlay`) and the power card (`powoverlay`) — and drop what they would release on closing
+(`pendingEvolve`, `pendingFamous`; `pendingReveal` is already dropped by `renderLevel`), without their close
+handlers' side effects (no Home, no Studio, no evolve). If the account's own level is a finale not yet counted
+done, `renderLevel` raises that account's own card afresh — correct. With the landing (z 71, the page inert)
+and a guest's boot card under it: the sign-in discards the guest's card, then `hideLanding()` uncovers only
+the account's level (or its own card).
+
+**Tests (`tests/landing-modal.test.mjs`, and the TUN-128 race test in `tests/garden-card.test.mjs`).**
+- A landing sign-in whose account changes at the last instant — between the accepted pull and the outcome
+  (`loadableProgress` wrapped to switch the account), and inside the outcome's own redraw (`renderAuth`
+  wrapped to switch it first) — is no sign-in, and leaves the active level, the stored progress, the settings
+  and `narrate` calls exactly as before, the landing up and the page inert.
+- The same sign-in with ownership kept resumes the pulled level once (one `narrate` of its story, when
+  read-aloud is on), the landing goes, the page is given back.
+- The finale fixture (no companion, an unfinished finale), then a successful landing sign-in to an account on
+  intro level 0: the Congratulations card is gone (display none, its Studio button unreachable), level 0 active.
+  And an account whose own save is an unfinished finale gets its own card.
+- The TUN-128 round-3 test (`garden-card.test.mjs`) patches `applyProgress` to switch the account *after* the
+  apply. Under the new order that switch comes after a counted sign-in, so the test moves its switch to the
+  last instant before the outcome (as above) and keeps its assertions — no sign-in, the form and its words
+  intact — and adds that nothing was applied.
+
+**Alternatives considered.** Snapshotting the game and rolling back on rejection (heavier, and narration can't
+be un-said). Re-checking `owns()` after the apply and undoing (same). Deferring the boot render of a finale
+until after the landing (round 1's suggestion; `js/level-engine.js`, another worker's area today, and it would
+not cover a card raised before a Home sign-in). Discarding *every* overlay the old progress raised, the
+instrument card included (an instrument discovery belongs to the region, and the account's render re-raises its
+own; left as a question for the review).
+
+**Risks.** The panel text is drawn before `renderLevel` (one synchronous step; nothing paints between).
+`finish()` returning success before the apply means an exception inside `applyProgress` would leave a counted
+sign-in with a half-applied game — the same as today, where it would have thrown before `finish()`.
+
+## Design review (`gpt-6.2-astra`, `ask.sh`, on `9a0068d`) — changes requested
+<details><summary>GPT's design review, verbatim</summary>
+
+**Changes requested.** Moving `finish()` before `applyProgress()` fixes the two rejection points inside `finish()`. It leaves a later rejection in the real sign-in path, after the account’s level has been stored, rendered, and narrated.
+
+## Findings
+
+1. **High — `signInWith()` can still reject after the proposed commit.** Let A’s landing sign-in load level 4. Hold delivery of `onSignedIn()`’s result, then begin B’s Home sign-in. A resumes, sees `replaced()`, reports failure, and leaves the landing up. Under the proposed order, A has already written level 4 and started its story. The suite already models this exact result-delivery ordering, but its GET returns `null`, so it cannot catch an unwanted level transition. Carry the prepared pull to the continuation that makes the final submission-order decision. Check the submission, run, and cached account there, then apply synchronously while `authBusy` still covers the form’s draw. Keep boot’s run registered until its result is consumed. Preserve the existing rule that a superseded form reports replacement. [js/cloud.js:192](./js/cloud.js#L192) · [js/cloud.js:324](./js/cloud.js#L324) · [tests/garden-card.test.mjs:1058](./tests/garden-card.test.mjs#L1058)
+
+2. **High — An apply error leaves Home saying “loaded from cloud” and destroys the retry form.** A historical GET can return `packages.intro.level: 0.5`. The server returns old rows as stored, `loadableProgress()` accepts that object, and `setPlayScope()` preserves the fraction. Rendering then indexes a nonexistent stage. With the proposed order, `finish()` has already detached Home’s form and drawn success, and `Store.set` has already persisted the bad level. `signInWith()` catches the error and the Home handler writes the failure into the detached form. The landing handler instead keeps the landing over partially applied progress. This is observably worse than the design’s “same as today” assessment. Validate or normalize the fields needed for restoration before touching the live game or store. Route an unusable row through the existing TUN-106 failed-load outcome, with writes disabled. Publish “loaded” only once the load has actually succeeded. [backend/src/progress-api.mjs:25](./backend/src/progress-api.mjs#L25) · [js/cloud.js:39](./js/cloud.js#L39) · [js/play-scope.js:28](./js/play-scope.js#L28) · [js/cloud.js:243](./js/cloud.js#L243) · [js/cloud.js:353](./js/cloud.js#L353)
+
+3. **High — `applyProgress()` misses two successful sign-ins that uncover the guest’s Congratulations card.** Boot the companion-less finale fixture and sign in. A 503 or an unloadable body returns `signedIn:true, saved:false`. An explicit `null` seeds the account from the device and can return `signedIn:true, saved:true`. Neither branch calls `applyProgress()`. Both can make `hideLanding()` release the guest card. Under D6’s wording, discard that pre-existing Congratulations card on a counted **form sign-in**, including these outcomes. On a real replacement, discard it before rendering so the account can raise its own card. Keep a refused sign-in, Start playing, and the garden card’s sign-up upload on their existing paths. [js/cloud.js:224](./js/cloud.js#L224) · [js/cloud.js:234](./js/cloud.js#L234) · [js/boot.js:137](./js/boot.js#L137) · [js/garden-card.js:75](./js/garden-card.js#L75)
+
+4. **Medium — Clearing pending reward variables does not cancel rewards already scheduled.** While a boot pull is outstanding, claim a power card on *River Crossing Song*. Let the account restore that same stage before the 450 ms famous-tune callback. `closePow()` has already copied the ID into its closure. `resetTransient()` clears `pendingFamous`, but the callback still passes `revealFamous()`’s same-stage check and plants and plays the guest’s tune in the restored field. The 350 ms reveal likewise compares a shared catalog stage object, and a dismissed Congratulations card can already have scheduled `playEvolve()` against whichever companion is current 250 ms later. If the design promises to discard outgoing reward effects, cancel those callbacks or check that the progress which earned them is still current. Discard the old effects before the account render can create new ones. [js/level-engine.js:207](./js/level-engine.js#L207) · [js/level-engine.js:226](./js/level-engine.js#L226) · [js/famous.js:301](./js/famous.js#L301)
+
+5. **Medium — The proposed race injection cannot run as written.** `loadableProgress` is a top-level `const`. Assigning a wrapper through the harness invokes a setter that assigns to that constant and throws. Also, the existing successful landing test stubs `signInWith()`, and `cardGame()` normally replaces `onSignedIn()` with an upload stub. Use the real form and sync functions, and drive the switch through the fake account cache at the ownership read being tested. Keep distinct cases for a foreign Home form, where `mayDraw()` skips the redraw, and a submitting form, where the real redraw discovers the loss. [js/cloud.js:39](./js/cloud.js#L39) · [js/cloud.js:212](./js/cloud.js#L212) · [tests/harness.mjs:313](./tests/harness.mjs#L313) · [tests/garden-card.test.mjs:78](./tests/garden-card.test.mjs#L78) · [tests/landing-modal.test.mjs:107](./tests/landing-modal.test.mjs#L107)
+
+6. **Medium — A boot pull can leave an actionable map from the previous progress.** Open Home during boot’s GET and select an unlocked territory. Let the GET return an account for which that territory is locked. `applyProgress()` redraws the quest invitation only. The existing Continue button retains the old package record, and `openPkg()` does not recheck the unlock. Home’s form calls `renderPkgs()` on success, but boot has no form continuation. The design is correct that `renderAuth()` does not read package progress. The stale surface is the adjacent map. Refresh an open map after successful replacement without disturbing a separately mounted sign-in form. This gap already exists on the PR head. [js/cloud.js:175](./js/cloud.js#L175) · [js/boot.js:144](./js/boot.js#L144) · [js/home.js:297](./js/home.js#L297) · [js/home.js:64](./js/home.js#L64)
+
+7. **Low — The rationale for leaving an instrument card up is factually wrong.** Restore First Garden while a kalimba discovery card is open. `ensureInstruments()` refreshes the selector, and `restoreLastPackage()` restores package scope. Neither re-raises a discovery card. The *existing* card keeps its turn, and closing it reads the restored story once. TUN-112 explicitly tests that behavior, along with both companion-picker outcomes. Preserve those rules. Also record the separate quest-finale boundary. Offer can be activated behind Home during sign-in, and restoring package scope can leave that finale’s Studio button without its run. TUN-135 assigned that hand-off to TUN-140. D6 names Congratulations, so blanket dismissal of a quest finale with a typed song name would exceed the decision. [js/playback.js:45](./js/playback.js#L45) · [tests/narration.test.mjs:174](./tests/narration.test.mjs#L174) · [js/quest-shell.js:258](./js/quest-shell.js#L258) · [reviews/TUN-135-signin-song-load.md:266](./reviews/TUN-135-signin-song-load.md#L266)
+
+## Missing tests
+
+- **Late replacement with a real payload.** Extend the held-result test with distinct device, A, and B progress. Before releasing B, assert the original live level, exact stored `mg_progress`, settings, zero A story requests, zero A opening-note bookings after timers fire, and B’s same mounted form and lock. Let B return `null` and inspect its first PUT. Its body must contain the device garden that existed before A’s attempt. A subsequent cloud-write guard cannot undo an earlier local write. [tests/garden-card.test.mjs:1058](./tests/garden-card.test.mjs#L1058) · [js/persistence.js:19](./js/persistence.js#L19)
+- **Successful sign-in without a replacement render.** Start each case with the guest finale actually displayed. Cover 503, malformed body, explicit `null`, and authentication refusal. Assert the card, landing, sync state, and PUT count separately. For a replacement that earns its own finale, use a *different package* and assert the displayed package name. Checking `display:flex` alone lets the old card pass. [tests/landing-modal.test.mjs:135](./tests/landing-modal.test.mjs#L135) · [js/level-engine.js:218](./js/level-engine.js#L218)
+- **Home failure and boot refresh.** Submit the fractional-level GET through Home’s real form. Assert the device save survives, the panel reports the failed load, and a later local save sends no PUT. Separately, select a territory while boot’s GET is pending, resolve a profile where it is locked, and verify the old Continue action disappears. [js/cloud.js:224](./js/cloud.js#L224) · [js/home.js:307](./js/home.js#L307)
+- **Reward timers across the same stage.** Claim the outgoing power card, apply the other profile on the same catalog stage, then advance beyond 450 ms. Assert no guest reveal, field replacement, or playback. Repeat with a queued evolution and a different account companion. [js/level-engine.js:207](./js/level-engine.js#L207)
+- **PR #228 compatibility.** I checked its local branch at `151c072`. Its opening logic still distinguishes a deliberate form draw using `authBusy`. Moving apply past `signInWith()`’s `finally` would silently suppress a fresh-window sign-in’s opening. Use a level with an actual call and assert note bookings separately from `narrate()`. A successful landing sign-in gets one opening, a rejected one gets zero, boot remains quiet on reload, and a same-stage opening already heard through Listen stays spent. This ordering fix needs no change to #228’s playback handlers or the classic-script load order. [PR #228 opening logic](../music-garden-79/js/level-engine.js#L34) · [PR #228 Listen handler](../music-garden-79/js/playback.js#L374) · [js/cloud.js:329](./js/cloud.js#L329)
+
+This was a static review of PR #223 at `9a0068d` and the local TUN-132 branch. I ran no repository commands, game code, or tests and edited no files. Native Tab order, paint order, and audible playback remain owner playtest checks.
+
+</details>
+
+**My answers, and the design as amended:**
+1. **High, `signInWith()` can still reject after the commit — agreed.** For a form's sign-in the pull is no
+   longer applied inside `signedInRun`: the run returns its counted outcome with the prepared application, and
+   `signInWith` applies it only after its own last decision (`replaced()`, `r.signedIn`), then re-checks
+   ownership in the same synchronous step, inside its `try` — so `authBusy` still covers the draw (PR #228's
+   opening rule) and a superseded form still reports *replaced*. Boot's resume has no later decision: it
+   applies inside the run, as today. (For the landing the replacing sign-in can't come from the page — it is
+   inert — but Home's form shares the path, and the fix is the same.)
+2. **High, an apply error after the success draw — agreed in part.** The order is now decide → apply → draw:
+   the panel's "loaded from cloud" is drawn only after the apply, so an error in it leaves the form and its
+   words as today, and the sign-in reports the usual failure. The ownership test that the draw itself makes is
+   the same one decided just before, in the same synchronous step; if it ever failed after the apply, the
+   sign-in has already counted and the tab's sync is dropped, as for any later change. **Declined: validating
+   the pulled row's fields** (a historic fractional level) — it predates this PR and is the load's validation
+   (TUN-106's area), not the landing; filed: TUN-159.
+3. **High, sign-ins that count without replacing the progress — agreed.** The guest's Congratulations card is
+   discarded on every counted form sign-in (`signInWith`, after its last decision, before any apply) — a 503,
+   an unloadable body and an empty account included; then the apply may raise the account's own card. A
+   refused sign-in, ▶ Start playing and the garden card's sign-up upload keep their paths.
+4. **Medium, reward callbacks already scheduled — declined here, filed to Backlog.** They need a power card
+   claimed while boot's resume is loading: no landing (boot resumes only with a session), and not the card D6
+   names; filed: TUN-158. Only what the discarded Congratulations card would release (`pendingEvolve`) is dropped.
+5. **Medium, the race injection can't run as written — agreed.** The tests drive the real forms and sync
+   functions and switch the account through the fake session store at the read under test.
+6. **Medium, a boot pull leaves an actionable map — declined here, filed: TUN-158** with finding 4: boot's
+   resume, no landing, and it predates this PR.
+7. **Low, the instrument-card rationale — agreed.** Corrected: the discard is the Congratulations card only.
+   The instrument card keeps its TUN-112 turn, and the quest finale its TUN-140 boundary.
+
+**Missing tests — planned:** late replacement with distinct device, A and B progress (the original level, the
+exact stored save, no story, B's form; B's empty-account push carries the device garden); successful sign-ins
+without a replacement (503, unloadable, empty account) and a refused one, each starting from the guest finale on
+screen, the card's state asserted separately; a replacement that earns its own finale in a *different* package,
+its name asserted; a landing sign-in that applies once, with one story read and the opening counted. Not
+planned: the Home fractional-level case and the boot map refresh (declined, filed), the same-stage reward
+timers (declined, filed).
+
+## Build, widened scope
+- `js/cloud.js`: `signedInRun`'s load is applied by a form's sign-in only once it counts (`load(before)`, run by
+  `signInWith` after `replaced()` and `r.signedIn`, ownership checked again in the same step); boot's resume
+  applies in the run as before. Decide → apply → draw. `discardCongrats()` runs on every counted form sign-in,
+  before any apply.
+- `tests/garden-card.test.mjs`: the TUN-128 round-3 test moves its account switch to the new last instant (after
+  the sync run returns, before `signInWith` applies) and now also asserts nothing was applied, stored or read
+  aloud; it fails on the old `js/cloud.js`.
+- `tests/landing-modal.test.mjs`: 8 new tests (a counted sign-in; a replaced one with B's push; the guest card on
+  a load, a 503, an unreadable body, an empty account; kept on a refusal; the account's own finale card).
+- **Mutations (each caught, across `landing-modal` and `garden-card`):** the old `js/cloud.js` (6 fail); no
+  discard without a load (3); no discard before a load (1); forms apply inside the run (3); no ownership
+  re-check at the apply (1).
+- 433/433 across the related suites. Not reachable by hand: a sign-in replaced or switched at the last instant
+  (it needs two sign-ins or another tab inside one step) and the hand-made finale save — the tests above cover
+  them. A successful sign-in can only be tried on production.

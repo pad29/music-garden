@@ -1089,15 +1089,22 @@ test("TUN-128 round 3 (2): a sign-in whose sync answers after a newer sign-in be
 
 test("TUN-128 round 3: an accepted load whose account changes before its outcome is checked is no sign-in, with another Home form on the page", async () => {
   const t = cardGame({ landing: true });
-  t.g.onSignedIn = t.realOnSignedIn;
   t.session.api = method => (method === "GET" ? { ok: true, status: 200, json: async () => ({ v: 1, packages: { intro: { level: 4 } } }) }
     : { ok: true, status: 200, json: async () => ({ ok: true }) });
   let hidden = 0; t.g.hideLanding = () => { hidden++; };
   t.g.renderAuth(); button(t.authbox, "Sign in").onclick();   // another form owns Home's panel
   const [user, pass] = inputs(t.authbox); user.value = "calm-wren-10"; pass.value = "fig map oak ivy";
-  const apply = t.g.applyProgress; t.g.applyProgress = () => { apply(); t.session.user = "calm-wren-10"; };   // the switch lands just after
+  // TUN-139: the outcome is decided before the load is applied, so the last instant is now between the accepted load
+  // and that decision (signInWith's) — and nothing of the load is stored, applied or read aloud.
+  const real = t.realOnSignedIn; t.g.onSignedIn = async (...a) => { const r = await real(...a); t.session.user = "calm-wren-10"; return r; };
+  let applied = 0, narrated = 0; const apply = t.g.applyProgress; t.g.applyProgress = () => { applied++; apply(); };
+  const narrate = t.g.narrate; t.g.narrate = (...a) => { narrated++; return narrate(...a); };
+  const saved = t.g.__window.localStorage.getItem("mg_progress"), level = t.g.levelIdx;
   t.elements.landingUser.value = "brave-otter-42"; t.elements.landingPass.value = "acorn map tulip wren";
   await t.g.doLandingSignIn();
+  assert.deepEqual([applied, narrated], [0, 0], "nothing of the load applied or read aloud");
+  assert.equal(t.g.__window.localStorage.getItem("mg_progress"), saved, "nor stored");
+  assert.equal(t.g.levelIdx, level);
   assert.equal(hidden, 0, "not a sign-in: the landing stays");
   assert.equal(t.elements.landingPass.value, "acorn map tulip wren");
   assert.match(t.elements.landingMsg.textContent, SOMETHING);

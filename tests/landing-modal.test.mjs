@@ -11,7 +11,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { loadGame } from "./harness.mjs";
+import { loadGame, FakeIdToken, cachedIdToken, signedInSession } from "./harness.mjs";
 
 function el(tag = "div") {
   return { tagName: String(tag).toUpperCase(), style: {}, attrs: {}, dataset: {}, value: "", type: "", textContent: "",
@@ -27,12 +27,15 @@ function el(tag = "div") {
 const FINALE_SAVE = { v: 1, name: "", current: "intro", packages: { intro: { level: 12, done: 12 } }, settings: {}, updatedAt: 0 };
 
 /** The game booted with a <body> whose children keep `inert`; `save` is the progress stored before load; `cognito`:
- *  the sign-in library is there (so the landing shows ☁️ Sign in), with no session stored. */
-function landingGame({ save = null, cognito = false } = {}) {
+ *  the sign-in library is there (so the landing shows ☁️ Sign in), with no session stored. `cloud`: and the account
+ *  service behind it — `t.session.api(method, token)` answers the progress API, `t.session.refuse` refuses a sign-in,
+ *  the real onSignedIn runs, and `t.narrated` counts the stories read aloud. */
+function landingGame({ save = null, cognito = false, cloud = false } = {}) {
   const ids = { landingoverlay: "div", landingmain: "div", landingauth: "div", landingStart: "button", landingSignin: "button",
     landingUser: "input", landingPass: "input", landingShow: "button", landingMsg: "div", landingLost: "div",
     landingBack: "button", landingDo: "button", compoverlay: "div", compchoices: "div",
-    sidetoggle: "button", sidetools: "div", moverlay: "div", homeoverlay: "div", congratsoverlay: "div", cardoverlay: "div" };
+    sidetoggle: "button", sidetools: "div", moverlay: "div", homeoverlay: "div", congratsoverlay: "div", cardoverlay: "div",
+    congratsName: "div", congratsEm: "div", congratsLine: "div" };
   const elements = Object.fromEntries(Object.entries(ids).map(([id, tag]) => [id, el(tag)]));
   // <body>'s children, in index.html's order: the dev bar, ☰ and its menu, the game, the landing, the other
   // overlays, the card; then the scripts. helpers.js appends the toast while loading.
@@ -45,9 +48,22 @@ function landingGame({ save = null, cognito = false } = {}) {
     elements.landingoverlay, elements.compoverlay, behind.congratsoverlay, behind.moverlay, behind.homeoverlay,
     behind.cardoverlay, already, script];
   const ours = new Set(children);
+  const session = { user: null, refuse: false, requests: [],
+    api: method => ({ ok: true, status: 200, json: async () => (method === "GET" ? null : { ok: true }) }) };
   const g = loadGame({ fresh: true, elements, setup: w => {
     if (save) w.localStorage.setItem("mg_progress", JSON.stringify(save));
-    if (cognito) w.AmazonCognitoIdentity = { CognitoUserPool: class { getCurrentUser() { return null; } } };
+    if (cognito && !cloud) w.AmazonCognitoIdentity = { CognitoUserPool: class { getCurrentUser() { return null; } } };
+    if (cloud) {   // as garden-card.test.mjs's cardGame: who is signed in is the session every tab shares
+      w.AmazonCognitoIdentity = { CognitoIdToken: FakeIdToken, CognitoUserPool: class { getCurrentUser() {
+        const name = session.user;
+        return name ? { getUsername: () => name, signOut() { session.user = null; },
+          storage: cachedIdToken(() => ({ "cognito:username": name, sub: "sub-" + name })),
+          getSession(cb) { cb(null, { isValid: () => true, getIdToken: () => ({ payload: { "cognito:username": name, sub: "sub-" + name },
+            getJwtToken: () => "token-" + name }) }); } } : null; } } };
+      w.fetch = async (url, opts = {}) => { const token = String(opts.headers?.Authorization || "");
+        session.requests.push({ url: String(url), method: opts.method || "GET", token, body: opts.body });
+        return session.api(opts.method || "GET", token); };
+    }
     // Every element the scripts make is one of these too, so the toast helpers.js makes keeps `inert`.
     Object.defineProperty(w.document, "createElement", { configurable: true, value: tag => el(tag) });
     const stub = w.document.body;
@@ -58,8 +74,23 @@ function landingGame({ save = null, cognito = false } = {}) {
   // another binding).
   const toast = children.find(c => !ours.has(c));
   assert.equal(toast && toast.className, "toast", "helpers.js appended its toast to <body>");
-  return { g, elements, behind, already, script, toast };
+  let narrated = 0;
+  if (cloud) {
+    g.cogSignIn = async u => { if (session.refuse) throw { code: "NotAuthorizedException" }; session.user = u;
+      return signedInSession({ "cognito:username": u, sub: "sub-" + u }); };
+    const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
+  }
+  return { g, elements, behind, already, script, toast, session, get narrated() { return narrated; } };
 }
+// The progress API answering one account's GET with `progress` (or a status), and accepting every PUT.
+const answers = (t, get) => { t.session.api = method => method === "GET"
+  ? (typeof get === "number" ? { ok: false, status: get, json: async () => ({}) } : { ok: true, status: 200, json: async () => get })
+  : { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+const signInFromLanding = async (t, name = "brave-otter-42") => {
+  t.elements.landingSignin.onclick();
+  t.elements.landingUser.value = name; t.elements.landingPass.value = "acorn map tulip wren";
+  await t.elements.landingDo.onclick(); };
+const stored = t => JSON.parse(t.g.__window.localStorage.getItem("mg_progress") || "null");
 const inertBehind = t => Object.values(t.behind).filter(e => e.inert === true).length;
 const allBehind = t => Object.keys(t.behind).length;
 
@@ -160,4 +191,80 @@ test("TUN-139: the landing paints in front of every other overlay, and under the
   for (const id of overlays) if (!["landingoverlay", "cardoverlay"].includes(id))
     for (const r of rules) if (r.sels.some(x => new RegExp("#" + id + "(?![\\w-])").test(x)))
       assert.ok(r.z < landing, `#${id} (${r.sels.join(", ")}: ${r.z}) stays behind the landing`);
+});
+
+// ---------- The owner's decision 2 (D6): a landing sign-in is decided before its load is applied, and a guest's
+// Congratulations card is discarded when a sign-in counts (GPT's PR review round 2, and its design review).
+const LEVEL4 = { v: 1, current: "intro", packages: { intro: { level: 4, done: 4 } }, settings: {} };
+
+test("TUN-139 D6: a landing sign-in that counts applies the account's level once, reads its story once, and takes the landing down", async () => {
+  const t = landingGame({ cloud: true }); t.g.renderPkgs = () => {};
+  answers(t, LEVEL4);
+  assert.equal(t.g.levelIdx, 0); const before = t.narrated;
+  await signInFromLanding(t);
+  assert.equal(t.elements.landingMsg.textContent, "");
+  assert.equal(t.g.levelIdx, 4, "the account's level");
+  assert.equal(stored(t).packages.intro.level, 4, "and its garden is this device's now");
+  assert.equal(t.narrated - before, 1, "its story read once");
+  assert.equal(t.elements.landingoverlay.style.display, "none");
+  assert.equal(inertBehind(t), 0, "the page given back");
+});
+
+test("TUN-139 D6: a landing sign-in replaced before it is decided applies nothing; the newer one's empty account gets this device's garden", async () => {
+  const t = landingGame({ cloud: true }); t.g.renderPkgs = () => {};
+  // A (the landing's) loads level 4; B (another form) finds its account empty and pushes this device's garden.
+  t.session.api = (method, token) => ({ ok: true, status: 200,
+    json: async () => (method === "PUT" ? { ok: true } : token.includes("calm-wren-10") ? null : LEVEL4) });
+  const real = t.g.onSignedIn; let release, first = true;
+  t.g.onSignedIn = async (...a) => { const r = await real(...a);   // A's result is held until B has begun
+    if (first) { first = false; await new Promise(res => { release = res; }); } return r; };
+  const device = t.g.__window.localStorage.getItem("mg_progress"), level = t.g.levelIdx, said = t.narrated;
+  const a = signInFromLanding(t);
+  while (!release) await new Promise(r => setImmediate(r));
+  const b = await t.g.signInWith("calm-wren-10", "fig map oak ivy", {});
+  assert.equal(b.ok, true, "B signed in");
+  release(); await a;
+  assert.equal(t.elements.landingMsg.textContent, t.g.AUTH_SAYS.replaced, "A says a newer sign-in took over");
+  assert.equal(t.g.levelIdx, level, "A's level 4 was never applied");
+  assert.equal(t.g.__window.localStorage.getItem("mg_progress") !== null && stored(t).packages.intro?.level === 4, false, "nor stored");
+  assert.equal(t.narrated, said, "nor read aloud");
+  const put = t.session.requests.find(r => r.method === "PUT");
+  assert.ok(put, "B pushed"); assert.notEqual(JSON.parse(put.body).packages?.intro?.level, 4, "B's push carries this device's garden, not A's");
+  assert.equal(device === null || JSON.parse(device).packages?.intro?.level !== 4, true);
+  assert.equal(t.elements.landingoverlay.style.display, "flex", "A was the landing's: it stays up");
+});
+
+for (const [name, get, level] of [["loads another level", { v: 1, current: "intro", packages: { intro: { level: 2, done: 2 } }, settings: {} }, 2],
+  ["finds the cloud resting (503)", 503, 12], ["loads something unreadable", { not: "progress" }, 12], ["finds the account empty", null, 12]])
+  test(`TUN-139 D6: the guest's Congratulations card is discarded when a landing sign-in counts — it ${name}`, async () => {
+    const t = landingGame({ save: FINALE_SAVE, cloud: true }); t.g.renderPkgs = () => {};
+    const card = t.behind.congratsoverlay;
+    assert.equal(card.style.display, "flex", "the guest's finale card is up, under the landing");
+    answers(t, get);
+    await signInFromLanding(t);
+    assert.equal(t.elements.landingoverlay.style.display, "none", "signed in: the landing is down");
+    assert.equal(card.style.display, "none", "and the guest's card went with it, never live over the account's level");
+    assert.equal(t.g.levelIdx, level);
+    assert.equal(t.g.pendingEvolve, false);
+  });
+
+test("TUN-139 D6: a refused landing sign-in keeps the guest's card, still waiting under the landing", async () => {
+  const t = landingGame({ save: FINALE_SAVE, cloud: true }); t.g.renderPkgs = () => {};
+  t.session.refuse = true;
+  await signInFromLanding(t);
+  assert.match(t.elements.landingMsg.textContent, /./, "the refusal is on the landing");
+  assert.equal(t.elements.landingoverlay.style.display, "flex");
+  assert.equal(t.behind.congratsoverlay.style.display, "flex", "the card stays");
+  assert.equal(t.behind.congratsoverlay.inert, true, "inert, under the landing");
+  assert.equal(t.session.requests.length, 0, "nothing loaded");
+});
+
+test("TUN-139 D6: an account whose own save is an unfinished finale gets its own card, naming its own package", async () => {
+  const t = landingGame({ save: FINALE_SAVE, cloud: true }); t.g.renderPkgs = () => {};
+  answers(t, { v: 1, current: "footsteps", packages: { intro: { level: 12, done: 13, completed: true }, footsteps: { level: 8, done: 8 } }, settings: {} });
+  await signInFromLanding(t);
+  assert.equal(t.elements.landingoverlay.style.display, "none");
+  assert.equal(t.behind.congratsoverlay.style.display, "flex", "the account's own finale card");
+  assert.equal(t.elements.congratsName.textContent, "You completed " + t.g.PACKAGES.footsteps.name + "!", "for its package, not the guest's");
+  assert.notEqual(t.behind.congratsoverlay.inert, true, "and live: the landing is gone");
 });

@@ -185,7 +185,8 @@ function applyProgress(){   // re-apply the progress object to the running game
 // replaces a sign-in form that another sign-in put up (_authForm).
 // Returns { signedIn, saved }. signedIn: this run had a usable session for its account and was not replaced (a
 // failed load or save is still a sign-in; the panel says the cloud is resting). saved: the CURRENT progress is in
-// the cloud — loaded from it, or pushed with no newer save since (the same test as "saved to cloud").
+// the cloud — loaded from it, or pushed with no newer save since (the same test as "saved to cloud"). With
+// opts.form, a load comes back unapplied as load(before) (TUN-139): the form's sign-in applies it once it counts.
 // The run still looking up, loading or saving (TUN-128) — a form's sign-in, boot's resume or the card's upload; 0 when
 // none is. A sign-in that begins ends it there and then, so nothing it loads afterwards lands under the new sign-in.
 let _syncRunOut=0;
@@ -227,10 +228,18 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
     // is up (TUN-112: a further enterPlay() read it a second time, under the first, and over the card). Not while the
     // buddy picker is up: then picking a buddy (enterPlay) reads it — or, when the loaded save already has one and its
     // render closed the picker, play resumes here and enterPlay reads it now. The name is this device's (TUN-93).
-    if(cloud){ progress=keepLocalName(cloud); Store.set("progress",progress);
-      const pickerUp=()=>compoverlay.style.display==="flex";
-      narrateReady=!pickerUp(); applyProgress(); if(!narrateReady && !pickerUp()) enterPlay();
-      return finish("loaded from cloud",{ signedIn:true, saved:true }); } }
+    // TUN-139: the load is stored, applied and read aloud only once the sign-in is decided, and nothing decides after
+    // it — decide, apply, then draw. Boot's resume has no later decision: it applies here. A form's sign-in hands the
+    // load back, and signInWith applies it after its own last decision, ownership checked again in the same step.
+    if(cloud){ const load=()=>{ progress=keepLocalName(cloud); Store.set("progress",progress);
+        const pickerUp=()=>compoverlay.style.display==="flex";
+        narrateReady=!pickerUp(); applyProgress(); if(!narrateReady && !pickerUp()) enterPlay(); };
+      if(!opts.form){ load(); return finish("loaded from cloud",{ signedIn:true, saved:true }); }
+      // `before`: what the sign-in does once it counts, before the load (discardCongrats). The draw after the load
+      // tests what was just decided; should it ever find the account gone, the sign-in has counted and the tab's
+      // sync is dropped, as for any later change.
+      return { signedIn:true, saved:true, load:before=>{ if(!owns()){ loseSync(); return false; }
+        before(); load(); finish("loaded from cloud",{ signedIn:true, saved:true }); return true; } }; } }
   cloudSync="ready";   // a new account, or one with nothing saved yet: this device's progress becomes the cloud copy
   const push=_pushSeq+1; const ok=await cloudPush();
   if(run!==_cloudRun) return NO;   // replaced, or the push found another account, or nobody, in this one's place (loseSync)
@@ -302,6 +311,10 @@ function friendlyAuthError(e,mode){ const code=authCode(e);
 // the backdrop, a package, the Studio, a quest), so a sign-in the child thinks they left can never land in what
 // they opened next. A count, so an older sign-in finishing can't unlock Home while a newer one is still out.
 let authBusy=0;
+// A Congratulations card up when a form's sign-in counts belongs to the garden this tab had before it (TUN-139, the
+// owner's D6): it goes, without its buttons' Home, Studio or evolution. The signed-in garden's render may raise its own.
+function discardCongrats(){ if(congratsoverlay.style.display!=="flex") return;
+  congratsoverlay.style.display="none"; pendingEvolve=false; }
 // Sign-ins begun, in order (TUN-128): one that a newer one has followed never claims the tab, whichever finishes first.
 let _signInSeq=0;
 async function signInWith(nameText,passText,form){
@@ -324,6 +337,10 @@ async function signInWith(nameText,passText,form){
     const r=await onSignedIn(false,acct.name,acct.sub,{ form:form||true });
     if(replaced()) return { ok:false, msg:AUTH_SAYS.replaced };   // whatever this sign-in's sync did, the newer one decides
     if(!r.signedIn) return { ok:false, msg:AUTH_SAYS.other };
+    // It counts (TUN-139): only now does a loaded garden replace this one — still inside the try, so authBusy covers
+    // its render — and a Congratulations card the garden before it raised goes first, loaded or not.
+    if(r.load){ if(!r.load(discardCongrats)) return { ok:false, msg:AUTH_SAYS.other }; }
+    else discardCongrats();
     return { ok:true }; }
   catch(e){ console.warn("Tune Garden: signing in failed", e); return { ok:false, msg:replaced() ? AUTH_SAYS.replaced : AUTH_SAYS.other }; }
   finally{ authBusy--; } }
