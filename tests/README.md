@@ -146,6 +146,14 @@ finish, and presses the controls the game wires — Home's Close, backdrop, a la
 on the map it draws (a stand-in `<svg>`), the quest card and a quest-trail row, the landing's Show and Back —
 busy and idle.
 
+**The landing screen is modal (TUN-139).** `landing-modal.test.mjs` boots the game with `<body>` children that
+keep `inert` — the same objects as the game's id lookups, in place before the scripts run — so it reads what the
+first-load gate itself did: everything behind the landing is inert (☰ and its menu among it) but the landing,
+the toast and the scripts, and what was inert before stays so; ▶ Start playing and a sign-in give the page back,
+a refused one keeps it inert (empty boxes, with the sign-in library there: the exact refusal, nothing sent); a card boot's first render opened (a stored finale) waits inert under the landing;
+and no CSS rule puts another overlay at or above the landing's z-index. What `inert` does in a browser, and the native Tab
+walk, it cannot reach: those are the browser check's and the owner's keyboard steps.
+
 **The cloud resting (TUN-87).** `cloud-resting.test.mjs` answers every way a switched-off or busy API can
 (429, 503, API Gateway's own 404, 403, a thrown fetch, bodies that are not the song) and checks the player
 is told the cloud is resting — on a `#song=` link at boot, in Melodies' list, ▶ Load and 🗑, and when
