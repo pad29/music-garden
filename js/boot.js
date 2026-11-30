@@ -87,9 +87,11 @@ if(/(?:[?&]|#)dev/i.test(location.search+location.hash)){
     toast(named.length ? "🗝️ Completed: "+named.join(", ") : "No quests need unlocking");
   };
   document.getElementById("devquestclear").onclick=()=>{
-    if(isQuestScope()) restoreLastPackage();          // never strand the scope on a run about to vanish
     const saved=saveQuestRuns(Object.create(null), Object.create(null));
-    if(saved===false){ toast("⚠️ Could not clear quest runs"); return; }
+    if(saved===false){ toast("⚠️ Could not clear quest runs"); return; }   // nothing cleared: the player stays in the quest
+    // Never strand the scope on a run about to vanish — and only once it is vanishing: leaving before the write
+    // left a failed clear's quest picture over a package scope (TUN-151, GPT's PR review). renderLevel below clears it.
+    if(isQuestScope()) restoreLastPackage();
     QUEST_RUNS=saved; QUEST_HISTORY=Object.create(null);
     renderLevel();
     if(homeoverlay.style.display!=="none") renderQuestHome();
