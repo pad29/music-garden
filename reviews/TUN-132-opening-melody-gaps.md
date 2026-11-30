@@ -497,6 +497,9 @@ Changes requested at a087a28
   **The owner, 2026-11-30, 1:18 PM (relayed by the coordinator): "A plus 5th GPT round".** Option A (below) is pushed,
   and GPT reviews it in a fifth round, beyond the cap of four, as the owner allowed. Nothing is patched after round 5,
   whatever it finds: its result goes to the owner at 3:30 PM.
+- **D15 (round 5: two test-only findings).** The options were: (a) merge the pushed head as it is, with the two test
+  changes to Backlog; (b) add them before merging. **The owner, 2026-11-30, 1:30 PM (relayed by the coordinator):
+  (b).** The two test changes (below, round 5) are pushed with the merge of `main` ac0e8e1. No further GPT round.
 
 ### Option A, prepared (not reviewed by GPT; the cap of four rounds is reached)
 
@@ -540,9 +543,8 @@ Changes requested at bff4666
 
 </details>
 
-GPT required no runtime change. Its two findings are test-only. Under the stop rule nothing was pushed after round 5.
-The owner decides D15: (a) merge the pushed head as it is, with the two test changes to Backlog; or (b) add them
-before merging. The test changes are prepared in a local commit after the pushed head:
+GPT required no runtime change. Its two findings are test-only. Under the stop rule nothing was pushed after round 5
+until the owner chose D15 (b): add both test changes before merging. Tests only, nothing in `js/`:
 
 1. **Medium — the off-button release test could pass against the carry. Agreed.** `await realTurn()` right after the
    off-button `pointerup` (300 ms), then nothing at 350 ms, nothing before the 400 ms click, and Listen's copy after
