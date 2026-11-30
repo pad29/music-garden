@@ -57,3 +57,52 @@ My answers:
    fake clock: raised failure at 2,799 ms, nothing at 2,800 ms or after. Also added: a raised toast over a raised
    one drops the earlier held message, and a message held after the second raised one is still shown.
    Removing `toastHeld=null` fails two tests.
+
+### Round 2 (`gpt-6.2-astra`, `ask.sh`, on `865e896`) — changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Changes requested** on `865e8966e082462a1aed433086dc43a123a1ffe2`. All 33 focused tests passed. The two-`full` retry from round 1 is fixed. I reproduced three remaining cases in memory with the real toast helper and a fake clock.
+
+1. **Medium — A successful Share retry can still show “Saving to the cloud…” after the upload finishes.** I returned `full` at 0 ms, then returned a cloud ID on retry at 200 ms. With clipboard access unavailable or `writeText` rejected, `copyLink` supplied the correct URL through `prompt()`. After dismissing it, “Saving…” appeared at 2,600 ms. A pending clipboard write produced the same stale message until the write resolved. Expire that request’s held progress when the upload settles, independently of clipboard completion. [js/save-share.js:178] · [js/save-share.js:156]
+
+   **Missing test.** Drive both Shares through the real `shareSong` and `copyLink`. For unavailable and rejected clipboard access, assert that the prompt receives the minted URL, the original failure is still raised at 2,599 ms, and the toast is hidden at 2,600 ms. For a clipboard write still pending at 2,600 ms, assert the same hidden state, then resolve it and assert “Link copied” appears on the ordinary layer.
+
+2. **Medium — A second refusal silently drops an unrelated Load error.** I started three cloud Loads before sign-in. The first song arrived during sign-in and raised the refusal at 0 ms. The second Load returned missing at 200 ms, holding “Couldn't load that song.” The third song arrived at 1,200 ms and raised the refusal again. At 3,800 ms the toast disappeared. On `main`, the player had 1,000 ms to see the Load error before the third response. On this head, the player gets zero. The later refusal should restart its own timer and preserve the still-relevant Load error. [js/helpers.js:17] · [js/save-share.js:256]
+
+   **Missing test.** Give the three Loads the response order above. Assert the refusal is raised at 3,799 ms, the missing-song error appears on the ordinary layer at 3,800 ms, and it clears at 6,400 ms. The current raised-over-raised test expects the loss this case exposes.
+
+3. **Low — A held Share instruction can first tell the player to sign in after sign-in succeeds.** With sign-in pending, Load raised “Still signing in.” Sharing a large saved melody at 200 ms, before Cognito supplied the user, held the guest instruction. Sign-in then succeeded. At 2,600 ms, with `signedIn()` already true, the toast first displayed “sign in (🏡 Home) to share it from the cloud.” Recheck that instruction’s condition before displaying it. [js/save-share.js:177] · [js/helpers.js:20]
+
+   **Missing test.** Hold sign-in pending, trigger the Load refusal and the guest Share instruction, then complete sign-in before 2,600 ms without another toast. Assert the refusal is raised at 2,599 ms and the toast is hidden at 2,600 ms. If the player is still a guest at expiry, assert the instruction appears on its ordinary layer.
+
+I found no ordinary toast caller that shortens the raised timer. These reproductions checked text, layer, and timing in the harness. Browser paint was unverified. No files were edited.
+
+</details>
+
+My answers — finding 2 shows round 1's mechanism (drop the held message on a later raised toast) traded one loss for
+another, so it is replaced, as GPT asked in round 1: a held message is kept across a later raised toast, and the
+caller of a line that can go stale says so. `toast(msg, above, stillTrue)`: `stillTrue`, optional, is asked only when
+a held line would show; a line it denies, or that throws, is dropped. Ordinary toasts with no raised one showing
+never reach it.
+
+1. **Medium, a successful retry's "Saving…" after the upload — agreed, fixed:** `shareSong` passes `()=>saving`,
+   cleared in a `finally` as soon as `cloudSongCreate` settles, before `copyLink`. Tests added as asked: no clipboard
+   and a refused write (the prompt gets the minted URL; raised at 2,599 ms, nothing at 2,600 ms), and a write still
+   pending at 2,600 ms (nothing, then "Link copied" on the ordinary layer when it resolves).
+2. **Medium, a second refusal drops a Load error — agreed, fixed:** round 1's `toastHeld=null` is gone. Test added
+   with GPT's timings (raised at 3,799 ms, the error at 3,800 ms on the ordinary layer, cleared at 6,400 ms). **Part
+   declined:** it drives `toast` with the three answers' toasts in that order rather than three real cloud Loads
+   through `openMelodies`: the Loads' only part in it is those calls, their refusal path is covered by
+   `tests/signin-song-load.test.mjs`, and the timing lives in `toast`.
+3. **Low, the guest's "sign in to share" after sign-in — agreed, fixed:** `shareSong` passes `()=>!signedIn()`; a lookup
+   that throws drops the line. Tests: the sign-in finishing at 1,000 ms (raised at 2,599 ms, nothing at 2,600 ms); still a
+   guest (the line, not raised).
+
+Also: a test that `stillTrue` is asked once, only when a held line would show, never for a toast shown at once.
+Mutation audit, each mutant against `tests/raised-toast.test.mjs`: ignoring `stillTrue` fails 6; round 1's drop
+restored fails 1; the upload never settling fails 4; the guest line unchecked fails 1. Focused files (toast, sign-in,
+garden card, cloud resting, share limit, backend handlers, cloud sync): 184/184.
+
+**Re-review: skipped** (the owner's delegation, 2026-11-30): round 2 found Mediums and a Low, no High, and each fix
+is what GPT asked.

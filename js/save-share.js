@@ -174,9 +174,11 @@ async function shareSong(s){
   // The line comes first: marking the cloud resting redraws Home's panel, which reads the account again and may
   // throw too. cloudResting is set before that redraw, which clears the panel and its flags before it reads.
   let who; try{ who=signedIn(); }catch(e){ toast(CLOUD_RESTING.share, true); try{ cloudCall()(false); }catch(e2){} return; }
-  if(!who){ toast("🌱 This song's too big for a link — sign in (🏡 Home) to share it from the cloud."); return; }
-  toast("☁️ Saving to the cloud…");
-  const res=await cloudSongCreate(s, s.meta&&s.meta.title, "unlisted");
+  // Both lines may wait behind a raised toast (TUN-138): each is shown then only if it is still true — no sign-in
+  // has finished meanwhile, and the upload hasn't settled (whatever the clipboard does after).
+  if(!who){ toast("🌱 This song's too big for a link — sign in (🏡 Home) to share it from the cloud.", false, ()=>!signedIn()); return; }
+  let saving=true; toast("☁️ Saving to the cloud…", false, ()=>saving);
+  let res; try{ res=await cloudSongCreate(s, s.meta&&s.meta.title, "unlisted"); } finally{ saving=false; }
   if(res&&res.id){ if(s.meta) s.meta.cloudId=res.id; copyLink(cloudLink(res.id)); }
   // else busy, or switched off at the month's budget (TUN-87): the same calm line. Raised: a Jukebox row shares
   // with the Jukebox still open, and this line is the one the player must read (TUN-111).

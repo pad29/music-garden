@@ -226,7 +226,7 @@ test("TUN-135 review: the refusal's toast is raised above every overlay a song i
   // toast's element is the harness's swallowing stub: read toast's own text instead — every toast it shows sets
   // the class, so the next one drops it. What it does while a raised toast shows: tests/raised-toast.test.mjs (TUN-138).
   const helpers = readFileSync(new URL("../js/helpers.js", import.meta.url), "utf8");
-  assert.match(helpers, /function toast\(msg, above\)\{[\s\S]*?classList\.toggle\("above", above===true\)/, "toast(msg, true) raises it, and only true");
+  assert.match(helpers, /function toast\(msg, above(?:, stillTrue)?\)\{[\s\S]*?classList\.toggle\("above", above===true\)/, "toast(msg, true) raises it, and only true");
 });
 
 // An ordinary path, no sign-in (TUN-135 restart): the congratulations card's 🎵 Studio carries the live field at
