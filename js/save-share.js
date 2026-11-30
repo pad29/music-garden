@@ -219,11 +219,13 @@ function famousToSong(id){ const f=FAMOUS[id]; if(!f) return null; const v=f.juk
 // A cloud row's Load or Delete that failed says the cloud is resting, at once as before. Held behind a raised toast
 // (TUN-138), that claim about the cloud now may be stale when it shows, whatever another call has found meanwhile:
 // it becomes the plain fact that this action failed, and nothing at all once the same action on the same song has
-// since succeeded. cloudRowWins counts each "load:<id>" / "delete:<id>" success.
+// since succeeded — since the click, not since the answer, so a retry that wins while the first is still out retires
+// it too (GPT, round 5). cloudRowWins counts each "load:<id>" / "delete:<id>" success; cloudRowStart, called as the
+// click starts, returns how to say that this attempt failed.
 const cloudRowWins=new Map();
 function cloudRowWon(key){ cloudRowWins.set(key,(cloudRowWins.get(key)||0)+1); }
-function cloudRowFailed(key, fact){ const n=cloudRowWins.get(key)||0;
-  toast(CLOUD_RESTING.song, false, ()=>(cloudRowWins.get(key)||0)===n && fact); }
+function cloudRowStart(key){ const n=cloudRowWins.get(key)||0;
+  return fact=>toast(CLOUD_RESTING.song, false, ()=>(cloudRowWins.get(key)||0)===n && fact); }
 async function openMelodies(){ const a=getSaves(); mlist.innerHTML="";
   // --- Famous Songs (built-in) ---
   mlist.appendChild(mhint("🌟 Famous Songs"));
@@ -261,14 +263,15 @@ async function openMelodies(){ const a=getSaves(); mlist.innerHTML="";
     cloud.forEach(it=>{ const row=document.createElement("div"); row.className="mrow";
       const nm=document.createElement("span"); nm.className="mname"; nm.textContent=(it.title||"Untitled")+" ☁️"; row.appendChild(nm);
       // Refused at the click too: a fetch begun mid-sign-in could land after it, with no fresh click (TUN-135 review).
-      row.appendChild(mkBtn("▶ Load",async()=>{ if(studioWaitsForSignIn()) return;
+      row.appendChild(mkBtn("▶ Load",async()=>{ if(studioWaitsForSignIn()) return; const failed=cloudRowStart("load:"+it.id);
         const res=await cloudSongGet(it.id);   // null: no such song; false: the cloud is resting
         if(res&&res.song){ cloudRowWon("load:"+it.id); if(res.song.meta) res.song.meta.cloudId=it.id; loadSong(res.song); }
         else if(res===null) toast("⚠️ Couldn't load that song.");
-        else cloudRowFailed("load:"+it.id, "☁️ That song didn't load from the cloud."); }));
+        else failed("☁️ That song didn't load from the cloud."); }));
       row.appendChild(mkBtn("🔗",()=>copyLink(cloudLink(it.id))));
-      row.appendChild(mkBtn("🗑",async()=>{ if(await cloudSongDelete(it.id)){ cloudRowWon("delete:"+it.id); openMelodies(); }
-        else cloudRowFailed("delete:"+it.id, "☁️ That song wasn't deleted from the cloud."); }));
+      row.appendChild(mkBtn("🗑",async()=>{ const failed=cloudRowStart("delete:"+it.id);
+        if(await cloudSongDelete(it.id)){ cloudRowWon("delete:"+it.id); openMelodies(); }
+        else failed("☁️ Couldn't confirm that song was deleted from the cloud."); }));   // a lost answer may hide a delete that worked
       mlist.appendChild(row); });
   }
 }

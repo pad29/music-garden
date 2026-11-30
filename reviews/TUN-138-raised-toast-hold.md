@@ -228,3 +228,40 @@ My answers:
 Mutation audit, against `tests/raised-toast.test.mjs`, 12/12 caught, among them: a Load's or a Delete's success not
 counted, one key for both actions, the claim kept instead of the fact, back to the shared flag, the helper ignoring a
 returned string; GPT's round-4 mutant on the missing-song line, caught. Focused files: 214/214.
+
+### Round 5, the owner's last (D8) (`gpt-6.2-astra`, `ask.sh`, on `38de783`) — changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Changes requested** on `38de7830240b6d48d24004be3833b70c3503ba45`. All 54 focused tests passed. The round-4 progress-save cases are fixed, and I found no defect in the helper’s string-return handling. I reproduced two behavior issues in memory. No files were edited.
+
+### Behavior findings
+
+1. **Medium — An older response can report failure after a successful retry.** With Share’s failure raised at 0 ms, I clicked Delete at 200 ms and left its response pending. A second click at 1,000 ms deleted the song and refreshed the list. The first request returned `503` at 1,200 ms. At 2,600 ms, “That song wasn’t deleted from the cloud” appeared over the empty list. I reproduced the same ordering with Load: the retry opened the song in the Studio, then the older failure produced “That song didn’t load from the cloud.” `cloudRowFailed` reads the success count when the failure **returns**, so it includes the retry’s success in its baseline. A held warning needs to account for successes since its request **started**. [Count snapshot] · [Load handler] · [Delete handler]
+
+2. **Medium — The Delete message states an outcome the client cannot verify.** In a separate, single-click case, I let the backend handler delete the song, then simulated the connection dropping before the browser received its successful response. `cloudSongDelete` returned `false`. At 2,600 ms the player saw “That song wasn’t deleted from the cloud,” although it was gone. There was no retry or response-order race. “Couldn’t confirm that the song was deleted” would be factual for both a rejected request and a lost response. [Held Delete wording] · [Client error handling] · [Backend deletion]
+
+### Missing tests
+
+- **Overlapping attempts, for each row button.** Use the timing in finding 1. Assert the retry deleted or opened the song, Share’s failure is still raised at 2,599 ms, and the older request’s failure message never appears.
+- **Lost Delete response.** Remove the song in the backing store, then reject `fetch` before delivering the response. Assert the held message reports that deletion could not be confirmed.
+- **Two different song IDs.** Hold a failed Delete for song A, then successfully delete song B. At 2,600 ms, A’s feedback must appear on the ordinary layer. An in-memory mutation that keyed successes only by action passed all 54 tests. [Single-song fixture]
+- **A second success on the same song.** Successfully Load A once, reopen the list, then hold a failed Load of A behind a raised toast and retry successfully. At expiry, the held failure must disappear. An in-memory mutation that set the success count to `1` on every success also passed all 54 tests. [Load retry test]
+
+</details>
+
+My answers — stopped at the owner's terms (no patch after round 5); the owner's D11 chooses between merging
+`38de783` as it is (A2), merging `66154fd` (C2), and these fixes (B2, prepared, not reviewed by GPT):
+
+1. **Medium, an older response reports failure after a successful retry — agreed; B2 fix.** The success count is
+   taken when the click starts: `cloudRowStart(key)` (replacing `cloudRowFailed`) reads it before the cloud call
+   and returns the function that reports this attempt's failure.
+2. **Medium, the Delete line states an outcome the client cannot verify — agreed; B2 fix, GPT's wording.** The held
+   Delete line is "☁️ Couldn't confirm that song was deleted from the cloud." The Load line stays "☁️ That song didn't
+   load from the cloud.": nothing opened, so it is true either way.
+3. **Missing tests — all four added:** an older failure after a successful retry, for 🗑 and ▶ Load (nothing at
+   2,600 ms); a lost Delete answer after the store deleted it ("Couldn't confirm…", ordinary); a failed Delete of A
+   still shown after B is deleted; a failure held between two successes of the same Load retired.
+
+Mutation audit, against `tests/raised-toast.test.mjs`, 17/17 caught, GPT's two surviving mutants (successes keyed by
+action only; the count set to 1) among them, with "the count taken at the answer" and "the old Delete wording".

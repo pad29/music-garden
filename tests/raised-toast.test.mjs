@@ -356,7 +356,7 @@ test("TUN-138 review: a retried Share whose upload is still out at 2.6 s shows '
 // the same song has since succeeded (the owner's D7, option B). Driven through the real row buttons, the real
 // cloudSongDelete / cloudSongGet / cloudPush, and a fetch whose answers each test sets.
 const RESTING = "☁️ The cloud is resting just now — try again later.";
-const NOT_DELETED = "☁️ That song wasn't deleted from the cloud.", NOT_LOADED = "☁️ That song didn't load from the cloud.";
+const NOT_DELETED = "☁️ Couldn't confirm that song was deleted from the cloud.", NOT_LOADED = "☁️ That song didn't load from the cloud.";
 const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 function cloudGame() {
   const answers = { "DELETE songs": [], "GET songs": [], "PUT progress": [] }, sent = [];
@@ -376,11 +376,15 @@ function cloudGame() {
     storage: cachedIdToken({ "cognito:username": "test", sub: "sub-test" }) }) };
   g._syncUser = "test"; g._syncSub = "sub-test"; g.cloudSync = "ready";   // cloudPush may send, as after a sign-in
   let listed = [{ id: "c1", title: "Cloud tune" }];
+  const setList = list => { listed = list; };
   g.cloudSongList = async () => listed;
   const rows = []; g.mkBtn = (label, fn) => { rows.push({ label, fn }); return {}; };
   const row = label => rows.filter(r => r.label === label).at(-1);
   const answer = (key, status, body = {}) => answers[key].push(() => reply(status, body));
-  return { g, ...h, row, answer, sent, empty: () => { listed = []; } };
+  /** Queue an answer that arrives only when the returned function is called with (status, body). */
+  const later = key => { let settle; const p = new Promise(r => { settle = r; }); answers[key].push(() => p);
+    return (status, body = {}) => settle(reply(status, body)); };
+  return { g, ...h, rows, row, answer, later, sent, setList, empty: () => { listed = []; } };
 }
 
 test("TUN-138 review: a failed 🗑 with no raised toast showing says the cloud is resting at once, as before", async () => {
@@ -465,6 +469,80 @@ test("TUN-138 review: a ▶ Load retried successfully retires its own held failu
     clock.advance(1600);
     assert.equal(seen(), NOT_DELETED, "the Delete still failed: a Load's success doesn't retire it");
   }
+});
+
+// GPT's round 5 (two Mediums, fixed by the owner's B2): the success count is taken when the click starts, so a
+// retry that wins while the first attempt is still out retires that attempt's failure too; and a Delete whose
+// answer never arrived may have worked, so its line says only that it couldn't be confirmed.
+for (const [label, key] of [["🗑", "DELETE songs"], ["▶ Load", "GET songs"]]) {
+  test(`TUN-138 review (GPT round 5): an older ${label} that fails after a retry has succeeded says nothing`, async () => {
+    const { g, clock, seen, row, answer, later, empty } = cloudGame();
+    const loaded = []; g.loadSong = song => { loaded.push(song); };
+    await g.openMelodies();
+    const FULL = g.SHARE_REFUSED.full;
+    g.toast(FULL, true);                                 // 0 ms
+    clock.advance(200);
+    const firstAnswers = later(key);
+    const first = row(label).fn();                       // 200 ms: the first click, its answer still out
+    clock.advance(800);
+    if (key === "DELETE songs") { answer(key, 204); empty(); } else answer(key, 200, { id: "c1", song: g.famousToSong("mary") });
+    await row(label).fn();                               // 1,000 ms: the retry succeeds
+    if (key === "DELETE songs") assert.equal(g.cloudRowWins.get("delete:c1"), 1, "the retry deleted it");
+    else assert.equal(loaded.length, 1, "the retry opened the song");
+    clock.advance(200);
+    firstAnswers(503, { message: "Service Unavailable" }); await first;   // 1,200 ms: the first attempt fails
+    clock.advance(1399);
+    assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+    clock.advance(1);
+    assert.equal(seen(), null, "at 2,600 ms nothing: a retry started after it has succeeded");
+  });
+}
+
+test("TUN-138 review (GPT round 5): a Delete whose answer is lost says it couldn't be confirmed, not that it failed", async () => {
+  const { g, clock, seen, row, answer } = cloudGame();
+  await g.openMelodies();
+  const store = new Set(["c1"]);
+  g.toast(REFUSAL, true);
+  clock.advance(200);
+  g.__window.fetch = async () => { store.delete("c1"); throw new TypeError("Failed to fetch"); };   // deleted, then the line drops
+  await row("🗑").fn();
+  assert.equal(store.has("c1"), false, "the backing store no longer has it");
+  clock.advance(2400);
+  assert.equal(seen(), NOT_DELETED, "at 2,600 ms: it couldn't be confirmed, not raised");
+  assert.match(NOT_DELETED, /Couldn't confirm/);
+  void answer;
+});
+
+test("TUN-138 review (GPT round 5): deleting another song doesn't retire a held failure for this one", async () => {
+  const { g, clock, seen, answer, rows, setList } = cloudGame();
+  setList([{ id: "a", title: "A" }, { id: "b", title: "B" }]);
+  await g.openMelodies();
+  const [delA, delB] = rows.filter(r => r.label === "🗑");
+  g.toast(REFUSAL, true);
+  clock.advance(200);
+  answer("DELETE songs", 503, {}); await delA.fn();         // A fails: held
+  clock.advance(300);
+  setList([{ id: "a", title: "A" }]);
+  answer("DELETE songs", 204); await delB.fn();             // B is deleted
+  assert.equal(g.cloudRowWins.get("delete:b"), 1);
+  clock.advance(2100);
+  assert.equal(seen(), NOT_DELETED, "A's failure still shows, not raised: B's success says nothing about A");
+});
+
+test("TUN-138 review (GPT round 5): a second success on the same song retires a failure held after the first", async () => {
+  const { g, clock, seen, row, answer } = cloudGame();
+  const loaded = []; g.loadSong = song => { loaded.push(song); };
+  await g.openMelodies();
+  answer("GET songs", 200, { id: "c1", song: g.famousToSong("mary") }); await row("▶ Load").fn();   // a first success
+  await g.openMelodies();                                   // the list again
+  g.toast(REFUSAL, true);
+  clock.advance(200);
+  answer("GET songs", 503, {}); await row("▶ Load").fn();   // fails: held
+  clock.advance(800);
+  answer("GET songs", 200, { id: "c1", song: g.famousToSong("mary") }); await row("▶ Load").fn();   // a second success
+  assert.equal(loaded.length, 2);
+  clock.advance(1600);
+  assert.equal(seen(), null, "the failure held between the two successes is retired");
 });
 
 test("TUN-138 review: a held line's check that returns a string shows that string in its place, not raised", () => {
