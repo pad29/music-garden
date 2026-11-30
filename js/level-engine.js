@@ -128,7 +128,8 @@ function renderStage(){   // render the current step (or the whole level if it h
     return; }
   const L=currentLevel(), st=curStage(), U=scopeFeatures();
   { const lc=document.getElementById("levelCard"); if(lc) lc.style.display="";
-    const q=document.getElementById("questCard"); if(q) q.style.display="none"; }
+    const q=document.getElementById("questCard"); if(q) q.style.display="none";
+    questClearLeftovers(); }   // …and what a quest drew outside its card: rings, friends panel, progress line (TUN-151)
   resetTransient();
   levelDone=false; stepDone=false; nextBtn.style.display="none";
   const tag=L.steps?` &nbsp;(${currentStepIndex()+1}/${L.steps.length})`:"";

@@ -443,9 +443,13 @@ tempoEl.addEventListener("pointerdown",e=>{ const t=tempoTip; t.pointerFocus=tru
   else if(e.button===0 && t.drag===null && !fingerHoldsTempo()){ t.drag=e.pointerId;   // a press shows it at once…
     t.key=false; }                                  // …and takes over from the keyboard's number, as a finger does
   drawTempoTip(); });
-// A press on the word "Tempo" focuses the slider too: that focus is the press's, not the keyboard's.
-const tempoLabelEl=document.getElementById("tempoLabel"), pressedTempoLabel=()=>{ tempoTip.pointerFocus=true; };
-tempoLabelEl.addEventListener("pointerdown",pressedTempoLabel); tempoLabelEl.addEventListener("touchstart",pressedTempoLabel,{passive:true});
+// A press on the word "Tempo" focuses the slider too: that focus is the press's, not the keyboard's. A primary
+// press or a tap also hides a keyboard number already up: a slider that keeps its focus sends no new focus or blur
+// to do it (TUN-150). The next arrow key brings it back.
+const tempoLabelEl=document.getElementById("tempoLabel"), pressedTempoLabel=primary=>{ tempoTip.pointerFocus=true;
+  if(primary){ tempoTip.key=false; drawTempoTip(); } };
+tempoLabelEl.addEventListener("pointerdown",e=>pressedTempoLabel(e.button===0));
+tempoLabelEl.addEventListener("touchstart",()=>pressedTempoLabel(true),{passive:true});
 const endTempoPointer=e=>{ const t=tempoTip;   // that pointer's release, wherever it lands (another pointer's is not)
   if(e.pointerId===t.drag) t.drag=null; if(e.pointerId===t.touchP) t.touchP=null; drawTempoTip(); };
 addEventListener("pointerup",endTempoPointer); addEventListener("pointercancel",endTempoPointer);

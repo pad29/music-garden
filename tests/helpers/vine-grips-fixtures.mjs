@@ -111,7 +111,8 @@ let timerTrap = null;
 export function trapTimers() { timerTrap = []; return () => { const t = timerTrap; timerTrap = null; return t; }; }
 
 // `extra` adds elements of the test's own (a remembering #instr, say); every other element is as below.
-export function boot(extra = {}) {
+// `setup(window)`, if given, runs after the fixture's own (a `?dev` location, say — TUN-151).
+export function boot(extra = {}, { setup = null } = {}) {
   const vines = makeVines();
   const bag = makeVines();             // the same recording container serves the Toolbox
   const doc = listenerBag();          // the one keydown ladder (js/playback.js) registers on document
@@ -136,6 +137,7 @@ export function boot(extra = {}) {
       Object.defineProperty(w.document, "createElement", { value: () => makeDiv() });
       Object.defineProperty(w.document, "addEventListener", { value: doc.addEventListener });
       Object.defineProperty(w.document, "removeEventListener", { value: doc.removeEventListener });
+      if (setup) setup(w);
     },
   });
   g.openStudio();
