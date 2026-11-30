@@ -1,0 +1,586 @@
+// TUN-138: a raised toast (toast(msg, true), the sign-in refusal) stays readable for its whole 2.6 s when an
+// ordinary toast arrives meanwhile; the ordinary one waits and is shown afterwards, on its usual layer. With no
+// raised toast showing, ordinary toasts behave exactly as before.
+//
+// The game harness hands toast a swallowing stub and real timers, so these tests run js/helpers.js on its own,
+// in a small sandbox: a recording toast element and a fake clock. helpers.js needs nothing else at load.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { loadGame, cachedIdToken, FakeIdToken } from "./harness.mjs";
+
+const SRC = readFileSync(new URL("../js/helpers.js", import.meta.url), "utf8");
+
+function loadHelpers() {
+  let now = 0, nextId = 1;
+  const timers = new Map();   // id -> { at, fn }
+  const clock = {
+    get now() { return now; },
+    pending: () => timers.size,
+    /** Run every timer due by now+ms, in time order, the way a browser would. */
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        let due = null;
+        for (const [id, t] of timers) if (t.at <= end && (!due || t.at < due[1].at)) due = [id, t];
+        if (!due) break;
+        timers.delete(due[0]); now = due[1].at; due[1].fn();
+      }
+      now = end;
+    },
+  };
+  const toasts = [];
+  const makeEl = () => {
+    const cls = new Set();
+    return {
+      className: "", textContent: "", style: {},
+      classList: {
+        add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
+        toggle(c, force) { const on = force === undefined ? !cls.has(c) : !!force; on ? cls.add(c) : cls.delete(c); return on; },
+      },
+    };
+  };
+  const doc = {
+    getElementById: () => ({}),
+    createElement: () => { const el = makeEl(); toasts.push(el); return el; },
+    body: { appendChild() {} },
+  };
+  const ctx = vm.createContext({
+    document: doc, Math, String, Object, Array,
+    setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, { at: now + (ms || 0), fn }); return id; },
+    clearTimeout: id => { timers.delete(id); },
+  });
+  vm.runInContext(SRC + "\n;globalThis.__toast = toast;", ctx, { filename: "js/helpers.js" });
+  const el = toasts.find(e => e.className === "toast");
+  assert.ok(el, "helpers.js made its toast element");
+  /** What the player sees: the text while shown (↑ when raised), or null when the toast has faded. */
+  const seen = () => el.classList.contains("show") ? (el.classList.contains("above") ? "↑" : "") + el.textContent : null;
+  return { toast: ctx.__toast, el, clock, seen };
+}
+
+// A song too big for a #s= link (as tests/cloud-resting.test.mjs builds one).
+const BIG = () => ({ v: 3, meta: { title: "Hi", created: 1, updated: 1 }, palette: "pentatonic",
+  time: { cols: 16, tempo: 108, groove: 0 },
+  tracks: [{ kind: "melody", voice: "musicbox", notes: Array.from({ length: 900 }, (_, i) => ({ p: 48 + (i % 24), c: i % 16, len: 1 })) },
+    { kind: "drums", hits: [] }] });
+
+const REFUSAL = "☁️ Still signing in. Try again in a moment.";
+
+test("TUN-138: an ordinary toast fired during a raised one waits, then shows on its usual layer for its own 2.6 s", () => {
+  const { toast, clock, seen } = loadHelpers();
+  toast(REFUSAL, true);
+  assert.equal(seen(), "↑" + REFUSAL, "the refusal shows, raised");
+  clock.advance(0);                                   // the same moment: two Load answers landing together
+  toast("Couldn't load that song.");
+  assert.equal(seen(), "↑" + REFUSAL, "the second message doesn't replace the refusal");
+  clock.advance(2599);
+  assert.equal(seen(), "↑" + REFUSAL, "the refusal stays, raised, for its whole 2.6 s");
+  clock.advance(1);
+  assert.equal(seen(), "Couldn't load that song.", "at 2.6 s the held message shows, not raised");
+  clock.advance(2599);
+  assert.equal(seen(), "Couldn't load that song.", "for its own full 2.6 s");
+  clock.advance(1);
+  assert.equal(seen(), null, "then the toast fades");
+  assert.equal(clock.pending(), 0, "and no timer is left behind");
+});
+
+test("TUN-138: a held message arriving late in the raised toast's time still gets its own 2.6 s", () => {
+  const { toast, clock, seen } = loadHelpers();
+  toast(REFUSAL, true);
+  clock.advance(2500);
+  toast("✓ Saved");
+  assert.equal(seen(), "↑" + REFUSAL);
+  clock.advance(100);
+  assert.equal(seen(), "✓ Saved", "shown when the refusal's time is up, not at its own arrival + 2.6 s");
+  clock.advance(2599);
+  assert.equal(seen(), "✓ Saved");
+  clock.advance(1);
+  assert.equal(seen(), null);
+});
+
+test("TUN-138: of several ordinary toasts held behind a raised one, only the latest shows, as one replaces another today", () => {
+  const { toast, clock, seen } = loadHelpers();
+  toast(REFUSAL, true);
+  toast("first"); toast("second"); toast("third");
+  assert.equal(seen(), "↑" + REFUSAL);
+  clock.advance(2600);
+  assert.equal(seen(), "third", "the latest held message");
+  clock.advance(2600);
+  assert.equal(seen(), null, "and nothing after it: the earlier ones were replaced, not queued");
+});
+
+// GPT's PR review, round 2 (Medium): a later raised toast doesn't drop a held message — it is still relevant (a
+// Load's error, between two refusals). Round 1's dropping would have lost it; a line that can go stale says so
+// itself, with toast's third argument (below).
+test("TUN-138 review: a refusal over a refusal restarts its time and keeps the error held between them", () => {
+  const { toast, clock, seen } = loadHelpers();
+  const ERR = "Couldn't load that song.";
+  toast(REFUSAL, true);                               // 0 ms: the first cloud Load lands during the sign-in
+  clock.advance(200);
+  toast(ERR);                                         // 200 ms: the second Load's song is missing
+  clock.advance(1000);
+  toast(REFUSAL, true);                               // 1,200 ms: the third Load lands, refused again
+  clock.advance(2599);
+  assert.equal(seen(), "↑" + REFUSAL, "raised at 3,799 ms: the second refusal has its own whole 2.6 s");
+  clock.advance(1);
+  assert.equal(seen(), ERR, "at 3,800 ms the Load error shows, not raised");
+  clock.advance(2599);
+  assert.equal(seen(), ERR);
+  clock.advance(1);
+  assert.equal(seen(), null, "and clears at 6,400 ms");
+  assert.equal(clock.pending(), 0);
+});
+
+test("TUN-138 review: a held line whose stillTrue says no, or throws, is dropped; one it confirms is shown", () => {
+  for (const [what, check, shown] of [["false", () => false, null], ["throws", () => { throw new Error("x"); }, null],
+                                      ["true", () => true, "line"], ["truthy", () => 1, "line"]]) {
+    const { toast, clock, seen } = loadHelpers();
+    const asked = [];
+    toast(REFUSAL, true);
+    toast("line", false, () => { asked.push(clock.now); return check(); });
+    assert.deepEqual(asked, [], `${what}: not asked when it arrives`);
+    clock.advance(2600);
+    assert.deepEqual(asked, [2600], `${what}: asked once, when it would show`);
+    assert.equal(seen(), shown, what);
+  }
+  const { toast, seen } = loadHelpers();
+  let asked = 0;
+  toast("no raised one", false, () => { asked++; return false; });
+  assert.equal(seen(), "no raised one", "with no raised toast showing, stillTrue is never asked: shown at once, as before");
+  assert.equal(asked, 0);
+});
+
+// GPT's rounds 1 and 2, through the game's real shareSong and copyLink: a big song, signed in, the retry pressed
+// 200 ms after the first failure while it still shows. The real toast and a fake clock replace the harness's
+// swallowing toast; cloudSongCreate answers as each case says.
+const flush = () => new Promise(r => setImmediate(r));
+function shareGame(answers) {
+  const g = loadGame({ fresh: true });
+  const h = loadHelpers();
+  g.toast = h.toast;
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann" }) };
+  const asked = [], prompts = [];
+  g.cloudSongCreate = async () => { asked.push(h.clock.now); return answers.shift(); };
+  g.__window.prompt = (m, url) => { prompts.push(url); return null; };
+  assert.ok(g.encodeSong(BIG()).length > g.SHARE_MAX, "too big for a link, so it goes to the cloud");
+  return { g, ...h, asked, prompts };
+}
+
+test("TUN-138 review: a retried Share that fails again doesn't show 'Saving to the cloud…' after its failure", async () => {
+  const { g, clock, seen, asked } = shareGame(["full", "full"]);
+  const FULL = g.SHARE_REFUSED.full;
+  await g.shareSong(BIG());
+  assert.equal(seen(), "↑" + FULL, "the first Share's failure, raised");
+  clock.advance(200);
+  await g.shareSong(BIG());
+  assert.deepEqual(asked, [0, 200], "two requests, both answered");
+  assert.equal(seen(), "↑" + FULL, "the retry's failure, raised");
+  clock.advance(2599);
+  assert.equal(seen(), "↑" + FULL, "for its whole 2.6 s from the retry's answer");
+  clock.advance(1);
+  assert.equal(seen(), null, "then nothing: the retry's 'Saving to the cloud…' isn't shown after both requests ended");
+  clock.advance(5200);
+  assert.equal(seen(), null);
+});
+
+for (const [what, clipboard] of [["no clipboard", undefined],
+                                 ["a refused clipboard write", { writeText: () => Promise.reject(new Error("denied")) }]]) {
+  test(`TUN-138 review: a retried Share that succeeds, with ${what}, doesn't show 'Saving…' after the upload`, async () => {
+    const { g, clock, seen, prompts } = shareGame(["full", { id: "s9" }]);
+    g.__window.navigator = { ...g.__window.navigator, clipboard };
+    const FULL = g.SHARE_REFUSED.full;
+    await g.shareSong(BIG());
+    clock.advance(200);
+    const s = BIG(); await g.shareSong(s); await flush();
+    assert.deepEqual(prompts, [g.cloudLink("s9")], "the link is offered through prompt()");
+    assert.equal(s.meta.cloudId, "s9");
+    clock.advance(2399);
+    assert.equal(seen(), "↑" + FULL, "the first failure still raised at 2,599 ms");
+    clock.advance(1);
+    assert.equal(seen(), null, "at 2,600 ms nothing: the upload had settled, so 'Saving…' is stale");
+  });
+}
+
+test("TUN-138 review: a retried Share whose clipboard write is still pending at 2.6 s shows nothing, then 'Link copied'", async () => {
+  const { g, clock, seen } = shareGame(["full", { id: "s9" }]);
+  let copied; const written = [];
+  g.__window.navigator = { ...g.__window.navigator,
+    clipboard: { writeText: url => { written.push(url); return new Promise(r => { copied = r; }); } } };
+  await g.shareSong(BIG());
+  clock.advance(200);
+  await g.shareSong(BIG()); await flush();
+  assert.deepEqual(written, [g.cloudLink("s9")]);
+  clock.advance(2400);
+  assert.equal(seen(), null, "the upload settled before 2,600 ms, so its 'Saving…' isn't shown");
+  copied(); await flush();
+  assert.equal(seen(), "🔗 Link copied — paste it to a friend!", "the clipboard's own word, when it comes, not raised");
+});
+
+// GPT's round 2 (Low): the guest's "sign in to share" line, held behind the refusal while a sign-in is out, isn't
+// shown once that sign-in has finished; still a guest, it is.
+const SIGN_IN_LINE = "🌱 This song's too big for a link — sign in (🏡 Home) to share it from the cloud.";
+for (const [what, signsIn, shown] of [["the sign-in finishes meanwhile", true, null], ["still a guest", false, SIGN_IN_LINE]]) {
+  test(`TUN-138 review: a guest's held 'sign in to share' line, ${what}`, async () => {
+    const { g, clock, seen } = shareGame([]);
+    let user = null;
+    g.userPool = { getCurrentUser: () => user };
+    g.toast(REFUSAL, true);                             // 0 ms: a Load refused while the sign-in is out
+    clock.advance(200);
+    await g.shareSong(BIG());                           // 200 ms: no user yet
+    assert.equal(seen(), "↑" + REFUSAL);
+    clock.advance(800);
+    if (signsIn) user = { getUsername: () => "ann" };   // 1,000 ms: the sign-in completes, with no toast of its own
+    clock.advance(1599);
+    assert.equal(seen(), "↑" + REFUSAL, "the refusal raised at 2,599 ms");
+    clock.advance(1);
+    assert.equal(seen(), shown, signsIn ? "nothing at 2,600 ms: the player is signed in now" : "the line, not raised");
+  });
+}
+
+test("TUN-138: a raised toast still replaces an ordinary one at once, as before", () => {
+  const { toast, clock, seen } = loadHelpers();
+  toast("ordinary");
+  clock.advance(500);
+  toast(REFUSAL, true);
+  assert.equal(seen(), "↑" + REFUSAL);
+  clock.advance(2600);
+  assert.equal(seen(), null, "the replaced ordinary toast doesn't come back");
+});
+
+test("TUN-138: raised means toast(msg, true) only; other truthy values are ordinary and never held behind nothing", () => {
+  const { toast, clock, seen } = loadHelpers();
+  toast("one", 1);
+  assert.equal(seen(), "one", "1 doesn't raise it");
+  toast("two", "yes");
+  assert.equal(seen(), "two", "nor does a string — and an ordinary toast replaces an ordinary one at once");
+  clock.advance(2600);
+  assert.equal(seen(), null);
+  toast(REFUSAL, true);
+  toast("three", 1);
+  assert.equal(seen(), "↑" + REFUSAL, "a truthy non-true `above` is held like any ordinary toast");
+  clock.advance(2600);
+  assert.equal(seen(), "three");
+});
+
+test("TUN-138: ordinary toasts with no raised one showing behave exactly as before", () => {
+  const { toast, el, clock, seen } = loadHelpers();
+  toast("a");
+  assert.equal(seen(), "a");
+  clock.advance(2000);
+  toast("b");                                          // replaces at once, and restarts the 2.6 s
+  assert.equal(seen(), "b");
+  clock.advance(2599);
+  assert.equal(seen(), "b");
+  clock.advance(1);
+  assert.equal(seen(), null);
+  assert.equal(el.textContent, "b", "the text stays on the faded element, as before");
+  // After a raised toast has ended (its `above` class still set while fading), an ordinary toast shows at once.
+  toast(REFUSAL, true);
+  clock.advance(2600);
+  assert.equal(seen(), null, "the refusal fades with nothing held");
+  toast("c");
+  assert.equal(seen(), "c", "an ordinary toast after the raised one ends shows at once, not raised");
+  clock.advance(2600);
+  assert.equal(seen(), null);
+  assert.equal(clock.pending(), 0);
+});
+
+// GPT's PR review, round 3 (Low): a toast that a held line's check makes stands — it isn't erased by the end of
+// the old one, nor overwritten by the held line — and the held line is dropped.
+for (const [what, check, want] of [
+  ["a raised toast, then false", t => { t("new refusal", true); return false; }, "↑new refusal"],
+  ["a raised toast, then a throw", t => { t("new refusal", true); throw new Error("x"); }, "↑new refusal"],
+  ["an ordinary toast, then true", t => { t("newer"); return true; }, "newer"],
+]) {
+  test(`TUN-138 review: a held line's check that makes a toast itself (${what}) leaves that toast standing`, () => {
+    const { toast, clock, seen } = loadHelpers();
+    toast(REFUSAL, true);
+    toast("held", false, () => check(toast));
+    clock.advance(2600);
+    assert.equal(seen(), want, "at 2,600 ms the check's own toast shows, as asked; the held line doesn't");
+    clock.advance(2599);
+    assert.equal(seen(), want, "for its own whole 2.6 s");
+    clock.advance(1);
+    assert.equal(seen(), null, "and clears at 5,200 ms");
+    assert.equal(clock.pending(), 0);
+    toast("after");
+    assert.equal(seen(), "after", "nothing raised is left behind: the next ordinary toast shows at once");
+  });
+}
+
+test("TUN-138 review: a held line replaced by a later one — only the later one's check counts", () => {
+  {
+    const { toast, clock, seen } = loadHelpers();
+    let askedA = 0;
+    toast(REFUSAL, true);
+    toast("A", false, () => { askedA++; return true; });
+    toast("B");
+    clock.advance(2600);
+    assert.equal(askedA, 0, "A's check is never asked: A was replaced");
+    assert.equal(seen(), "B", "B shows, not raised");
+  }
+  {
+    const { toast, clock, seen } = loadHelpers();
+    let askedB = 0;
+    toast(REFUSAL, true);
+    toast("A");
+    toast("B", false, () => { askedB++; return false; });
+    clock.advance(2600);
+    assert.equal(askedB, 1, "B's check is asked once");
+    assert.equal(seen(), null, "neither line shows: B was stale, and A had been replaced");
+  }
+});
+
+test("TUN-138 review: a retried Share whose upload is still out at 2.6 s shows 'Saving…' then, and its failure after", async () => {
+  const { g, clock, seen } = shareGame([]);
+  const FULL = g.SHARE_REFUSED.full;
+  let answer;
+  g.cloudSongCreate = () => new Promise(r => { answer = r; });
+  const first = g.shareSong(BIG()); answer("full"); await first;
+  assert.equal(seen(), "↑" + FULL);
+  clock.advance(200);
+  const retry = g.shareSong(BIG());                    // its upload stays out
+  clock.advance(2399);
+  assert.equal(seen(), "↑" + FULL, "the first failure raised at 2,599 ms");
+  clock.advance(1);
+  assert.equal(seen(), "☁️ Saving to the cloud…", "at 2,600 ms the upload is still out, so 'Saving…' is true: shown, not raised");
+  answer("full"); await retry;
+  assert.equal(seen(), "↑" + FULL, "the retry's failure replaces it at once, raised");
+});
+
+// GPT's rounds 3 and 4: a cloud row's failed Load or Delete says "The cloud is resting just now — try again later"
+// at once, as before. Held behind a raised toast, that claim about the cloud *now* can be stale when it shows, and the
+// shared cloudResting flag can't tell (round 4: a background progress save changes it, whatever happened to the
+// song). So a held one becomes the plain fact that this action failed, and nothing at all once the same action on
+// the same song has since succeeded (the owner's D7, option B). Driven through the real row buttons, the real
+// cloudSongDelete / cloudSongGet / cloudPush, and a fetch whose answers each test sets.
+const RESTING = "☁️ The cloud is resting just now — try again later.";
+const NOT_DELETED = "☁️ Couldn't confirm that song was deleted from the cloud.", NOT_LOADED = "☁️ That song didn't load from the cloud.";
+const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+function cloudGame() {
+  const answers = { "DELETE songs": [], "GET songs": [], "PUT progress": [] }, sent = [];
+  const g = loadGame({ fresh: true, elements: { moverlay: { style: { display: "flex" } } }, setup: w => {
+    w.fetch = async (url, opts = {}) => {
+      const key = `${opts.method || "GET"} ${/\/progress$/.test(String(url)) ? "progress" : "songs"}`;
+      sent.push(key);
+      const next = answers[key] && answers[key].shift();
+      if (!next) throw new Error("no answer set for " + key);
+      return next();
+    }; } });
+  const h = loadHelpers();
+  g.toast = h.toast;
+  g.freshId = async () => ({ token: "test-token", sub: "sub-test" });
+  g.__window.AmazonCognitoIdentity = { CognitoIdToken: FakeIdToken };
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "test", signOut() {},
+    storage: cachedIdToken({ "cognito:username": "test", sub: "sub-test" }) }) };
+  g._syncUser = "test"; g._syncSub = "sub-test"; g.cloudSync = "ready";   // cloudPush may send, as after a sign-in
+  let listed = [{ id: "c1", title: "Cloud tune" }];
+  const setList = list => { listed = list; };
+  g.cloudSongList = async () => listed;
+  const rows = []; g.mkBtn = (label, fn) => { rows.push({ label, fn }); return {}; };
+  const row = label => rows.filter(r => r.label === label).at(-1);
+  const answer = (key, status, body = {}) => answers[key].push(() => reply(status, body));
+  /** Queue an answer that arrives only when the returned function is called with (status, body). */
+  const later = key => { let settle; const p = new Promise(r => { settle = r; }); answers[key].push(() => p);
+    return (status, body = {}) => settle(reply(status, body)); };
+  return { g, ...h, rows, row, answer, later, sent, setList, empty: () => { listed = []; } };
+}
+
+test("TUN-138 review: a failed 🗑 with no raised toast showing says the cloud is resting at once, as before", async () => {
+  for (const [label, key] of [["🗑", "DELETE songs"], ["▶ Load", "GET songs"]]) {
+    const { g, seen, row, answer } = cloudGame();
+    await g.openMelodies();
+    answer(key, 503, { message: "Service Unavailable" });
+    await row(label).fn();
+    assert.equal(seen(), RESTING, `${label}: the same line, at once, not raised`);
+  }
+});
+
+test("TUN-138 review (GPT round 4): a Delete retried successfully, then a failed progress save — no 'try again' for a song that's gone", async () => {
+  const { g, clock, seen, row, answer, sent, empty } = cloudGame();
+  await g.openMelodies();
+  const FULL = g.SHARE_REFUSED.full;
+  g.toast(FULL, true);                                   // 0 ms: a Share refused with 409, raised
+  clock.advance(200);
+  answer("DELETE songs", 503, { message: "Service Unavailable" });
+  await row("🗑").fn();                                  // 200 ms: the Delete fails: held
+  assert.equal(g.cloudResting, true);
+  clock.advance(800);
+  answer("DELETE songs", 204); empty();
+  await row("🗑").fn();                                  // 1,000 ms: the retry deletes it; the list is empty
+  clock.advance(200);
+  answer("PUT progress", 503, { message: "Service Unavailable" });
+  assert.equal(await g.cloudPush(), false);              // 1,200 ms: a progress save fails
+  assert.equal(g.cloudResting, true, "the shared flag says resting again — it can't tell the song's story");
+  assert.deepEqual(sent, ["DELETE songs", "DELETE songs", "PUT progress"]);
+  clock.advance(1399);
+  assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+  clock.advance(1);
+  assert.equal(seen(), null, "at 2,600 ms nothing: that Delete has since succeeded");
+});
+
+for (const [label, key, fact] of [["🗑", "DELETE songs", NOT_DELETED], ["▶ Load", "GET songs", NOT_LOADED]]) {
+  for (const [what, save] of [["a progress save succeeds meanwhile", 200], ["a progress save fails meanwhile", 503], ["no other call", null]]) {
+    test(`TUN-138 review (GPT round 4): a failed ${label} never retried, ${what} — the plain fact that it failed`, async () => {
+      const { g, clock, seen, row, answer } = cloudGame();
+      await g.openMelodies();
+      const FULL = g.SHARE_REFUSED.full;
+      g.toast(FULL, true);                               // 0 ms
+      clock.advance(200);
+      answer(key, 503, { message: "Service Unavailable" });
+      await row(label).fn();                             // 200 ms: fails, held
+      clock.advance(1000);
+      if (save !== null) { answer("PUT progress", save); await g.cloudPush(); }   // 1,200 ms
+      clock.advance(1399);
+      assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+      clock.advance(1);
+      assert.equal(seen(), fact, "at 2,600 ms: that it failed, not raised, and no claim about the cloud now");
+      clock.advance(2599);
+      assert.equal(seen(), fact);
+      clock.advance(1);
+      assert.equal(seen(), null, "cleared at 5,200 ms");
+    });
+  }
+}
+
+test("TUN-138 review: a ▶ Load retried successfully retires its own held failure, but not a Delete's", async () => {
+  {
+    const { g, clock, seen, row, answer } = cloudGame();
+    await g.openMelodies();
+    g.toast(REFUSAL, true);
+    clock.advance(200);
+    answer("GET songs", 503, {}); await row("▶ Load").fn();                       // fails, held
+    clock.advance(800);
+    const loaded = []; g.loadSong = song => { loaded.push(song); };              // opening the Studio has toasts of its own
+    answer("GET songs", 200, { id: "c1", song: g.famousToSong("mary") }); await row("▶ Load").fn();   // loads
+    assert.equal(loaded.length, 1, "the retry loaded the song");
+    clock.advance(1600);
+    assert.equal(seen(), null, "the Load has since succeeded: its old failure isn't shown");
+  }
+  {
+    const { g, clock, seen, row, answer } = cloudGame();
+    await g.openMelodies();
+    g.toast(REFUSAL, true);
+    clock.advance(200);
+    answer("DELETE songs", 503, {}); await row("🗑").fn();                         // the Delete fails, held
+    clock.advance(800);
+    g.cloudRowWon("load:c1");                                                     // a Load of the same song succeeds
+    clock.advance(1600);
+    assert.equal(seen(), NOT_DELETED, "the Delete still failed: a Load's success doesn't retire it");
+  }
+});
+
+// GPT's round 5 (two Mediums, fixed by the owner's B2): the success count is taken when the click starts, so a
+// retry that wins while the first attempt is still out retires that attempt's failure too; and a Delete whose
+// answer never arrived may have worked, so its line says only that it couldn't be confirmed.
+for (const [label, key] of [["🗑", "DELETE songs"], ["▶ Load", "GET songs"]]) {
+  test(`TUN-138 review (GPT round 5): an older ${label} that fails after a retry has succeeded says nothing`, async () => {
+    const { g, clock, seen, row, answer, later, empty } = cloudGame();
+    const loaded = []; g.loadSong = song => { loaded.push(song); };
+    await g.openMelodies();
+    const FULL = g.SHARE_REFUSED.full;
+    g.toast(FULL, true);                                 // 0 ms
+    clock.advance(200);
+    const firstAnswers = later(key);
+    const first = row(label).fn();                       // 200 ms: the first click, its answer still out
+    clock.advance(800);
+    if (key === "DELETE songs") { answer(key, 204); empty(); } else answer(key, 200, { id: "c1", song: g.famousToSong("mary") });
+    await row(label).fn();                               // 1,000 ms: the retry succeeds
+    if (key === "DELETE songs") assert.equal(g.cloudRowWins.get("delete:c1"), 1, "the retry deleted it");
+    else assert.equal(loaded.length, 1, "the retry opened the song");
+    clock.advance(200);
+    firstAnswers(503, { message: "Service Unavailable" }); await first;   // 1,200 ms: the first attempt fails
+    clock.advance(1399);
+    assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+    clock.advance(1);
+    assert.equal(seen(), null, "at 2,600 ms nothing: a retry started after it has succeeded");
+  });
+}
+
+test("TUN-138 review (GPT round 5): a Delete whose answer is lost says it couldn't be confirmed, not that it failed", async () => {
+  const { g, clock, seen, row, answer } = cloudGame();
+  await g.openMelodies();
+  const store = new Set(["c1"]);
+  g.toast(REFUSAL, true);
+  clock.advance(200);
+  g.__window.fetch = async () => { store.delete("c1"); throw new TypeError("Failed to fetch"); };   // deleted, then the line drops
+  await row("🗑").fn();
+  assert.equal(store.has("c1"), false, "the backing store no longer has it");
+  clock.advance(2400);
+  assert.equal(seen(), NOT_DELETED, "at 2,600 ms: it couldn't be confirmed, not raised");
+  assert.match(NOT_DELETED, /Couldn't confirm/);
+  void answer;
+});
+
+test("TUN-138 review (GPT round 5): deleting another song doesn't retire a held failure for this one", async () => {
+  const { g, clock, seen, answer, rows, setList } = cloudGame();
+  setList([{ id: "a", title: "A" }, { id: "b", title: "B" }]);
+  await g.openMelodies();
+  const [delA, delB] = rows.filter(r => r.label === "🗑");
+  g.toast(REFUSAL, true);
+  clock.advance(200);
+  answer("DELETE songs", 503, {}); await delA.fn();         // A fails: held
+  clock.advance(300);
+  setList([{ id: "a", title: "A" }]);
+  answer("DELETE songs", 204); await delB.fn();             // B is deleted
+  assert.equal(g.cloudRowWins.get("delete:b"), 1);
+  clock.advance(2100);
+  assert.equal(seen(), NOT_DELETED, "A's failure still shows, not raised: B's success says nothing about A");
+});
+
+test("TUN-138 review (GPT round 5): a second success on the same song retires a failure held after the first", async () => {
+  const { g, clock, seen, row, answer } = cloudGame();
+  const loaded = []; g.loadSong = song => { loaded.push(song); };
+  await g.openMelodies();
+  answer("GET songs", 200, { id: "c1", song: g.famousToSong("mary") }); await row("▶ Load").fn();   // a first success
+  await g.openMelodies();                                   // the list again
+  g.toast(REFUSAL, true);
+  clock.advance(200);
+  answer("GET songs", 503, {}); await row("▶ Load").fn();   // fails: held
+  clock.advance(800);
+  answer("GET songs", 200, { id: "c1", song: g.famousToSong("mary") }); await row("▶ Load").fn();   // a second success
+  assert.equal(loaded.length, 2);
+  clock.advance(1600);
+  assert.equal(seen(), null, "the failure held between the two successes is retired");
+});
+
+test("TUN-138 review: a held line's check that returns a string shows that string in its place, not raised", () => {
+  const { toast, clock, seen } = loadHelpers();
+  toast(REFUSAL, true);
+  toast("claim", false, () => "fact");
+  clock.advance(2600);
+  assert.equal(seen(), "fact");
+  const h2 = loadHelpers();
+  h2.toast("claim", false, () => "fact");
+  assert.equal(h2.seen(), "claim", "with no raised toast showing, the line itself, at once — the check isn't asked");
+});
+
+// GPT's round 4 (Low, test only): "Couldn't load that song." is about the request, not the cloud's state, so it
+// carries no check — pinned through the real ▶ Load and the real cloudSongGet meeting the API's own 404. A check
+// added here (as on the "resting" lines) would drop it: the 404 tells cloudCall the cloud is awake.
+test("TUN-138 review: a cloud ▶ Load the API says is gone, held behind a raised toast, still says so", async () => {
+  const g = loadGame({ fresh: true, elements: { moverlay: { style: { display: "flex" } } }, setup: w => {
+    w.fetch = async url => ({ ok: false, status: 404, json: async () => ({ error: "not found" }), url: String(url) }); } });
+  const { toast, clock, seen } = loadHelpers();
+  g.toast = toast;
+  g.userPool = { getCurrentUser: () => ({ getUsername: () => "ann", signOut() {},
+    getSession: cb => cb(null, { isValid: () => true, getIdToken: () => ({ payload: { "cognito:username": "ann" }, getJwtToken: () => "t" }) }) }) };
+  g.cloudSongList = async () => [{ id: "c1", title: "Cloud tune" }];
+  const rows = []; g.mkBtn = (label, fn) => { rows.push({ label, fn }); return {}; };
+  await g.openMelodies();
+  const FULL = g.SHARE_REFUSED.full;
+  g.toast(FULL, true);                                  // 0 ms: a Share's failure, raised
+  clock.advance(200);
+  await rows.filter(r => r.label === "▶ Load").at(-1).fn();   // 200 ms: the API answers 404 {"error":"not found"}
+  assert.equal(g.cloudResting, false, "the API answered: the cloud is awake");
+  assert.equal(seen(), "↑" + FULL);
+  clock.advance(2399);
+  assert.equal(seen(), "↑" + FULL, "the Share failure raised at 2,599 ms");
+  clock.advance(1);
+  assert.equal(seen(), "⚠️ Couldn't load that song.", "at 2,600 ms the Load's line, not raised");
+  clock.advance(2599);
+  assert.equal(seen(), "⚠️ Couldn't load that song.");
+  clock.advance(1);
+  assert.equal(seen(), null, "cleared at 5,200 ms");
+});

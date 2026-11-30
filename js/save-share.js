@@ -174,9 +174,11 @@ async function shareSong(s){
   // The line comes first: marking the cloud resting redraws Home's panel, which reads the account again and may
   // throw too. cloudResting is set before that redraw, which clears the panel and its flags before it reads.
   let who; try{ who=signedIn(); }catch(e){ toast(CLOUD_RESTING.share, true); try{ cloudCall()(false); }catch(e2){} return; }
-  if(!who){ toast("🌱 This song's too big for a link — sign in (🏡 Home) to share it from the cloud."); return; }
-  toast("☁️ Saving to the cloud…");
-  const res=await cloudSongCreate(s, s.meta&&s.meta.title, "unlisted");
+  // Both lines may wait behind a raised toast (TUN-138): each is shown then only if it is still true — no sign-in
+  // has finished meanwhile, and the upload hasn't settled (whatever the clipboard does after).
+  if(!who){ toast("🌱 This song's too big for a link — sign in (🏡 Home) to share it from the cloud.", false, ()=>!signedIn()); return; }
+  let saving=true; toast("☁️ Saving to the cloud…", false, ()=>saving);
+  let res; try{ res=await cloudSongCreate(s, s.meta&&s.meta.title, "unlisted"); } finally{ saving=false; }
   if(res&&res.id){ if(s.meta) s.meta.cloudId=res.id; copyLink(cloudLink(res.id)); }
   // else busy, or switched off at the month's budget (TUN-87): the same calm line. Raised: a Jukebox row shares
   // with the Jukebox still open, and this line is the one the player must read (TUN-111).
@@ -214,6 +216,16 @@ function famousToSong(id){ const f=FAMOUS[id]; if(!f) return null; const v=f.juk
   return { v:3, meta:{title:f.title,created:now,updated:now,author:"Tune Garden",famous:id},
     palette:famousPalette(id), time,
     tracks:[{kind:"melody",voice:"musicbox",notes},{kind:"drums",hits}] }; }
+// A cloud row's Load or Delete that failed says the cloud is resting, at once as before. Held behind a raised toast
+// (TUN-138), that claim about the cloud now may be stale when it shows, whatever another call has found meanwhile:
+// it becomes the plain fact that this action failed, and nothing at all once the same action on the same song has
+// since succeeded — since the click, not since the answer, so a retry that wins while the first is still out retires
+// it too (GPT, round 5). cloudRowWins counts each "load:<id>" / "delete:<id>" success; cloudRowStart, called as the
+// click starts, returns how to say that this attempt failed.
+const cloudRowWins=new Map();
+function cloudRowWon(key){ cloudRowWins.set(key,(cloudRowWins.get(key)||0)+1); }
+function cloudRowStart(key){ const n=cloudRowWins.get(key)||0;
+  return fact=>toast(CLOUD_RESTING.song, false, ()=>(cloudRowWins.get(key)||0)===n && fact); }
 async function openMelodies(){ const a=getSaves(); mlist.innerHTML="";
   // --- Famous Songs (built-in) ---
   mlist.appendChild(mhint("🌟 Famous Songs"));
@@ -251,11 +263,15 @@ async function openMelodies(){ const a=getSaves(); mlist.innerHTML="";
     cloud.forEach(it=>{ const row=document.createElement("div"); row.className="mrow";
       const nm=document.createElement("span"); nm.className="mname"; nm.textContent=(it.title||"Untitled")+" ☁️"; row.appendChild(nm);
       // Refused at the click too: a fetch begun mid-sign-in could land after it, with no fresh click (TUN-135 review).
-      row.appendChild(mkBtn("▶ Load",async()=>{ if(studioWaitsForSignIn()) return;
+      row.appendChild(mkBtn("▶ Load",async()=>{ if(studioWaitsForSignIn()) return; const failed=cloudRowStart("load:"+it.id);
         const res=await cloudSongGet(it.id);   // null: no such song; false: the cloud is resting
-        if(res&&res.song){ if(res.song.meta) res.song.meta.cloudId=it.id; loadSong(res.song); } else toast(res===null ? "⚠️ Couldn't load that song." : CLOUD_RESTING.song); }));
+        if(res&&res.song){ cloudRowWon("load:"+it.id); if(res.song.meta) res.song.meta.cloudId=it.id; loadSong(res.song); }
+        else if(res===null) toast("⚠️ Couldn't load that song.");
+        else failed("☁️ That song didn't load from the cloud."); }));
       row.appendChild(mkBtn("🔗",()=>copyLink(cloudLink(it.id))));
-      row.appendChild(mkBtn("🗑",async()=>{ if(await cloudSongDelete(it.id)) openMelodies(); else toast(CLOUD_RESTING.song); }));
+      row.appendChild(mkBtn("🗑",async()=>{ const failed=cloudRowStart("delete:"+it.id);
+        if(await cloudSongDelete(it.id)){ cloudRowWon("delete:"+it.id); openMelodies(); }
+        else failed("☁️ Couldn't confirm that song was deleted from the cloud."); }));   // a lost answer may hide a delete that worked
       mlist.appendChild(row); });
   }
 }
