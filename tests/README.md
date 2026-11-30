@@ -146,10 +146,12 @@ finish, and presses the controls the game wires — Home's Close, backdrop, a la
 on the map it draws (a stand-in `<svg>`), the quest card and a quest-trail row, the landing's Show and Back —
 busy and idle.
 
-**The landing screen is modal (TUN-139).** `landing-modal.test.mjs` gives `<body>` children that keep
-`inert` and presses the landing's own controls: while it is up, everything behind it is inert (☰ and its menu
-among it) but the landing, the toast and the scripts, and what was inert before stays so; ▶ Start playing and a
-sign-in give the page back, a failed sign-in keeps it inert. What `inert` does in a browser, and the native Tab
+**The landing screen is modal (TUN-139).** `landing-modal.test.mjs` boots the game with `<body>` children that
+keep `inert` — the same objects as the game's id lookups, in place before the scripts run — so it reads what the
+first-load gate itself did: everything behind the landing is inert (☰ and its menu among it) but the landing,
+the toast and the scripts, and what was inert before stays so; ▶ Start playing and a sign-in give the page back,
+a refused one keeps it inert; a card boot's first render opened (a stored finale) waits inert under the landing;
+and the landing's z-index is above every other overlay's. What `inert` does in a browser, and the native Tab
 walk, it cannot reach: those are the browser check's and the owner's keyboard steps.
 
 **The cloud resting (TUN-87).** `cloud-resting.test.mjs` answers every way a switched-off or busy API can
