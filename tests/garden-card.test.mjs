@@ -705,6 +705,39 @@ test("TUN-128 (51, 57): Home's form keeps its words, its message and Sign in whe
   }
 });
 
+// TUN-159: an old cloud row whose fields the restore can't use is TUN-106's failed load, through Home's real form.
+test("TUN-159: Home's form with a cloud garden that can't be restored keeps this device's garden, says the cloud is resting, and sends no save", async () => {
+  const rows = {
+    "a level of 0.5": { v: 1, current: "intro", packages: { intro: { level: 0.5, maxLevel: 3, completed: false } }, settings: {} },
+    "a metRegions of {}": { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: {}, metRegions: {} },
+  };
+  for (const [name, row] of Object.entries(rows)) {
+    const t = cardGame();
+    t.g.onSignedIn = t.realOnSignedIn;
+    const w = t.g.__window, realSet = w.setTimeout, saves = [];
+    w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
+    t.g.progress.packages.intro = { level: 1, maxLevel: 1, completed: false }; t.g.commitProgress();
+    const stored = w.localStorage.getItem("mg_progress"), playing = JSON.stringify(t.g.progress), level = t.g.levelIdx;
+    t.session.api = method => (method === "GET" ? { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(row)) }
+      : assert.fail(`${name}: a PUT after a failed load`));
+    t.g.renderAuth();
+    const { done } = submitHome(t, "brave-otter-42", "acorn map tulip wren");
+    await done;
+    assert.equal(w.localStorage.getItem("mg_progress"), stored, `${name}: the device save survives`);
+    assert.equal(JSON.stringify(t.g.progress), playing, `${name}: nothing applied`);
+    assert.equal(t.g.levelIdx, level, `${name}: play stays on this device's level`);
+    assert.equal(t.g.cloudSync, "unreachable", name);
+    assert.equal(inputs(t.authbox).length, 0, `${name}: a failed load is still a sign-in: the form goes`);
+    assert.match(t.authbox.textContent, /Signed in as .* the cloud is resting just now\. Your cloud garden is safe there, and what you play now is kept on this device\./, name);
+    // A later local save lands on the device and sends nothing.
+    t.g.progress.packages.intro.level = 2; t.g.commitProgress();
+    for (const f of saves.splice(0)) await f();
+    assert.equal(JSON.parse(w.localStorage.getItem("mg_progress")).packages.intro.level, 2, `${name}: the save lands on this device`);
+    assert.equal(await t.g.cloudPush(), false);
+    assert.deepEqual(t.session.requests.map(r => r.method), ["GET"], `${name}: one load, no write`);
+  }
+});
+
 test("TUN-128 (51, 57; round 1, 4 and 6): reopening Home keeps a waiting form; a newer sign-in wins, and the older one leaves the form alone", async () => {
   let releaseA; const heldA = new Promise(r => { releaseA = r; });
   const t = cardGame({ landing: true });

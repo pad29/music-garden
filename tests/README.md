@@ -113,7 +113,10 @@ and a made-up package released with every doc updated truthfully must pass — s
 
 **Cloud progress sync (TUN-106).** `cloud-sync.test.mjs` signs a stub Cognito user in (a protocol stub,
 not the SDK) and answers `GET`/`PUT /progress` with a per-test `fetch`: a load that returns progress, `null`,
-429, 500, 503, a network error, a body that is not JSON, or a 200 that is not progress. A failed load must
+429, 500, 503, a network error, a body that is not JSON, a 200 that is not progress, or (TUN-159) old progress
+whose fields the restore can't use, which also leaves the device's save byte for byte. Its `RESTORABLE` table
+holds the odd rows that must still load, so the check can't lock a player out; `garden-card.test.mjs` drives
+two of the refused rows through Home's real form. A failed load must
 send no `PUT` — not at sign-in, not on a later save, not from `cloudPush` — and the sign-in panel must say
 the cloud couldn't be reached. Users can switch and their tokens can be held back, so a load or push that
 returns after sign-out or another player's sign-in is shown to do nothing. `scheduleCloud`'s 900 ms timer is caught and run by hand, and the panel's text is read through

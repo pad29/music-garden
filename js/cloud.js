@@ -35,8 +35,31 @@ const CLOUD_RESTING={
   list:"☁️ The cloud is resting just now — your cloud songs are safe there. Try again in a moment.",
   signUp:"🌱 The garden isn't taking new accounts just now. Keep playing as a guest — your garden is saved on this device — and try again another day.",
 };
-// What a load may apply: an object with a packages object. Anything else but an explicit null is a failed load.
-const loadableProgress=p=> !!p && typeof p==="object" && !Array.isArray(p) && !!p.packages && typeof p.packages==="object" && !Array.isArray(p.packages);
+// What a load may apply: an object with a packages object, whose fields the restore can use (TUN-159). Anything else
+// but an explicit null is a failed load — refused, never repaired, so the cloud copy stays exactly as it is.
+const loadableShape=p=> !!p && typeof p==="object" && !Array.isArray(p) && !!p.packages && typeof p.packages==="object" && !Array.isArray(p.packages);
+const loadableProgress=p=> loadableShape(p) && !restoreProblem(p);
+// The first field of a pulled garden the restore can't use, or "" (TUN-159). Old rows come back as they were stored,
+// and one of these would throw partway through applyProgress, after the row is stored. Null counts as absent: every
+// reader falls back to its default on it. Not checked, because each restores: instruments (ensureInstruments rebuilds
+// an odd one), a toolbox (loadScopeToolbox drops damaged tools), voice, tempo, speak and click (read with defaults),
+// unknown keys and ids, and a level past a package's end (setPlayScope clamps it, as for a local save).
+function restoreProblem(p){
+  const rec=x=> !!x && typeof x==="object" && !Array.isArray(x);
+  const level=x=> Number.isInteger(x) && x>=0 && x<=200;   // the server's LEVEL_MAX (backend/src/validate.mjs)
+  // A name a catalog only inherits ("constructor", "__proto__") passes a lookup and has none of an entry's fields.
+  const inherited=(cat,k)=> k!=null && cat[k]!==undefined && !Object.prototype.hasOwnProperty.call(cat,k);
+  for(const id of Object.keys(p.packages)){ const pp=p.packages[id]; if(pp==null) continue;
+    if(!rec(pp)) return "packages."+id;   // pkgProg would hand it out, and a save's fields would be lost
+    for(const k of ["level","maxLevel","done"]) if(pp[k]!=null && !level(pp[k])) return "packages."+id+"."+k;
+    if(pp.completed!=null && typeof pp.completed!=="boolean") return "packages."+id+".completed"; }
+  if(inherited(PACKAGES,p.current)) return "current";
+  if(rec(p.companion) && inherited(COMPANIONS,p.companion.type)) return "companion";
+  for(const k of ["metRegions","colors"]) if(p[k]!=null && !Array.isArray(p[k])) return k;
+  const s=p.settings, mix=rec(s) && rec(s.mix) ? s.mix : null;
+  // A gain is copied over its default as it is (applyMix): even a null one would silence its bus.
+  if(mix) for(const k of ["voice","band","drums"]) if(Object.prototype.hasOwnProperty.call(mix,k) && !(typeof mix[k]==="number" && mix[k]>=0 && mix[k]<=2)) return "settings.mix."+k;
+  return ""; }
 // An account is a garden name and a passphrase, nothing else (TUN-93): no attributes, no validation data. The
 // library's signUp takes them by position: (username, password, attributes, validationData, callback).
 function cogSignUp(username,password){ return new Promise((res,rej)=>{
@@ -221,7 +244,9 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
     // or read aloud, and this run may not write (TUN-128) — all decided before TUN-112's block below.
     if(pull.lost || !owns()){ loseSync(); return NO; }
     const cloud=pull.ok ? pull.progress : undefined;
-    if(cloud!==null && !loadableProgress(cloud)){ cloudSync="unreachable"; return finish(undefined,{ signedIn:true, saved:false }); }   // only an explicit null means "nothing saved yet"
+    if(cloud!==null && !loadableProgress(cloud)){ cloudSync="unreachable";   // only an explicit null means "nothing saved yet"
+      if(pull.ok) console.warn("Tune Garden: the cloud garden can't be restored, so it is left as it is", loadableShape(cloud) ? restoreProblem(cloud) : "its shape");
+      return finish(undefined,{ signedIn:true, saved:false }); }
     cloudSync="ready";
     // the loaded level is where play resumes: its render reads the story, once, and waits for an instrument card that
     // is up (TUN-112: a further enterPlay() read it a second time, under the first, and over the card). Not while the

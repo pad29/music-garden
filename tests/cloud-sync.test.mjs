@@ -38,6 +38,51 @@ const FAILURES = {
   "a 200 whose packages is a string": () => reply(200, { ...clone(CLOUD), packages: "intro" }),
   "a 200 whose packages is an array": () => reply(200, { ...clone(CLOUD), packages: [] }),
 };
+// TUN-159: rows of the right shape whose fields the restore can't use. Old rows come back as they were stored; each
+// of these would throw partway through applyProgress, or hand a save a record it can't keep. Refused, never repaired.
+const intro = fields => ({ ...clone(CLOUD), packages: { intro: { ...CLOUD.packages.intro, ...fields } } });
+const settingsMix = mix => ({ ...clone(CLOUD), settings: { voice: "piano", mix: { voice: 1, band: 1, drums: 1, ...mix } } });
+const UNRESTORABLE = {
+  "a level of 0.5": intro({ level: 0.5 }),
+  "a level of -1": intro({ level: -1 }),
+  "a level of \"3\"": intro({ level: "3" }),
+  "a level of 201": intro({ level: 201 }),
+  "a maxLevel of 1.5": intro({ maxLevel: 1.5 }),
+  "a done of \"2\"": intro({ done: "2" }),
+  "a completed of \"yes\"": intro({ completed: "yes" }),
+  "a package record that is an array": { ...clone(CLOUD), packages: { intro: [] } },
+  "a package record that is a number": { ...clone(CLOUD), packages: { intro: 5 } },
+  "a package record that is a string": { ...clone(CLOUD), packages: { intro: "level 3" } },
+  "a current that PACKAGES only inherits": { ...clone(CLOUD), current: "constructor" },
+  "a current of __proto__": { ...clone(CLOUD), current: "__proto__" },
+  "a companion type that COMPANIONS only inherits": { ...clone(CLOUD), companion: { type: "toString" } },
+  "a metRegions that is an object": { ...clone(CLOUD), metRegions: {} },
+  "a metRegions that is a string": { ...clone(CLOUD), metRegions: "first-garden" },
+  "a colors that is a string": { ...clone(CLOUD), colors: "FB" },
+  "a mix gain that is a string": settingsMix({ voice: "loud" }),
+  "a mix gain of 3": settingsMix({ band: 3 }),
+  "a mix gain of null": settingsMix({ drums: null }),
+  "a mix gain of Infinity": settingsMix({ voice: Infinity }),
+};
+for (const [name, row] of Object.entries(UNRESTORABLE)) FAILURES[`a 200 with ${name}`] = () => reply(200, clone(row));
+// …and rows that must still load (TUN-159): a rule too strict would lock a player out of their cloud garden on every
+// device. Null counts as absent; instruments is rebuilt by ensureInstruments; a level past the end is clamped, as for a
+// local save; an id the catalog no longer has is kept.
+const RESTORABLE = {
+  "the ordinary cloud garden": clone(CLOUD),
+  "null fields": { ...intro({ maxLevel: null, done: null, completed: null }), current: null, companion: null, metRegions: null, colors: null, instruments: null, settings: null },
+  "a null package record": { ...clone(CLOUD), packages: { intro: { level: 3 }, rhythm: null } },
+  "a level past the package's end": intro({ level: 150, maxLevel: 150, done: 150 }),
+  "no instruments": (() => { const c = clone(CLOUD); delete c.instruments; return c; })(),
+  "an instruments that is an object": { ...clone(CLOUD), instruments: {} },
+  "a current the catalog no longer has": { ...clone(CLOUD), current: "retired-package" },
+  "a package the catalog no longer has": { ...clone(CLOUD), packages: { ...clone(CLOUD).packages, "retired-package": { level: 2, maxLevel: 2, completed: false } } },
+  "a companion the game no longer has": { ...clone(CLOUD), companion: { type: "retired-friend" } },
+  "a mix at both ends": settingsMix({ voice: 0, band: 2, drums: 1.5 }),
+  "a mix that is a string": { ...clone(CLOUD), settings: { mix: "loud" } },
+  "an odd voice, tempo, speak and click": { ...clone(CLOUD), settings: { voice: "constructor", tempo: "fast", speak: "yes", click: 7 } },
+  "a key the game doesn't know": { ...clone(CLOUD), extra: { anything: 1 } },
+};
 
 // An element that keeps its children and text, and is the harness's stub for everything else.
 function recording(stub) {
@@ -180,6 +225,53 @@ for (const [name, fail] of Object.entries(FAILURES)) {
     assert.match(panel(), UNREACHABLE);
   });
 }
+
+test("TUN-159: a cloud garden whose fields can't be restored leaves this device's save exactly as it was, and says which field", async () => {
+  for (const [name, row] of Object.entries(UNRESTORABLE)) {
+    const { g, net, panel } = cloudGame();
+    const warned = []; g.__window.console = { ...console, warn: (...a) => warned.push(a.map(String).join(" ")) };
+    const before = g.__window.localStorage.getItem("mg_progress");
+    net.answer = answers(() => reply(200, clone(row)), () => assert.fail(`${name}: a PUT after an unrestorable pull`));
+    const r = await g.onSignedIn(false);
+    assert.deepEqual({ ...r }, { signedIn: true, saved: false }, `${name}: still a sign-in`);
+    assert.equal(g.__window.localStorage.getItem("mg_progress"), before, `${name}: nothing stored`);
+    assert.equal(lvl(g.progress), 1, `${name}: nothing applied`);
+    assert.equal(g.activePackageId(), "intro"); assert.equal(g.levelIdx, 1, `${name}: play stays on this device's level`);
+    assert.match(panel(), UNREACHABLE, name);
+    assert.equal(warned.length, 1, `${name}: one note for whoever is helping`);
+    assert.match(warned[0], /can't be restored.* (packages\.|current|companion|metRegions|colors|settings\.mix\.)/, name);
+  }
+  // A shape failure says so too, without reading a field it doesn't have.
+  const { g, net } = cloudGame(); const warned = []; g.__window.console = { ...console, warn: (...a) => warned.push(a.map(String).join(" ")) };
+  net.answer = answers(() => reply(200, 5));
+  await g.onSignedIn(false);
+  assert.deepEqual(warned.map(w => / its shape$/.test(w)), [true]);
+});
+
+for (const [name, row] of Object.entries(RESTORABLE)) {
+  test(`TUN-159: a cloud garden with ${name} still loads`, async () => {
+    const { g, net, panel } = cloudGame();
+    net.answer = answers(() => reply(200, clone(row)));
+    assert.equal(g.loadableProgress(clone(row)), true);
+    await g.onSignedIn(false);
+    assert.equal(g.cloudSync, "ready", name);
+    assert.match(panel(), /— loaded from cloud/, name);
+    assert.equal(JSON.stringify(g.Store.get("progress").packages), JSON.stringify(g.progress.packages), "the loaded garden is the stored one");
+    assert.ok(Array.isArray(g.progress.instruments) && g.progress.instruments.includes("musicbox"), "instruments rebuilt where odd");
+    const stages = g.PACKAGES.intro.levels.length;
+    assert.ok(Number.isInteger(g.levelIdx) && g.levelIdx >= 0 && g.levelIdx < stages, `${name}: a real stage`);
+  });
+}
+
+test("TUN-159: the loaded garden's level past the package's end is the last stage, and a level in range is kept", async () => {
+  const { g, net } = cloudGame();
+  net.answer = answers(() => reply(200, clone(RESTORABLE["a level past the package's end"])));
+  await g.onSignedIn(false);
+  assert.equal(g.levelIdx, g.PACKAGES.intro.levels.length - 1);
+  const h = cloudGame(); h.net.answer = answers(() => reply(200, clone(CLOUD)));
+  await h.g.onSignedIn(false);
+  assert.equal(h.g.levelIdx, 3);
+});
 
 test("a save made while the pull is still in flight sends nothing", async () => {
   const { g, net, runSaves, panel } = cloudGame();

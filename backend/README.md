@@ -500,12 +500,17 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   your next save after it wakes, while this page stays open. Opening the game again after it wakes
   brings your cloud garden back in its place." Any failed or successful cloud call — songs included —
   moves this line; the newest call to start wins.
-- A failed progress load at sign-in or page load — or a 200 that is neither `null` nor progress —
-  leaves the cloud copy alone (TUN-106): nothing is pushed until a later load succeeds, the player plays
-  on this device's progress, and the panel says "☁️ the cloud is resting just now. Your cloud garden is
-  safe there, and what you play now is kept on this device. When the cloud wakes, reloading brings your
-  cloud garden back in its place." The next page load or sign-in tries again; a success replaces this
-  device's progress with the cloud copy, as every load does.
+- A failed progress load at sign-in or page load — or a 200 that is neither `null` nor progress, or old
+  progress with a field the game can't restore (TUN-159: `restoreProblem` in `js/cloud.js` lists them, a
+  level that isn't a whole number from 0 to 200 among them; `checkProgress` refuses them on a `PUT`, so
+  only rows stored before it can hold one) — leaves the cloud copy alone (TUN-106). Such a row is
+  refused, never repaired, and its field goes to the console. Nothing is pushed until a later load
+  succeeds, the player plays on this device's progress, and the panel says "☁️ the cloud is resting just
+  now. Your cloud garden is safe there, and what you play now is kept on this device. When the cloud
+  wakes, reloading brings your cloud garden back in its place." The next page load or sign-in tries
+  again; a success replaces this device's progress with the cloud copy, as every load does. A refused
+  row is refused again on every load, so for it the panel's promise doesn't hold until the row is
+  repaired.
 - Sharing a big song: "☁️ The cloud is resting just now — try sharing this song again later." A
   `413` or `409` from `POST /songs` is the cloud answering, so it has its own line instead and counts as
   an answer under the rule above — it never sets the panel to resting, and clears it like any success
