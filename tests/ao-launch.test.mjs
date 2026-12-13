@@ -7,6 +7,14 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 
 const launch = JSON.parse(readFileSync(new URL("../.ao/launch.json", import.meta.url), "utf8"));
+const browserDoc = readFileSync(new URL("../.claude/skills/work-ticket/browser.md", import.meta.url), "utf8");
+const SERVER_SPEC = /^http-server@\d+\.\d+\.\d+$/;
+const serverIndex = args => args.findIndex(arg => arg.startsWith("http-server"));
+
+// The specs of every `npx … http-server…` command in a doc, in order.
+function npxServerSpecs(text) {
+  return [...text.matchAll(/\bnpx(?: +--?[\w-]+)* +(http-server\S*)/g)].map(match => match[1]);
+}
 
 function singleConfiguration(value) {
   assert.strictEqual(value.version, 1);
@@ -25,7 +33,8 @@ function serverContract(config) {
   const args = config.runtimeArgs;
   assert.ok(Array.isArray(args) && args.every(arg => typeof arg === "string"));
   assert.ok(args.includes("--yes"), "an unattended install must not prompt");
-  assert.ok(args.some(arg => /^http-server(?:@\d+\.\d+\.\d+)?$/.test(arg)));
+  // Pinned exactly (owner, TUN-72): an empty npx cache would otherwise run whatever the registry serves.
+  assert.strictEqual(args.filter(arg => SERVER_SPEC.test(arg)).length, 1, "one exactly pinned http-server");
   // This checks the documented split-argument form, not every possible CLI spelling.
   for (const [flag, expected] of [["-p", "${PORT}"], ["-a", "127.0.0.1"]]) {
     assert.strictEqual(args.filter(arg => arg === flag).length, 1, `one ${flag} argument`);
@@ -46,6 +55,15 @@ function urlContract(config) {
   assert.strictEqual(url.password, "");
 }
 
+// The fallback in work-ticket/browser.md serves the worktree when `ao preview start` fails: it must run
+// the version AO runs, so a bump that edits one place and not the other fails here.
+function fallbackMatches(doc, config) {
+  const specs = npxServerSpecs(doc);
+  assert.ok(specs.length > 0, "browser.md's fallback runs http-server through npx");
+  const launched = config.runtimeArgs[serverIndex(config.runtimeArgs)];
+  for (const spec of specs) assert.strictEqual(spec, launched, "fallback and launch.json run one spec");
+}
+
 function timeoutContract(config) {
   if (Object.hasOwn(config, "readyTimeoutMs")) {
     assert.ok(Number.isInteger(config.readyTimeoutMs));
@@ -59,6 +77,19 @@ test("AO launch has one app configuration for a bare preview start", () => singl
 test("AO server binds loopback using the allocated port and the worktree root", () => serverContract(launch.configurations[0]));
 test("AO browser URL uses the server's allocated loopback HTTP origin", () => urlContract(launch.configurations[0]));
 test("AO readiness timeout is omitted or within the accepted range", () => timeoutContract(launch.configurations[0]));
+// Faults: the fallback left unpinned, or left on the old version after launch.json is bumped.
+test("work-ticket's fallback server runs the same pinned http-server as AO's preview", () => {
+  fallbackMatches(browserDoc, launch.configurations[0]);
+  const spec = launch.configurations[0].runtimeArgs[serverIndex(launch.configurations[0].runtimeArgs)];
+  const bumped = structuredClone(launch.configurations[0]);
+  bumped.runtimeArgs[serverIndex(bumped.runtimeArgs)] = "http-server@99.0.0";
+  for (const [doc, config] of [
+    [browserDoc.replaceAll(spec, "http-server"), launch.configurations[0]],
+    [browserDoc.replaceAll(spec, "http-server@14"), launch.configurations[0]],
+    [browserDoc, bumped],
+    [browserDoc.replaceAll(/npx[^\n]*http-server\S*/g, "serve the worktree"), launch.configurations[0]],
+  ]) assert.throws(() => fallbackMatches(doc, config), { name: "AssertionError" });
+});
 
 test("AO launch contract rejects representative configuration regressions", () => {
   const cases = [
@@ -70,6 +101,8 @@ test("AO launch contract rejects representative configuration regressions", () =
     [serverContract, config => { config.runtimeArgs[config.runtimeArgs.indexOf("-p") + 1] = "8377"; }],
     [serverContract, config => { config.runtimeArgs[config.runtimeArgs.indexOf("-a") + 1] = "0.0.0.0"; }],
     [serverContract, config => { config.runtimeArgs.pop(); }],
+    ...["http-server", "http-server@14", "http-server@latest", "http-server@^14.1.1"].map(spec =>
+      [serverContract, config => { config.runtimeArgs[serverIndex(config.runtimeArgs)] = spec; }]),
     [urlContract, config => { config.url = config.url.replace("${PORT}", "8377"); }],
     [urlContract, config => { config.url = config.url.replace("127.0.0.1", "example.com"); }],
     [urlContract, config => { config.url = config.url.replace("http:", "https:"); }],
