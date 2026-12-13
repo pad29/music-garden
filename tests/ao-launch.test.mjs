@@ -9,11 +9,18 @@ import { readFileSync } from "node:fs";
 const launch = JSON.parse(readFileSync(new URL("../.ao/launch.json", import.meta.url), "utf8"));
 const browserDoc = readFileSync(new URL("../.claude/skills/work-ticket/browser.md", import.meta.url), "utf8");
 const SERVER_SPEC = /^http-server@\d+\.\d+\.\d+$/;
-const serverIndex = args => args.findIndex(arg => arg.startsWith("http-server"));
 
-// The specs of every `npx … http-server…` command in a doc, in order.
-function npxServerSpecs(text) {
-  return [...text.matchAll(/\bnpx(?: +--?[\w-]+)* +(http-server\S*)/g)].map(match => match[1]);
+// The commands in the bash block of browser.md's "If `ao preview start` fails" bullet, comments
+// stripped — only what a worker would actually run, not an example elsewhere in the doc.
+function fallbackCommands(doc) {
+  const lines = doc.split(/\r?\n/);
+  const bullet = lines.findIndex(line => line.startsWith("- **If `ao preview start` fails**"));
+  assert.ok(bullet >= 0, "browser.md keeps its fallback bullet");
+  const open = lines.findIndex((line, i) => i > bullet && line.trim() === "```bash");
+  const close = lines.findIndex((line, i) => i > open && line.trim() === "```");
+  assert.ok(open > bullet && close > open, "the fallback bullet has a bash block");
+  assert.ok(!lines.slice(bullet + 1, open).some(line => line.startsWith("- ")), "the block is the bullet's own");
+  return lines.slice(open + 1, close).map(line => line.replace(/(^|\s)#.*$/, "").trim()).filter(Boolean);
 }
 
 function singleConfiguration(value) {
@@ -32,9 +39,10 @@ function serverContract(config) {
   assert.strictEqual(config.runtimeExecutable, "npx");
   const args = config.runtimeArgs;
   assert.ok(Array.isArray(args) && args.every(arg => typeof arg === "string"));
-  assert.ok(args.includes("--yes"), "an unattended install must not prompt");
+  // npx's own options come before the package; its first positional argument is what it runs.
+  assert.strictEqual(args[0], "--yes", "an unattended install must not prompt");
   // Pinned exactly (owner, TUN-72): an empty npx cache would otherwise run whatever the registry serves.
-  assert.strictEqual(args.filter(arg => SERVER_SPEC.test(arg)).length, 1, "one exactly pinned http-server");
+  assert.match(args[1], SERVER_SPEC, "npx runs an exactly pinned http-server");
   // This checks the documented split-argument form, not every possible CLI spelling.
   for (const [flag, expected] of [["-p", "${PORT}"], ["-a", "127.0.0.1"]]) {
     assert.strictEqual(args.filter(arg => arg === flag).length, 1, `one ${flag} argument`);
@@ -58,10 +66,11 @@ function urlContract(config) {
 // The fallback in work-ticket/browser.md serves the worktree when `ao preview start` fails: it must run
 // the version AO runs, so a bump that edits one place and not the other fails here.
 function fallbackMatches(doc, config) {
-  const specs = npxServerSpecs(doc);
-  assert.ok(specs.length > 0, "browser.md's fallback runs http-server through npx");
-  const launched = config.runtimeArgs[serverIndex(config.runtimeArgs)];
-  for (const spec of specs) assert.strictEqual(spec, launched, "fallback and launch.json run one spec");
+  const npx = fallbackCommands(doc).filter(command => /^npx\s/.test(command));
+  assert.strictEqual(npx.length, 1, "the fallback runs one npx command");
+  const [, yes, spec] = npx[0].split(/\s+/);
+  assert.strictEqual(yes, "--yes", "the fallback's install must not prompt either");
+  assert.strictEqual(spec, config.runtimeArgs[1], "fallback and launch.json run one spec");
 }
 
 function timeoutContract(config) {
@@ -77,18 +86,25 @@ test("AO launch has one app configuration for a bare preview start", () => singl
 test("AO server binds loopback using the allocated port and the worktree root", () => serverContract(launch.configurations[0]));
 test("AO browser URL uses the server's allocated loopback HTTP origin", () => urlContract(launch.configurations[0]));
 test("AO readiness timeout is omitted or within the accepted range", () => timeoutContract(launch.configurations[0]));
-// Faults: the fallback left unpinned, or left on the old version after launch.json is bumped.
+// Faults: the fallback left unpinned, or on the old version after launch.json is bumped; its command
+// commented out, or deleted while a pinned example survives elsewhere in the doc; its --yes dropped.
 test("work-ticket's fallback server runs the same pinned http-server as AO's preview", () => {
-  fallbackMatches(browserDoc, launch.configurations[0]);
-  const spec = launch.configurations[0].runtimeArgs[serverIndex(launch.configurations[0].runtimeArgs)];
-  const bumped = structuredClone(launch.configurations[0]);
-  bumped.runtimeArgs[serverIndex(bumped.runtimeArgs)] = "http-server@99.0.0";
-  for (const [doc, config] of [
-    [browserDoc.replaceAll(spec, "http-server"), launch.configurations[0]],
-    [browserDoc.replaceAll(spec, "http-server@14"), launch.configurations[0]],
+  const config = launch.configurations[0];
+  fallbackMatches(browserDoc, config);
+  const spec = config.runtimeArgs[1];
+  const command = /^( *)(npx --yes [^\r\n]*)$/m;
+  assert.match(browserDoc, command, "the fault cases below find the fallback's command");
+  const bumped = structuredClone(config);
+  bumped.runtimeArgs[1] = "http-server@99.0.0";
+  const example = `\nFor example: \`npx --yes ${spec} -p 8377 -c-1 .\`\n\`\`\`bash\nnpx --yes ${spec} .\n\`\`\`\n`;
+  for (const [doc, against] of [
+    [browserDoc.replaceAll(spec, "http-server"), config],
+    [browserDoc.replaceAll(spec, "http-server@14"), config],
     [browserDoc, bumped],
-    [browserDoc.replaceAll(/npx[^\n]*http-server\S*/g, "serve the worktree"), launch.configurations[0]],
-  ]) assert.throws(() => fallbackMatches(doc, config), { name: "AssertionError" });
+    [browserDoc.replace(command, "$1# $2"), config],
+    [browserDoc.replace(command, "$1") + example, config],
+    [browserDoc.replace(command, (line, indent, rest) => indent + rest.replace("--yes ", "")), config],
+  ]) assert.throws(() => fallbackMatches(doc, against), { name: "AssertionError" });
 });
 
 test("AO launch contract rejects representative configuration regressions", () => {
@@ -102,7 +118,10 @@ test("AO launch contract rejects representative configuration regressions", () =
     [serverContract, config => { config.runtimeArgs[config.runtimeArgs.indexOf("-a") + 1] = "0.0.0.0"; }],
     [serverContract, config => { config.runtimeArgs.pop(); }],
     ...["http-server", "http-server@14", "http-server@latest", "http-server@^14.1.1"].map(spec =>
-      [serverContract, config => { config.runtimeArgs[serverIndex(config.runtimeArgs)] = spec; }]),
+      [serverContract, config => { config.runtimeArgs[1] = spec; }]),
+    // npx would run `serve`, passing the pinned spec to it; --yes after the package is the package's.
+    [serverContract, config => { config.runtimeArgs.splice(1, 0, "serve"); }],
+    [serverContract, config => { config.runtimeArgs.splice(0, 2, config.runtimeArgs[1], "--yes"); }],
     [urlContract, config => { config.url = config.url.replace("${PORT}", "8377"); }],
     [urlContract, config => { config.url = config.url.replace("127.0.0.1", "example.com"); }],
     [urlContract, config => { config.url = config.url.replace("http:", "https:"); }],

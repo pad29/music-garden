@@ -39,8 +39,8 @@ produced it.**
 - **This worker's browser profile is its own** (AO isolates each worker's), so `localStorage` — saves,
   progress, settings — starts with none of the owner's. To test against stored data, create it in this
   browser first (play to it, or use the `?dev` buttons) and say so. Storage belongs to the origin, port
-  included, so what you made before a restart of `ao preview start` stays behind with the old port:
-  make it on the server you test it on (measured 2026-11-09). Never point the game at
+  included, so when a restart of `ao preview start` changes the port, what you made before it stays
+  behind with the old one: make it on the server you test it on (measured 2026-11-09). Never point the game at
   `ao browser target chrome`: that is the owner's own Chrome and profile.
 - Once the PR exists, its Cloudflare preview opens the same way. The *Cloudflare Pages* check's link in
   `gh pr checks <n>` opens the owner's Cloudflare dashboard, not the preview: the URLs are in the comment
