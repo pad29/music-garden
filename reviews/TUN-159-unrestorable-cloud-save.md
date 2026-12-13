@@ -1,6 +1,6 @@
 # TUN-159 — Treat a cloud save whose fields can't be restored as a failed load
 
-Branch `orchestrator/cloud-save-load/root` · PR —
+Branch `orchestrator/cloud-save-load/root` · PR #239
 
 ## Plan (Claude)
 - **The defect:** `loadableProgress` (`js/cloud.js`) checks only the shape (an object with a `packages`
@@ -67,4 +67,4 @@ allowed here). Whether any such rows exist in the table has still not been check
   keys, a `null` package record, a package or `current` the catalog no longer has, odd `instruments`. It
   restores, but every save that visit is refused, so the panel says the cloud is resting and the cloud copy
   never catches up. GPT raised it in TUN-139 (Design 2 review, finding 6). Out of scope here (it is the save
-  path, not the load); filed to Backlog.
+  path, not the load); filed as TUN-162 (Backlog, `needs-owner`).
