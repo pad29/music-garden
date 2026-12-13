@@ -40,3 +40,66 @@ in `js/` or `index.html`.
 - No change in `js/` or `index.html`. Nothing for the browser: the change is a test and records.
 - Syntax check passes. Full suite: 1536 tests, 1531 pass, 0 fail, 5 skipped.
 - **Not verified:** the restored finale's paint order in a browser (out of scope; TUN-139's *Not verified*).
+
+## PR review
+
+### Round 1 (`gpt-6.2-astra`, `ask.sh`, on `99c7796`) — changes requested
+<details><summary>GPT's review, verbatim (its links to local file paths kept as given)</summary>
+
+## Required changes
+
+The four mutations named in TUN-161 are covered. The diff leaves `js/` and `index.html` unchanged. D9 and D14 are recorded, and the corrected refusal description agrees with `doLandingSignIn()`, which returns before `hideLanding()`.
+
+1. **Medium — Honor `!important` within a declaration block.** Append `#congratsoverlay { z-index:72 !important; z-index:1 }`. Congratulations gets 72 in the browser, but the checker takes the last declaration and sees 1. Inline styles have the reverse error. With `style="display:none; z-index:1; z-index:72"`, the checker takes the first declaration and misses the winning 72. [Stylesheet declarations](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:204) · [Inline declarations](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:217)
+
+2. **Medium — Preserve declarations on a rule that also contains a nested rule.** Append `#congratsoverlay { z-index:72; & .card { color:inherit } }`. The browser applies 72 to Congratulations. The block scanner visits only the inner `.card` body, finds no z-index there, and silently skips the outer declaration. A small parser can reject unsupported nesting when it would otherwise drop a z-index. [Block scanner](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:201)
+
+3. **Medium — Handle CSS escapes inside attribute values or reject them explicitly.** Append the literal CSS `[id="congrats\6f verlay"] { z-index:72 }`. The escape decodes to `o`, so the selector matches `congratsoverlay`. The checker accepts the selector, compares the undecoded string with the ID, and returns “no.” The existing unreadable-selector mutant covers an escape outside brackets only. [Attribute matching](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:185)
+
+4. **Medium — Distinguish declaration text from quoted content.** Append `#congratsoverlay { z-index:72; --note:"z-index:1;" }`. The custom property has no effect on stacking. The regex nevertheless finds a second declaration inside the string and reports 1, concealing the actual 72. [Declaration matcher](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:195)
+
+5. **Low — Narrow the README’s raised-toast claim or check the toast’s winning declaration.** Append `.toast.above.show { z-index:60 }`. `toast()` adds `show` when displaying the raised toast, so 60 wins. The test still reads 95 from the exact `.toast.above` rule. Narrowing the paragraph to that comparison satisfies the ticket without expanding the checker. [Toast check](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:230) · [Toast classes](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/js/helpers.js:19) · [README claim](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/README.md:155)
+
+6. **Low — Make the removal mutant independent of formatting.** Reformat the existing rule as `#landingoverlay { z-index: 71; }` and the mutation suite fails before it exercises a single case. The fixture requires an exact source string, including spaces. Locate the rule independently of spacing so an equivalent edit stays green and removing the declaration still fails. [Removal mutant](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:248)
+
+## Missing tests
+
+| Case to add | Expected result |
+|---|---|
+| The stylesheet and inline duplicate declarations in finding 1 | Both fail the stacking check. Also check that `z-index:1 !important; z-index:72` on Congratulations passes when 1 wins. |
+| The nested ID rule in finding 2 | Fails on the outer 72 or explicitly reports unsupported nesting. |
+| The escaped attribute selector in finding 3 | Fails on Congratulations or explicitly reports the unsupported escape. |
+| The quoted custom property in finding 4 | Fails with the real 72. The same custom property alone passes. |
+| The `.toast.above.show` override in finding 5 | Fails if the README retains its effective-toast-order claim. |
+| The reformatted landing rule in finding 6 | Passes intact. Removing it still triggers the stacking failure. |
+
+I reviewed `7dd81e1...99c7796` statically. I executed no PR code or tests and edited no files.
+
+CHANGES REQUESTED on 99c7796
+
+</details>
+
+**My answers:** all six agreed, all fixed; nothing disputed.
+1. **Medium, `!important` within a block and duplicate inline declarations — agreed, fixed.** Declarations are now
+   split properly (outside strings and brackets); a block's z-index is its last `!important` one, else its last —
+   in the sheet and in an inline `style` alike.
+2. **Medium, a nested rule hides the outer declaration — agreed, fixed.** The sheet is now read by a small
+   brace scanner (strings and comments skipped) that keeps each block's own declarations apart from the blocks
+   inside it, so the outer `z-index:72` is read. A z-index in a style rule nested inside another, or inside
+   `@keyframes`, fails the check as unreadable (it can't resolve `&`).
+3. **Medium, escapes in attribute values — agreed, fixed by rejecting them.** Any backslash in a z-index rule's
+   selector fails the check; so does a character reference in an overlay's attributes.
+4. **Medium, a z-index inside a string — agreed, fixed** by the same declaration parsing: only a declaration
+   named `z-index` counts.
+5. **Low, the raised toast's winning rule — agreed, fixed by checking it** rather than narrowing the claim: the
+   toast is matched as `toast()` shows it (`js/helpers.js`), a `div` with classes `toast above show`, through
+   the same cascade.
+6. **Low, the removal mutant depends on formatting — agreed, fixed.** The landing's rule is found by a
+   spacing-free pattern (exactly once); a reformatted copy passes, and removing it from that copy is caught.
+
+**Missing tests — all six added** to *the z-order check catches…*: an earlier `!important` (caught) and its
+mirror `z-index:1 !important; z-index:72` (not flagged); inline `z-index:1; z-index:72` (caught) and the mirror
+(not flagged); the nested rule (caught on the outer 72); the escaped attribute value (caught as unreadable); the
+quoted custom property after a real 72 (caught) and alone (not flagged); `.toast.above.show { z-index:60 }`
+(caught); the reformatted landing rule (passes) and its removal (caught). Each mutant's failing assertion read off
+one by one: each fails for its own reason.

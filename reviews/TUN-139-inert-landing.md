@@ -627,7 +627,7 @@ CHANGES REQUESTED on c36a773
 **My answers (TUN-161, 2026-12-13):**
 1. **Low, the z-order scan misses other selector forms — agreed, done in TUN-161.** The test now matches every
    z-index rule's selector against each overlay's own tag, id, classes and attributes, and a second test checks
-   that `[id="congratsoverlay"]`, a grouped `#moverlay, .x`, the landing's rule removed and nine more forms are
+   that `[id="congratsoverlay"]`, a grouped `#moverlay, .x`, the landing's rule removed and other forms are
    each caught (`reviews/TUN-161-stacking-test.md`). The test README's claim is narrowed to what it proves.
    **Not done: the restored finale's browser check** — it needs a hand-made save and can't be staged by hand;
    TUN-161 leaves it out of scope, and it stays unverified.

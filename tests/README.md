@@ -151,12 +151,15 @@ keep `inert` — the same objects as the game's id lookups, in place before the 
 first-load gate itself did: everything behind the landing is inert (☰ and its menu among it) but the landing,
 the toast and the scripts, and what was inert before stays so; ▶ Start playing and a sign-in give the page back,
 a refused one keeps it inert (empty boxes, with the sign-in library there: the exact refusal, nothing sent); a card boot's first render opened (a stored finale) waits inert under the landing.
-Its z-order test reads `index.html`'s `<style>` as text and matches each z-index rule's selector against every
-overlay `<div>`'s tag, id, classes and attributes (TUN-161): the landing's winning z-index is under the garden card's
-and a raised toast's, and no rule that can reach another overlay — by id, attribute selector, class or group, or
-one that only might apply (through an ancestor, a pseudo-class, an attribute JS sets, an `@media` block) — gives it
-the landing's z-index or more; a selector it can't read fails it. A second test feeds it the ways to break that
-(`[id="congratsoverlay"]`, a grouped `#moverlay, .x`, the landing's own rule removed, …) and checks each is caught.
+Its z-order test reads `index.html`'s `<style>` as text, block by block, taking each block's z-index as a browser
+does (the last `!important` one, else the last; never one inside a string), and matches each z-index rule's selector
+against every overlay `<div>`'s tag, id, classes and attributes, and its inline `style` (TUN-161): the landing's
+winning z-index is under the garden card's and under a raised toast's (`toast()`'s `div.toast.above.show`), and no
+rule that can reach another overlay — by id, attribute selector, class or group, or one that only might apply
+(through an ancestor, a pseudo-class, an attribute JS sets, an `@media` block) — gives it the landing's z-index or
+more. What it can't read fails it: an unreadable selector, an escape, a z-index in a nested style rule or in
+`@keyframes`. A second test feeds it the ways to break that (`[id="congratsoverlay"]`, a grouped `#moverlay, .x`,
+the landing's own rule removed, an earlier `!important`, …) and checks each is caught.
 It can't see a z-index set from JS, or the paint order a browser computes: what `inert` does in a browser, the
 restored finale's paint order and the native Tab walk are the browser check's and the owner's keyboard steps.
 
