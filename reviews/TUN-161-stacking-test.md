@@ -155,3 +155,69 @@ inline style (caught on 72) and a z-index only in an inline comment (not flagged
 reference); a `<section>` overlay (caught on 72); `[class="toast show above"] { z-index:60 !important }` (caught);
 a linked sheet from elsewhere (caught); Congratulations' tag respaced (passes) with an inline 72 (caught); a signed
 `+5` (not flagged). Each failing assertion read off one by one: each fails for its own reason.
+
+### Round 3 (`gpt-6.2-astra`, `ask.sh`, delta `78059b5..37b2a88`) — changes requested
+<details><summary>GPT's review, verbatim (its links to local file paths kept as given)</summary>
+
+All six round-2 findings are resolved for their reported cases. **Changes are still required.** The checker can miss an ordinary ID rule that raises an overlay, and it can accept a landing rule that exists only in an HTML comment.
+
+### Round-2 findings
+
+| Finding | Result on `37b2a88` |
+|---|---|
+| 1. Escaped declarations | Resolved. Both escaped forms fail before declaration splitting. |
+| 2. CSS comments | Resolved for both reported cases. The inline comment exposes the following 72, and `1/**/0` is rejected. The inline regression uses Congratulations and exercises the same code path as Mix. |
+| 3. Integer syntax | Resolved. `0x1` is rejected before numeric conversion. |
+| 4. Uppercase style and encoded overlay class | Resolved. The second `<STYLE>` is read, and the encoded class is rejected before overlay filtering. |
+| 5. Raised-toast class order | Resolved. The checker evaluates both orders, including `toast show above`. |
+| 6. Respaced inline fixture | Resolved for the requested spacing and attribute-order changes. The respaced control and its inline 72 mutant are present. |
+
+### Required changes and missing tests
+
+1. **Medium — Recognize HTML tag boundaries when discovering overlays and sheets.** Add `<div title="2 > 1" id="rewardoverlay" class="overlay"></div>` and `#rewardoverlay { z-index:72 }`. The tag scan stops at the quoted `>`, so it misses the new overlay. The ten original overlays still satisfy the count. A second case hits an explicit ticket requirement: move the live `#landingoverlay { z-index:71 }` rule into `<!-- <style>#landingoverlay { z-index:71 }</style> -->` after the real sheet. The browser falls back to 70, but the checker still reads 71 from the comment. Add both as failing cases. The repository already has a quote-aware start-tag pattern. [Overlay discovery](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:284) · [Sheet discovery](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:235) · [Existing tag pattern](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/helpers/vendor.mjs:67)
+
+2. **Medium — Restore the character-reference guard on inline styles.** Give Mix `style="display:none; z&#45;index:72"`. HTML decodes the property name to `z-index`. The checker splits at the reference’s semicolon and finds no such declaration. This regresses from `78059b5`, which rejected a character reference in any overlay attribute. Add this mutant and require failure on 72 or an explicit unreadable-reference diagnostic. The repository already has `decodeRefs`. [Inline style reader](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:294) · [Existing decoder](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/helpers/vendor.mjs:115)
+
+3. **Medium — Preserve CSS token boundaries without changing selector meaning.** Add `#congratsoverlay { background:url(a/*b); z-index:72; /* end */ }`. Inside that unquoted URL, `/*` is literal. The scanner treats it as the start of a comment and erases the real 72 through `/* end */`. This must fail. Add `.stage/**/.overlay { z-index:99 }` as a passing control. It requires both classes on the same element, but inserting a space turns it into a descendant selector and makes the checker reject the landing. The repository’s vendor tests already cover the URL spelling. [Comment handling](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:216) · [Existing URL case](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/vendor.test.mjs:175)
+
+4. **Low — Narrow the README’s “winning z-index” claim to explicit `z-index` declarations.** Append `#cardoverlay { all:initial; position:fixed }`. The later rule resets the card’s z-index to `auto`, while the checker continues to report 90. Narrowing the README and test comment is sufficient for this ticket. If the effective-cascade claim is retained, add this as a failing mutant. [Declaration filter](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:245) · [README claim](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/README.md:154)
+
+5. **Low — Make the mutation helpers accept markup the checker already supports.** Change the main sheet’s closing tag to `</STYLE>`. The intact checker reads the sheet, but `withCss` inserts nothing and the first mutation assertion fails. Changing Congratulations to `style='display:none'` likewise makes the inline replacement a no-op. Add both as passing baseline controls, then verify that each helper actually inserts its 72 and that the checker rejects it. [CSS and inline mutation helpers](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:326)
+
+6. **Low — Keep linked-sheet reads inside the repository.** `<link rel="stylesheet" href="../outside.css">` passes the local-sheet check and reaches `readFileSync` outside the checkout. The result then depends on the reviewer’s filesystem. Reject a resolved path outside the repository before reading it. Add a case that expects the explicit rejection even when the file is absent, plus a repository-local sheet fixture containing `#congratsoverlay { z-index:72 }` that must fail on 72. The current external-URL mutant does not exercise a successful local read containing a stacking rule. [Linked-sheet reader](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:232)
+
+I reviewed `78059b5..37b2a88` and the full PR against `7dd81e1` statically. The four ticket mutations are present. D9, D14, the round-4 review and answers, and the refusal correction are recorded. The PR changes neither `js/` nor `index.html`. I executed no PR code or tests and edited no files.
+
+CHANGES REQUESTED on 37b2a88
+
+</details>
+
+**My answers:** all six agreed, all fixed; nothing disputed. The reader now reads the page the way the HTML parser
+does, reusing `tests/helpers/vendor.mjs`' quote-aware `TAG` and `ATTR` (now exported) and its `decodeRefs`, rather
+than growing a second set of patterns.
+1. **Medium, HTML tag boundaries — agreed, fixed:** start tags are read with quoted values consumed whole, so
+   `title="2 > 1"` no longer ends the tag; HTML comments and script bodies are skipped before sheets and overlays are
+   found, so a `<style>` only inside `<!-- … -->` is not read.
+2. **Medium, a character reference in an inline style — agreed, fixed by decoding:** each tag's id, class and style
+   are decoded with `decodeRefs`; one it can't decode fails the check. `z&#45;index:72` on Mix reads as 72 and is
+   caught, and `class="over&#108;ay"` now reads as an overlay (round 2's case is still caught, on its 72).
+3. **Medium, comment boundaries without changing selectors — agreed, fixed:** a comment now leaves nothing in its
+   place, as in CSS; strings and unquoted `url(…)` are kept whole (inside either, `/*` is text); a comment between
+   two name characters (`1/**/0`) fails as unreadable. `.stage/**/.overlay` reads as `.stage.overlay` and is not
+   flagged; `url(a/*b); z-index:72` is caught on 72.
+4. **Low, `all` resets z-index — agreed, fixed by reading it** rather than narrowing the claim: `all:initial` and
+   `all:unset` set z-index to auto (read as 0); any other `all` value fails as unreadable. The README says the
+   z-index comes from `z-index` and `all` declarations.
+5. **Low, helpers that silently do nothing — agreed, fixed:** every mutation helper asserts it changed the page;
+   `withCss` finds `</style>` in any case; the inline helper finds the tag by id, any quoting, and replaces a single-
+   or double-quoted style. Controls: an upper-case `</STYLE>` and a single-quoted style both pass, and a 72 through
+   each helper on them is caught.
+6. **Low, linked sheets outside the repository — agreed, fixed:** a linked sheet's href must be a plain relative
+   path that resolves inside the repository, checked before reading; `../outside.css` fails. A local sheet's rules
+   are exercised through an injected reader (`checkLandingStacking(html, readSheet)`) rather than a fixture file:
+   `#congratsoverlay { z-index:72 }` in it is caught, and a harmless one passes.
+
+**Missing tests — all added** (each listed above as a case; each failing assertion read off one by one).
+
+**The trend, for the owner:** three rounds, each finding new ways a text reader can be fooled (no High in any). Round
+4 is the last under today's cap; if it is not clean, I stop and report rather than patch again.

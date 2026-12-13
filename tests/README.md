@@ -151,15 +151,17 @@ keep `inert` — the same objects as the game's id lookups, in place before the 
 first-load gate itself did: everything behind the landing is inert (☰ and its menu among it) but the landing,
 the toast and the scripts, and what was inert before stays so; ▶ Start playing and a sign-in give the page back,
 a refused one keeps it inert (empty boxes, with the sign-in library there: the exact refusal, nothing sent); a card boot's first render opened (a stored finale) waits inert under the landing.
-Its z-order test reads `index.html`'s style sheets as text — each `<style>` and each linked local sheet, in
-document order — block by block, taking each block's z-index as a browser does (the last `!important` one, else the
-last; never one inside a string or a comment), and matches each z-index rule's selector against every overlay's
-(any element with the class `overlay`) tag, id, classes and attributes, and its inline `style` (TUN-161): the
-landing's winning z-index is under the garden card's and under a raised toast's (`toast()`'s `div.toast` with
-`above` and `show`, in either order), and no rule that can reach another overlay — by id, attribute selector, class
-or group, or one that only might apply (through an ancestor, a pseudo-class, an attribute JS sets, an `@media`
-block) — gives it the landing's z-index or more. What it can't read fails it: an unreadable selector, any escape, a
-character reference in an id or class, a linked sheet from elsewhere, a z-index in a nested style rule or in
+Its z-order test reads `index.html` as text, as the HTML parser would (comments and script bodies skipped, quoted
+attribute values whole, character references in an id, class or style decoded), and its style sheets — each
+`<style>` and each linked sheet in the repository, in document order — block by block, taking each block's z-index
+from its `z-index` (and `all`) declarations as a browser does (the last `!important` one, else the last; never one
+inside a string or a comment). It matches each z-index rule's selector against every overlay's (any element with the
+class `overlay`) tag, id, classes and attributes, and its inline `style` (TUN-161): the landing's winning z-index is
+under the garden card's and under a raised toast's (`toast()`'s `div.toast` with `above` and `show`, in either
+order), and no rule that can reach another overlay — by id, attribute selector, class or group, or one that only
+might apply (through an ancestor, a pseudo-class, an attribute JS sets, an `@media` block) — gives it the landing's
+z-index or more. What it can't read fails it: an unreadable selector, any CSS escape, a comment inside a token, a
+character reference it can't decode, a linked sheet outside the repository, a z-index in a nested style rule or in
 `@keyframes`, a value other than an integer or `auto`. A second test feeds it the ways to break that
 (`[id="congratsoverlay"]`, a grouped `#moverlay, .x`, the landing's own rule removed, an earlier `!important`, …)
 and checks each is caught.

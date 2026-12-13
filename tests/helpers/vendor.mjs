@@ -64,10 +64,10 @@ export function vendorProblems(root = ROOT) {
 // the browser check's job (reviews/TUN-81-self-hosted-fonts-and-sign-in.md lists the hosts seen).
 
 const FETCHING_ATTRS = new Set(["src", "srcset", "href", "poster", "data", "action", "formaction"]);
-const TAG = /<([a-z][a-z0-9-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+export const TAG = /<([a-z][a-z0-9-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
 // One attribute at a time, left to right, each quoted value consumed whole (as tests/helpers/game-scripts.mjs
 // reads them), so `title=" style=… "` is the title's text, never a style (GPT's PR review, round 3).
-const ATTR = /([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+export const ATTR = /([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)/gi;
 // The @import spellings read here: a string right after the keyword, spaces or not (url() forms are CSS_URL's).
 // Comments are gone by then. Any other @import is refused as unreadable, never passed.
