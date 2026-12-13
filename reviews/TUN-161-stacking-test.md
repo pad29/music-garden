@@ -103,3 +103,55 @@ mirror `z-index:1 !important; z-index:72` (not flagged); inline `z-index:1; z-in
 quoted custom property after a real 72 (caught) and alone (not flagged); `.toast.above.show { z-index:60 }`
 (caught); the reformatted landing rule (passes) and its removal (caught). Each mutant's failing assertion read off
 one by one: each fails for its own reason.
+
+### Round 2 (`gpt-6.2-astra`, `ask.sh`, delta `99c7796..78059b5`) — changes requested
+<details><summary>GPT's review, verbatim (its links to local file paths kept as given)</summary>
+
+All six round-1 findings are resolved for their reported cases. The new head handles duplicate declarations and `!important`, preserves the outer declaration beside a nested rule, rejects the escaped attribute selector, ignores declaration text inside a quoted string, catches `.toast.above.show { z-index:60 }`, and detects removal of the reformatted landing rule. The four ticket mutations are covered. D9, D14, the round-4 review and answers, and the refusal correction are present. The PR changes neither `js/` nor `index.html`.
+
+## Required changes and missing tests
+
+Each numbered item gives the regression case to add and its expected result.
+
+1. **Medium — Catch escapes before discarding declarations.** Append `#congratsoverlay { z\-index:72 }`. The escaped hyphen spells `z-index` in CSS, but the declaration-name regex drops the entire declaration. A second case, `#congratsoverlay { --marker:\(; z-index:72 }`, defeats the splitter because it counts the escaped `(` as an opening parenthesis and misses the following semicolon. Both should fail on 72 or explicitly report an unsupported escape. [Declaration splitter and matcher](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:199)
+
+2. **Medium — Preserve CSS comment boundaries in stylesheet and inline declarations.** Give `#mixoverlay` the inline style `display:none; /* modal */ z-index:72`. The browser applies 72, but the matcher skips the declaration because it starts with `/`. The stylesheet has the converse problem. Append `#congratsoverlay { z-index:72; z-index:1/**/0 }`. The browser discards the invalid two-token value and keeps 72. The scanner deletes the comment, joins the tokens into `10`, and passes. Add both as failing cases. [Stylesheet comment handling](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:226) · [Inline declaration handling](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:262)
+
+3. **Medium — Validate CSS integer syntax before converting the value.** Append `#congratsoverlay { z-index:72; z-index:0x1 }`. A browser ignores `0x1` as an invalid `z-index` and keeps 72. JavaScript’s `Number("0x1")` returns 1, so the checker passes. This mutant should fail, either on 72 or on the unreadable value. [Value conversion](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:212)
+
+4. **Medium — Detect omitted styles and overlays during HTML scanning.** Add a second `<STYLE>#congratsoverlay { z-index:72 }</STYLE>`. HTML recognizes the element, but the case-sensitive regex skips it. Separately, add `<div id="rewardoverlay" class="over&#108;ay"></div>` and `#rewardoverlay { z-index:72 }`. The browser decodes the class to `overlay`. The checker filters the element out before its character-reference assertion, and the ten original overlays still satisfy the count. Both fixtures should fail. [Style extraction](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:241) · [Overlay discovery](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:252)
+
+5. **Medium — Cover the second class order of a visible raised toast, or narrow the README claim.** Append `[class="toast show above"] { z-index:60 !important }`. When a raised toast replaces an ordinary toast that is still visible, `show` is already present and `toast()` appends `above`. The rule wins, putting the toast below the landing. The checker only constructs `class="toast above show"` and passes. Add this failing case if the README retains its raised-toast ordering claim. [Toast class updates](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/js/helpers.js:19) · [Toast fixture](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:277) · [README claim](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/README.md:156)
+
+6. **Low — Remove the new inline fixture’s exact-format dependency.** Change only `style="display:none"` to `style="display: none"` on Congratulations. The page behaves identically, but the fixture assertion fails before any mutant runs. Locate the opening tag by ID and replace its style value independently of spacing and attribute order. The reformatted fixture should pass intact and fail after adding inline `z-index:1; z-index:72`. [Inline mutation fixture](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:295)
+
+I reviewed `99c7796..78059b5` and the full PR against `7dd81e1` statically. I executed no PR code or tests and edited no files.
+
+CHANGES REQUESTED on 78059b5
+
+</details>
+
+**My answers:** all six agreed, all fixed; nothing disputed. Two rounds of parser holes, so rather than patch each
+form, the reader now refuses whatever it can't read in general (a narrower grammar, not a bigger parser):
+1. **Medium, escapes before declarations are split — agreed, fixed in general:** any backslash left in a sheet or
+   a `style` attribute (outside comments) fails the check. Neither `index.html` nor `vendor/fonts/fonts.css` has one.
+2. **Medium, comment boundaries — agreed, fixed:** a comment becomes a space, as CSS keeps its token boundary, in the
+   sheet and in an inline `style` alike (strings respected). `z-index:1/**/0` now reads `1 0`, which fails as
+   unreadable; the inline `/* modal */ z-index:72` is read.
+3. **Medium, CSS integers — agreed, fixed:** a z-index value must be an integer (optional sign) or `auto`; `0x1`
+   fails as unreadable.
+4. **Medium, styles and overlays the HTML scan could miss — agreed, fixed, and widened:** `<style>` is found in any
+   case; linked local style sheets (`vendor/fonts/fonts.css` today) are read in document order too, and a linked
+   sheet from elsewhere fails; a sheet with a `media` attribute counts as conditional. Overlays are found among
+   every start tag, any element; a character reference in any tag's id or class fails the check.
+5. **Medium, the raised toast's other class order — agreed, fixed:** both `toast above show` and
+   `toast show above` are checked.
+6. **Low, the inline fixture's exact format — agreed, fixed:** Congratulations' tag is found by its id, whatever its
+   spacing and attribute order; its style respaced passes, and inline `z-index:1; z-index:72` on it is caught.
+
+**Missing tests — all added:** an escaped `z\-index` and an escaped `\(` (caught: escape); a comment inside the
+inline style (caught on 72) and a z-index only in an inline comment (not flagged); `z-index:1/**/0` and `0x1` after
+72 (caught: unreadable); an upper-case `<STYLE>` (caught on 72); `class="over&#108;ay"` (caught: character
+reference); a `<section>` overlay (caught on 72); `[class="toast show above"] { z-index:60 !important }` (caught);
+a linked sheet from elsewhere (caught); Congratulations' tag respaced (passes) with an inline 72 (caught); a signed
+`+5` (not flagged). Each failing assertion read off one by one: each fails for its own reason.

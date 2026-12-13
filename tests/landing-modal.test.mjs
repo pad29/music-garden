@@ -143,16 +143,18 @@ test("TUN-139: a card boot's first render opened waits, inert, under the landing
   assert.equal(t.elements.compoverlay.style.display, "flex");
 });
 
-// The overlays' paint order, read from index.html as text (the harness has no browser). The style sheet is read block by
-// block (strings and comments skipped), and a block's z-index is the one a browser takes: its last !important z-index
-// declaration, else its last. Each z-index rule's selector is matched against each overlay <div> — its tag, id,
+// The overlays' paint order, read from index.html as text (the harness has no browser). Its style sheets — each <style>
+// and each linked local one, in document order — are read block by block (strings skipped, comments as spaces), and a
+// block's z-index is the one a browser takes: its last !important z-index declaration, else its last. Each z-index
+// rule's selector is matched against each overlay (any element whose class list holds `overlay`) — its tag, id,
 // classes and attributes — by the selector's last compound, so every form counts: an id, an attribute selector, a
 // class, a group. A rule that only *might* apply (through an ancestor, a pseudo-class, an attribute other than id and
 // class — JS sets `inert` and `style` — or inside an @media block) counts against every other overlay, and fails the
 // check on the landing, the garden card or the raised toast, whose z-index it then can't tell. Their z-index is the
 // winning rule (importance, specificity, order); an overlay's own inline `style` counts as a rule above the sheet's.
-// What it can't read fails it rather than slipping past: an escape, a z-index in a style rule nested in another or in
-// @keyframes, a value that isn't a whole number. What it can't see: a z-index set from JS (none is, TUN-161).
+// What it can't read fails it rather than slipping past: any escape in a sheet or a style attribute, a character
+// reference in any tag's id or class, a linked sheet from elsewhere, a z-index in a style rule nested in another or in
+// @keyframes, a value other than an integer or `auto`. What it can't see: a z-index set from JS (none is, TUN-161).
 const SEL_TOKEN = /\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|::?[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|[#.]?-?[\w-]+|\*|\s*[>+~]\s*|\s+/g;
 const isCombinator = t => /^\s*[>+~]?\s*$/.test(t);
 const isPseudoElement = t => t.startsWith("::") || /^:(before|after|first-line|first-letter)$/i.test(t);
@@ -209,7 +211,36 @@ function splitTop(text, sep) {
   }
   return [...out, cur];
 }
-const zValue = (v, where) => { const z = v === "auto" ? 0 : Number(v); assert.ok(v !== "" && Number.isInteger(z), `the z-order check can read z-index:${v} (${where})`); return z; };
+const zValue = (v, where) => { assert.ok(/^([+-]?\d+|auto)$/i.test(v), `the z-order check can read z-index:${v} (${where})`); return /^auto$/i.test(v) ? 0 : Number(v); };
+// Comments out, each left as a space (CSS keeps a comment's token boundary), strings untouched; then no escape may remain.
+function stripComments(text, where) {
+  let out = "", q = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { out += c; if (c === "\\") out += text[++i] ?? ""; else if (c === q) q = null; continue; }
+    if (c === "/" && text[i + 1] === "*") { const end = text.indexOf("*/", i + 2); i = end < 0 ? text.length : end + 1; out += " "; continue; }
+    if (c === '"' || c === "'") q = c;
+    out += c;
+  }
+  assert.ok(!out.includes("\\"), `the z-order check can't read the escape in ${where}`);
+  return out;
+}
+const readAttrs = text => Object.fromEntries([...text.matchAll(/([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)]
+  .map(a => [a[1].toLowerCase(), a[2] ?? a[3] ?? a[4] ?? ""]));
+// The page's style sheets in document order: each <style>, and each <link rel="stylesheet"> read from the repository.
+// `conditional`: a media attribute, so its rules only might apply.
+const readLocal = href => readFileSync(new URL("../" + href, import.meta.url), "utf8");
+function styleSheets(html) {
+  const sheets = [];
+  for (const m of html.matchAll(/<link\b([^>]*)>|<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi)) {
+    const attrs = readAttrs(m[1] ?? m[2]);
+    if (m[1] === undefined) { sheets.push({ css: m[3], where: "a <style>", conditional: "media" in attrs }); continue; }
+    if (!(attrs.rel || "").toLowerCase().split(/\s+/).includes("stylesheet")) continue;
+    assert.ok(attrs.href && !/^([a-z][\w+.-]*:|\/)/i.test(attrs.href), `the z-order check can read the linked style sheet "${attrs.href}"`);
+    sheets.push({ css: readLocal(attrs.href), where: attrs.href, conditional: "media" in attrs });
+  }
+  return sheets;
+}
 // The z-index a declaration list gives, as a browser takes it: the last !important one, else the last; null if none.
 function zDeclared(decls, where) {
   const zs = splitTop(decls, ";").map(d => d.match(/^\s*([\w-]+)\s*:([\s\S]*)$/)).filter(m => m && m[1].toLowerCase() === "z-index")
@@ -217,13 +248,12 @@ function zDeclared(decls, where) {
   return zs.length ? zs.filter(d => d.important).at(-1) || zs.at(-1) : null;
 }
 // The sheet's blocks: each with its prelude, its own declarations (its text outside the blocks inside it), and the
-// preludes of the blocks around it. Strings and comments are skipped over.
+// preludes of the blocks around it. Strings are skipped over; comments and escapes are already gone (stripComments).
 function cssBlocks(css) {
   const out = [], stack = [{ prelude: null, own: "", outer: [] }]; let buf = "", semi = -1, q = null;
   for (let i = 0; i < css.length; i++) {
     const c = css[i];
-    if (q) { buf += c; if (c === "\\") buf += css[++i] ?? ""; else if (c === q) q = null; continue; }
-    if (c === "/" && css[i + 1] === "*") { const end = css.indexOf("*/", i + 2); i = end < 0 ? css.length : end + 1; continue; }
+    if (q) { buf += c; if (c === q) q = null; continue; }
     if (c === '"' || c === "'") { q = c; buf += c; continue; }
     if (c === ";") semi = buf.length;
     if (c === "{") {
@@ -238,28 +268,30 @@ function cssBlocks(css) {
   return out;
 }
 function checkLandingStacking(html) {
-  const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
-  // Every rule that sets a z-index, one entry per selector in its group; `nested` = inside an @media (or any) block.
+  // Every rule that sets a z-index, one entry per selector in its group; `nested` = inside an @media (or any) block,
+  // or in a sheet with a media attribute.
   const rules = [];
-  for (const b of cssBlocks(css)) {
+  for (const sheet of styleSheets(html)) for (const b of cssBlocks(stripComments(sheet.css, sheet.where))) {
     const d = zDeclared(b.own, b.prelude); if (!d) continue;
     assert.ok(!b.outer.some(p => /^@keyframes/i.test(p)) && !b.outer.some(p => !p.startsWith("@")),
       `the z-order check can't tell what "${[...b.outer, b.prelude].join(" { ")}" (z-index ${d.z}) applies to`);
     if (b.prelude.startsWith("@")) continue;                     // @page and the like: no element of ours
     for (const sel of splitTop(b.prelude, ",").map(s => s.trim()))
-      rules.push({ sel, ...d, nested: b.outer.length > 0, order: rules.length, ...readSelector(sel) });
+      rules.push({ sel, ...d, nested: b.outer.length > 0 || sheet.conditional, order: rules.length, ...readSelector(sel) });
   }
-  const overlays = [...html.matchAll(/<div\b([^>]*)>/g)].map(m => ({ tag: "div", attrs: Object.fromEntries(
-    [...m[1].matchAll(/([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)].map(a => [a[1].toLowerCase(), a[2] ?? a[3] ?? a[4] ?? ""]))
-  })).filter(el => (el.attrs.class || "").split(/\s+/).includes("overlay"));
-  for (const el of overlays) assert.ok(!Object.values(el.attrs).some(v => v.includes("&")), `the z-order check can't read a character reference in #${el.attrs.id}`);
+  // The overlays: every start tag whose class list holds `overlay`, whatever the element. A character reference in any
+  // tag's id or class could spell one (or an id), so it fails the check.
+  const tags = [...html.matchAll(/<([a-zA-Z][\w-]*)\b([^>]*)>/g)].map(m => ({ tag: m[1].toLowerCase(), attrs: readAttrs(m[2]) }));
+  for (const t of tags) assert.ok(!`${t.attrs.id ?? ""} ${t.attrs.class ?? ""}`.includes("&"),
+    `the z-order check can't read a character reference in <${t.tag} id="${t.attrs.id ?? ""}" class="${t.attrs.class ?? ""}">`);
+  const overlays = tags.filter(t => (t.attrs.class || "").split(/\s+/).includes("overlay"));
   const ids = overlays.map(el => el.attrs.id);
   assert.ok(ids.includes("congratsoverlay") && ids.includes("landingoverlay") && ids.includes("cardoverlay"), "the overlays were found");
   // The rules that reach an element, each "yes" or "maybe"; its own inline style counts as one, above every sheet rule.
   const reaching = el => {
     const out = rules.map(r => ({ r, how: selects(r.subject, el) })).filter(x => x.how !== "no")
       .map(({ r, how }) => ({ ...r, how: how === "maybe" || r.hasAncestor || r.nested ? "maybe" : "yes" }));
-    const inline = el.attrs.style && zDeclared(el.attrs.style, "inline");
+    const inline = el.attrs.style && zDeclared(stripComments(el.attrs.style, `#${el.attrs.id}'s style`), "inline");
     if (inline) out.push({ sel: `#${el.attrs.id}'s style attribute`, ...inline, spec: [Infinity, 0, 0], order: Infinity, how: "yes" });
     return out;
   };
@@ -273,8 +305,10 @@ function checkLandingStacking(html) {
   const overlay = id => overlays.find(el => el.attrs.id === id);
   const landing = zOf(overlay("landingoverlay"), "#landingoverlay");
   assert.ok(landing < zOf(overlay("cardoverlay"), "#cardoverlay"), "the garden card stays in front of it");
-  // The raised toast as toast() shows it (js/helpers.js): a <div class="toast"> given `above` and `show`.
-  assert.ok(landing < zOf({ tag: "div", attrs: { class: "toast above show" } }, "the raised toast"), "and a toast raised above everything (TUN-135)");
+  // The raised toast as toast() shows it (js/helpers.js): a <div class="toast"> given `above` and `show`, in either
+  // order (`show` is already there when a raised toast replaces a visible one).
+  for (const cls of ["toast above show", "toast show above"])
+    assert.ok(landing < zOf({ tag: "div", attrs: { class: cls } }, `the raised toast (class "${cls}")`), `and a toast raised above everything (TUN-135; class "${cls}")`);
   // No rule that can reach another overlay puts it at the landing's level or above — whatever its selector.
   for (const el of overlays) if (!["landingoverlay", "cardoverlay"].includes(el.attrs.id))
     for (const r of reaching(el)) assert.ok(r.z < landing, `#${el.attrs.id} ("${r.sel}": ${r.z}) stays behind the landing (${landing})`);
@@ -292,9 +326,16 @@ test("TUN-161: the z-order check catches another overlay raised by any selector 
   const withCss = (css, html = INDEX_HTML) => html.replace("</style>", `${css}\n</style>`);
   const landingRule = /#landingoverlay\s*\{\s*z-index\s*:\s*71\s*;?\s*\}/g;
   assert.equal(INDEX_HTML.match(landingRule)?.length, 1, "the landing's own rule, found whatever its spacing");
-  const congratsTag = '<div id="congratsoverlay" class="overlay" style="display:none"';
-  assert.ok(INDEX_HTML.includes(congratsTag), "Congratulations' own tag is where the inline mutation expects it");
-  const withCongratsStyle = style => INDEX_HTML.replace(congratsTag, `<div id="congratsoverlay" class="overlay" style="${style}"`);
+  // Congratulations' own tag, found by its id whatever its spacing and attribute order (GPT's round 2, finding 6).
+  const congratsTag = /<div\b[^>]*\bid\s*=\s*"congratsoverlay"[^>]*>/g;
+  const withCongratsStyle = (style, html = INDEX_HTML) => {
+    assert.equal(html.match(congratsTag)?.length, 1, "Congratulations' own tag, found by its id");
+    return html.replace(congratsTag, tag => tag.replace(/\bstyle\s*=\s*"[^"]*"/, `style="${style}"`));
+  };
+  const respaced = withCongratsStyle("display: none");
+  assert.equal(checkLandingStacking(respaced).landing, 71, "Congratulations' style respaced is still read");
+  assert.throws(() => checkLandingStacking(withCongratsStyle("display: none; z-index:1; z-index:72", respaced)), assert.AssertionError,
+    "caught: inline z-index:72 on the respaced tag");
   // The landing's rule reformatted (GPT's round 1, finding 6): still read; removing it is still caught.
   const reformatted = INDEX_HTML.replace(landingRule, "#landingoverlay {\n    z-index: 71;\n  }");
   assert.equal(checkLandingStacking(reformatted).landing, 71, "the landing's rule reformatted is still read");
@@ -312,6 +353,19 @@ test("TUN-161: the z-order check catches another overlay raised by any selector 
     "an escape in an attribute value": withCss('[id="congrats\\6f verlay"] { z-index:72 }'),
     "a z-index inside a string, after the real one": withCss('#congratsoverlay { z-index:72; --note:"z-index:1;" }'),
     ".toast.above.show lowered": withCss(".toast.above.show { z-index:60 }"),
+    // GPT's round 2: escapes in a declaration, comment boundaries, CSS integers only, styles and overlays the HTML scan
+    // could miss, the raised toast's other class order.
+    "an escaped declaration name": withCss("#congratsoverlay { z\\-index:72 }"),
+    "an escaped parenthesis before the declaration": withCss("#congratsoverlay { --marker:\\(; z-index:72 }"),
+    "a comment inside an inline style": withCongratsStyle("display:none; /* modal */ z-index:72"),
+    "a comment splitting a later value": withCss("#congratsoverlay { z-index:72; z-index:1/**/0 }"),
+    "a hex value after the real one": withCss("#congratsoverlay { z-index:72; z-index:0x1 }"),
+    "an upper-case <STYLE>": INDEX_HTML.replace("</head>", "<STYLE>#congratsoverlay { z-index:72 }</STYLE>\n</head>"),
+    "an overlay class spelled with a character reference": withCss("#rewardoverlay { z-index:72 }",
+      INDEX_HTML.replace("</body>", '<div id="rewardoverlay" class="over&#108;ay"></div>\n</body>')),
+    "a <section> overlay": withCss("#rewardoverlay { z-index:72 }", INDEX_HTML.replace("</body>", '<section id="rewardoverlay" class="overlay"></section>\n</body>')),
+    "the raised toast's other class order": withCss('[class="toast show above"] { z-index:60 !important }'),
+    "a linked sheet from elsewhere": INDEX_HTML.replace("</head>", '<link rel="stylesheet" href="https://example.com/x.css">\n</head>'),
     "div[id^=congrats] (prefix)": withCss("div[id^=congrats]{z-index:75}"),
     "[class~='overlay'][id$=\"OVERLAY\" i] (all overlays, at the landing's level)": withCss("[class~='overlay'][id$=\"OVERLAY\" i]{z-index:71}"),
     ".overlay (all overlays, later)": withCss(".overlay{z-index:72}"),
@@ -333,4 +387,6 @@ test("TUN-161: the z-order check catches another overlay raised by any selector 
     "#congratsoverlay { z-index:1 !important; z-index:72 }"])
     assert.equal(checkLandingStacking(withCss(css)).landing, 71, `not flagged: ${css}`);
   assert.equal(checkLandingStacking(withCongratsStyle("display:none; z-index:72; z-index:1")).landing, 71, "not flagged: inline, the last of two is 1");
+  assert.equal(checkLandingStacking(withCongratsStyle("display:none; /* z-index:72 */")).landing, 71, "not flagged: a z-index only in an inline comment");
+  assert.equal(checkLandingStacking(withCss("#congratsoverlay { z-index: +5 }")).landing, 71, "not flagged: a signed integer below the landing");
 });
