@@ -707,18 +707,32 @@ test("TUN-128 (51, 57): Home's form keeps its words, its message and Sign in whe
 
 // TUN-159: an old cloud row whose fields the restore can't use is TUN-106's failed load, through Home's real form.
 test("TUN-159: Home's form with a cloud garden that can't be restored keeps this device's garden, says the cloud is resting, and sends no save", async () => {
+  const base = { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: { voice: "piano", tempo: 96 } };
+  const THROWS = { toString: 0 };   // String() of it throws
   const rows = {
-    "a level of 0.5": { v: 1, current: "intro", packages: { intro: { level: 0.5, maxLevel: 3, completed: false } }, settings: {} },
-    "a metRegions of {}": { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: {}, metRegions: {} },
+    "a level of 0.5": { ...base, packages: { intro: { level: 0.5, maxLevel: 3, completed: false } } },
+    "a metRegions of {}": { ...base, metRegions: {} },
+    "a current whose conversion throws": { ...base, current: THROWS },
+    "a current that is a list naming the Studio": { ...base, current: ["studio"] },
+    "a companion type whose conversion throws": { ...base, companion: { type: THROWS } },
+    "a voice whose conversion throws": { ...base, settings: { voice: THROWS, tempo: 96 } },
+    "a voice whose conversion throws, with instruments saved": { ...base, settings: { voice: THROWS }, instruments: ["musicbox", "piano"] },
+    "a tempo whose conversion throws": { ...base, settings: { voice: "piano", tempo: THROWS } },
+    "a tool with more than 128 pitches": { ...base, packages: { intro: { level: 3, toolbox: [{ offs: [0, 1], midis: Array(129).fill(60) }] } } },
+    "an own __proto__ member": '{"__proto__":{"settings":{"voice":"piano","tempo":60}},' + JSON.stringify(base).slice(1),
   };
   for (const [name, row] of Object.entries(rows)) {
-    const t = cardGame();
+    const t = cardGame({ extra: { congratsoverlay: el() } });
     t.g.onSignedIn = t.realOnSignedIn;
     const w = t.g.__window, realSet = w.setTimeout, saves = [];
     w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
     t.g.progress.packages.intro = { level: 1, maxLevel: 1, completed: false }; t.g.commitProgress();
     const stored = w.localStorage.getItem("mg_progress"), playing = JSON.stringify(t.g.progress), level = t.g.levelIdx;
-    t.session.api = method => (method === "GET" ? { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(row)) }
+    const controls = () => JSON.stringify([t.g.tempoEl.value, t.g.instrEl.value, t.g.mix, t.g.speakOn, t.g.clickMode]);
+    const live = controls(), congrats = t.elements.congratsoverlay.style.display;
+    // As the API's r.json() hands it over: parsed from text (so an own "__proto__" member stays a member).
+    const text = typeof row === "string" ? row : JSON.stringify(row);
+    t.session.api = method => (method === "GET" ? { ok: true, status: 200, json: async () => JSON.parse(text) }
       : assert.fail(`${name}: a PUT after a failed load`));
     t.g.renderAuth();
     const { done } = submitHome(t, "brave-otter-42", "acorn map tulip wren");
@@ -726,6 +740,9 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     assert.equal(w.localStorage.getItem("mg_progress"), stored, `${name}: the device save survives`);
     assert.equal(JSON.stringify(t.g.progress), playing, `${name}: nothing applied`);
     assert.equal(t.g.levelIdx, level, `${name}: play stays on this device's level`);
+    assert.equal(t.g.activePackageId(), "intro", `${name}: never the Studio, nor another package`);
+    assert.equal(t.elements.congratsoverlay.style.display, congrats, `${name}: no completion card`);
+    assert.equal(controls(), live, `${name}: the live controls are this device's`);
     assert.equal(t.g.cloudSync, "unreachable", name);
     assert.equal(inputs(t.authbox).length, 0, `${name}: a failed load is still a sign-in: the form goes`);
     assert.match(t.authbox.textContent, /Signed in as .* the cloud is resting just now\. Your cloud garden is safe there, and what you play now is kept on this device\./, name);

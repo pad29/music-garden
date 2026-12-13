@@ -115,8 +115,10 @@ and a made-up package released with every doc updated truthfully must pass — s
 not the SDK) and answers `GET`/`PUT /progress` with a per-test `fetch`: a load that returns progress, `null`,
 429, 500, 503, a network error, a body that is not JSON, a 200 that is not progress, or (TUN-159) old progress
 whose fields the restore can't use, which also leaves the device's save byte for byte. Its `RESTORABLE` table
-holds the odd rows that must still load, so the check can't lock a player out; `garden-card.test.mjs` drives
-two of the refused rows through Home's real form. A failed load must
+holds the odd rows that must still load, so the check can't lock a player out. Each refusal names its exact
+field, and leaves the live controls as they were. A refused row is also driven through boot's own resume and
+the landing's sign-in (no story read, no `PUT`), and `garden-card.test.mjs` drives the refused rows through
+Home's real form. A failed load must
 send no `PUT` — not at sign-in, not on a later save, not from `cloudPush` — and the sign-in panel must say
 the cloud couldn't be reached. Users can switch and their tokens can be held back, so a load or push that
 returns after sign-out or another player's sign-in is shown to do nothing. `scheduleCloud`'s 900 ms timer is caught and run by hand, and the panel's text is read through

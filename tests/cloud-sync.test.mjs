@@ -42,32 +42,50 @@ const FAILURES = {
 // of these would throw partway through applyProgress, or hand a save a record it can't keep. Refused, never repaired.
 const intro = fields => ({ ...clone(CLOUD), packages: { intro: { ...CLOUD.packages.intro, ...fields } } });
 const settingsMix = mix => ({ ...clone(CLOUD), settings: { voice: "piano", mix: { voice: 1, band: 1, drums: 1, ...mix } } });
+const settingsWith = fields => ({ ...clone(CLOUD), settings: { voice: "piano", tempo: 96, ...fields } });
+// A conversion that throws: String(x) finds a toString that isn't a function, then a valueOf that returns an object.
+const THROWS = { toString: 0 };
+const TOOL = { offs: [0, 1], midis: [60, 62] };
+// name → [the field the console names, the row]. A row is made afresh for each use: a function where clone() would
+// change it (JSON turns Infinity into null; JSON.parse is what makes an own "__proto__" member).
 const UNRESTORABLE = {
-  "a level of 0.5": intro({ level: 0.5 }),
-  "a level of -1": intro({ level: -1 }),
-  "a level of \"3\"": intro({ level: "3" }),
-  "a level of 201": intro({ level: 201 }),
-  "a maxLevel of 1.5": intro({ maxLevel: 1.5 }),
-  "a done of \"2\"": intro({ done: "2" }),
-  "a completed of \"yes\"": intro({ completed: "yes" }),
-  "a package record that is an array": { ...clone(CLOUD), packages: { intro: [] } },
-  "a package record that is a number": { ...clone(CLOUD), packages: { intro: 5 } },
-  "a package record that is a string": { ...clone(CLOUD), packages: { intro: "level 3" } },
-  "a current that PACKAGES only inherits": { ...clone(CLOUD), current: "constructor" },
-  "a current of __proto__": { ...clone(CLOUD), current: "__proto__" },
-  "a companion type that COMPANIONS only inherits": { ...clone(CLOUD), companion: { type: "toString" } },
-  "a metRegions that is an object": { ...clone(CLOUD), metRegions: {} },
-  "a metRegions that is a string": { ...clone(CLOUD), metRegions: "first-garden" },
-  "a colors that is a string": { ...clone(CLOUD), colors: "FB" },
-  "a mix gain that is a string": settingsMix({ voice: "loud" }),
-  "a mix gain of 3": settingsMix({ band: 3 }),
-  "a mix gain of null": settingsMix({ drums: null }),
-  "a mix gain of Infinity": settingsMix({ voice: Infinity }),
+  "a level of 0.5": ["packages.intro.level", () => intro({ level: 0.5 })],
+  "a level of -1": ["packages.intro.level", () => intro({ level: -1 })],
+  "a level of \"3\"": ["packages.intro.level", () => intro({ level: "3" })],
+  "a level of 201": ["packages.intro.level", () => intro({ level: 201 })],
+  "a level whose conversion throws": ["packages.intro.level", () => intro({ level: THROWS })],
+  "a maxLevel of 1.5": ["packages.intro.maxLevel", () => intro({ maxLevel: 1.5 })],
+  "a done of \"2\"": ["packages.intro.done", () => intro({ done: "2" })],
+  "a completed of \"yes\"": ["packages.intro.completed", () => intro({ completed: "yes" })],
+  "a package record that is an array": ["packages.intro", () => ({ ...clone(CLOUD), packages: { intro: [] } })],
+  "a package record that is a number": ["packages.intro", () => ({ ...clone(CLOUD), packages: { intro: 5 } })],
+  "a package record that is a string": ["packages.intro", () => ({ ...clone(CLOUD), packages: { intro: "level 3" } })],
+  "a tool with more than 128 pitches": ["packages.intro.toolbox", () => intro({ toolbox: [TOOL, { offs: [0, 1], midis: Array(129).fill(60) }] })],
+  "a current that PACKAGES only inherits": ["current", () => ({ ...clone(CLOUD), current: "constructor" })],
+  "a current of __proto__": ["current", () => ({ ...clone(CLOUD), current: "__proto__" })],
+  "a current that is a list naming the Studio": ["current", () => ({ ...clone(CLOUD), current: ["studio"] })],
+  "a current whose conversion throws": ["current", () => ({ ...clone(CLOUD), current: THROWS })],
+  "a companion type that COMPANIONS only inherits": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: "toString" } })],
+  "a companion type that is a list": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: ["sprout"] } })],
+  "a companion type whose conversion throws": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: THROWS } })],
+  "a metRegions that is an object": ["metRegions", () => ({ ...clone(CLOUD), metRegions: {} })],
+  "a metRegions that is a string": ["metRegions", () => ({ ...clone(CLOUD), metRegions: "first-garden" })],
+  "a colors that is a string": ["colors", () => ({ ...clone(CLOUD), colors: "FB" })],
+  "an instruments list holding null": ["instruments", () => ({ ...clone(CLOUD), instruments: [null] })],
+  "a voice whose conversion throws": ["settings.voice", () => settingsWith({ voice: THROWS })],
+  "a voice whose conversion throws, with instruments saved": ["settings.voice", () => ({ ...settingsWith({ voice: THROWS }), instruments: ["musicbox", "piano"] })],
+  "a tempo whose conversion throws": ["settings.tempo", () => settingsWith({ tempo: THROWS })],
+  "a mix gain that is a string": ["settings.mix.voice", () => settingsMix({ voice: "loud" })],
+  "a mix gain of 3": ["settings.mix.band", () => settingsMix({ band: 3 })],
+  "a mix gain of -0.5": ["settings.mix.band", () => settingsMix({ band: -0.5 })],
+  "a mix gain of null": ["settings.mix.drums", () => settingsMix({ drums: null })],
+  "a mix gain of Infinity": ["settings.mix.voice", () => settingsMix({ voice: Infinity })],
+  "an own __proto__ member": ["__proto__", () => JSON.parse(JSON.stringify(clone(CLOUD)).replace(/^\{/, '{"__proto__":{"settings":{"voice":"piano"}},'))],
 };
-for (const [name, row] of Object.entries(UNRESTORABLE)) FAILURES[`a 200 with ${name}`] = () => reply(200, clone(row));
+for (const [name, [, row]] of Object.entries(UNRESTORABLE)) FAILURES[`a 200 with ${name}`] = () => reply(200, row());
 // …and rows that must still load (TUN-159): a rule too strict would lock a player out of their cloud garden on every
 // device. Null counts as absent; instruments is rebuilt by ensureInstruments; a level past the end is clamped, as for a
-// local save; an id the catalog no longer has is kept.
+// local save; an id the catalog no longer has is kept; TUN-15's legacy tools (more pitches than offsets) still load.
 const RESTORABLE = {
   "the ordinary cloud garden": clone(CLOUD),
   "null fields": { ...intro({ maxLevel: null, done: null, completed: null }), current: null, companion: null, metRegions: null, colors: null, instruments: null, settings: null },
@@ -75,12 +93,15 @@ const RESTORABLE = {
   "a level past the package's end": intro({ level: 150, maxLevel: 150, done: 150 }),
   "no instruments": (() => { const c = clone(CLOUD); delete c.instruments; return c; })(),
   "an instruments that is an object": { ...clone(CLOUD), instruments: {} },
+  "an instruments list of names the game doesn't know": { ...clone(CLOUD), instruments: ["musicbox", "theremin"] },
   "a current the catalog no longer has": { ...clone(CLOUD), current: "retired-package" },
   "a package the catalog no longer has": { ...clone(CLOUD), packages: { ...clone(CLOUD).packages, "retired-package": { level: 2, maxLevel: 2, completed: false } } },
   "a companion the game no longer has": { ...clone(CLOUD), companion: { type: "retired-friend" } },
+  "a legacy tool with more pitches than offsets, and a damaged one": intro({ toolbox: [TOOL, { offs: [0, 2], midis: [60, 64, 67] }, { offs: "x" }] }),
   "a mix at both ends": settingsMix({ voice: 0, band: 2, drums: 1.5 }),
   "a mix that is a string": { ...clone(CLOUD), settings: { mix: "loud" } },
-  "an odd voice, tempo, speak and click": { ...clone(CLOUD), settings: { voice: "constructor", tempo: "fast", speak: "yes", click: 7 } },
+  "a legacy voice, a tempo kept as a string, odd speak and click": settingsWith({ voice: "pluck", tempo: "96", speak: "yes", click: 7 }),
+  "a voice and a tempo the game doesn't know": settingsWith({ voice: "constructor", tempo: "fast" }),
   "a key the game doesn't know": { ...clone(CLOUD), extra: { anything: 1 } },
 };
 
@@ -227,11 +248,13 @@ for (const [name, fail] of Object.entries(FAILURES)) {
 }
 
 test("TUN-159: a cloud garden whose fields can't be restored leaves this device's save exactly as it was, and says which field", async () => {
-  for (const [name, row] of Object.entries(UNRESTORABLE)) {
+  for (const [name, [path, row]] of Object.entries(UNRESTORABLE)) {
     const { g, net, panel } = cloudGame();
     const warned = []; g.__window.console = { ...console, warn: (...a) => warned.push(a.map(String).join(" ")) };
     const before = g.__window.localStorage.getItem("mg_progress");
-    net.answer = answers(() => reply(200, clone(row)), () => assert.fail(`${name}: a PUT after an unrestorable pull`));
+    const controls = () => JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]);
+    const live = controls();
+    net.answer = answers(() => reply(200, row()), () => assert.fail(`${name}: a PUT after an unrestorable pull`));
     const r = await g.onSignedIn(false);
     assert.deepEqual({ ...r }, { signedIn: true, saved: false }, `${name}: still a sign-in`);
     assert.equal(g.__window.localStorage.getItem("mg_progress"), before, `${name}: nothing stored`);
@@ -239,7 +262,8 @@ test("TUN-159: a cloud garden whose fields can't be restored leaves this device'
     assert.equal(g.activePackageId(), "intro"); assert.equal(g.levelIdx, 1, `${name}: play stays on this device's level`);
     assert.match(panel(), UNREACHABLE, name);
     assert.equal(warned.length, 1, `${name}: one note for whoever is helping`);
-    assert.match(warned[0], /can't be restored.* (packages\.|current|companion|metRegions|colors|settings\.mix\.)/, name);
+    assert.ok(warned[0].endsWith("can't be restored, so it is left as it is " + path), `${name}: names ${path}, not "${warned[0]}"`);
+    assert.equal(controls(), live, `${name}: the live controls are this device's`);
   }
   // A shape failure says so too, without reading a field it doesn't have.
   const { g, net } = cloudGame(); const warned = []; g.__window.console = { ...console, warn: (...a) => warned.push(a.map(String).join(" ")) };
@@ -271,6 +295,73 @@ test("TUN-159: the loaded garden's level past the package's end is the last stag
   const h = cloudGame(); h.net.answer = answers(() => reply(200, clone(CLOUD)));
   await h.g.onSignedIn(false);
   assert.equal(h.g.levelIdx, 3);
+});
+
+test("TUN-159: a legacy cloud garden without a usable instruments list still gets the instruments it earned; a list holding null is refused", async () => {
+  // Pre-reveal: Garden Basics done, Footsteps (Pulse Woods: the marimba) visited, the old pluck voice (the guitar).
+  const legacy = { ...clone(CLOUD), packages: { intro: { level: 3, maxLevel: 3, done: 4, completed: true }, footsteps: { level: 1, maxLevel: 1 } },
+    settings: { voice: "pluck" } };
+  for (const [name, instruments] of [["missing", undefined], ["an object", {}]]) {
+    const { g, net, runSaves } = cloudGame();
+    const row = { ...clone(legacy), instruments }; if (instruments === undefined) delete row.instruments;
+    net.answer = answers(() => reply(200, clone(row)));
+    await g.onSignedIn(false);
+    assert.equal(g.cloudSync, "ready", name);
+    for (const inst of ["musicbox", "marimba", "guitar"]) assert.ok(g.progress.instruments.includes(inst), `${name}: ${inst} unlocked`);
+    g.commitProgress(); await runSaves();
+    const stored = g.Store.get("progress").instruments, sent = JSON.parse(puts(net).at(-1).body).instruments;
+    for (const inst of ["marimba", "guitar"]) { assert.ok(stored.includes(inst), `${name}: ${inst} stored`); assert.ok(sent.includes(inst), `${name}: ${inst} saved to the cloud`); }
+  }
+  const { g, net } = cloudGame();
+  net.answer = answers(() => reply(200, { ...clone(legacy), instruments: [null] }), () => assert.fail("a PUT after a refused load"));
+  await g.onSignedIn(false);
+  assert.equal(g.cloudSync, "unreachable", "[null] would skip the migration and leave only the music box: refused");
+});
+
+test("TUN-159: boot's own resume of a cloud garden with a level of 0.5 keeps this device's garden, reads nothing aloud, and sends nothing", async () => {
+  const row = UNRESTORABLE["a level of 0.5"][1]();
+  const { g, net, runSaves, panel, releaseBoot } = cloudGame({ bootUser: "ann", holdBoot: true, answer: routes({ get: () => reply(200, row), put: () => assert.fail("no PUT") }) });
+  await tick();
+  // The device's garden as boot rendered it, before the cloud answers.
+  const stored = g.__window.localStorage.getItem("mg_progress"), playing = JSON.stringify(g.progress), level = g.levelIdx;
+  const controls = JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]);
+  let narrated = 0, applied = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
+  const apply = g.applyProgress; g.applyProgress = () => { applied++; apply(); };
+  releaseBoot(); for (let i = 0; i < 6; i++) await tick();
+  assert.deepEqual(methods(net), ["GET"]);
+  assert.equal(g.cloudSync, "unreachable");
+  assert.equal(g.__window.localStorage.getItem("mg_progress"), stored, "the device save survives");
+  assert.equal(JSON.stringify(g.progress), playing); assert.equal(g.levelIdx, level);
+  assert.equal(JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]), controls, "this device's settings");
+  assert.equal(applied, 0); assert.equal(narrated, 0, "the account's story is not read");
+  assert.match(panel(), UNREACHABLE);
+  g.renderAuth(); assert.match(panel(), UNREACHABLE, "the panel says so again when redrawn");
+  g.commitProgress(); await runSaves();
+  assert.deepEqual(puts(net), []);
+});
+
+test("TUN-159: the landing's sign-in to a cloud garden with a level of 0.5 keeps this device's garden, reads nothing aloud, and sends nothing", async () => {
+  const field = value => ({ value, focus() {}, addEventListener() {}, setAttribute() {} });
+  const { g, net, runSaves, panel } = cloudGame({ elements: { landingUser: field("ann"), landingPass: field("password1"), landingMsg: { textContent: "" } } });
+  net.answer = routes({ get: () => reply(200, UNRESTORABLE["a level of 0.5"][1]()), put: () => assert.fail("no PUT") });
+  g.cogSignIn = async () => signedInSession({ "cognito:username": "ann", sub: "sub-ann" });
+  const stored = g.__window.localStorage.getItem("mg_progress"), playing = JSON.stringify(g.progress), level = g.levelIdx;
+  let narrated = 0, mapped = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
+  const map = g.renderPkgs; g.renderPkgs = (...a) => { mapped++; return map(...a); };   // the real map, counted
+  await g.doLandingSignIn();
+  assert.deepEqual(methods(net), ["GET"]);
+  assert.equal(g.cloudSync, "unreachable");
+  assert.equal(g.__window.localStorage.getItem("mg_progress"), stored, "the device save survives");
+  // The map's pkgProg makes a blank record, in memory only, for each package it draws: nothing of the account's.
+  const blank = JSON.stringify({ level: 0, maxLevel: 0, completed: false }), was = JSON.parse(playing).packages;
+  const now = JSON.parse(JSON.stringify(g.progress));
+  for (const id of Object.keys(now.packages)) if (!(id in was) && JSON.stringify(now.packages[id]) === blank) delete now.packages[id];
+  assert.equal(JSON.stringify(now), playing, "the live garden is this device's"); assert.equal(g.levelIdx, level);
+  assert.equal(narrated, 0, "the account's story is not read");
+  assert.match(panel(), UNREACHABLE);
+  assert.ok(mapped >= 1, "the landing drew the map after the sign-in, over this device's garden");
+  g.commitProgress(); await runSaves();
+  assert.deepEqual(puts(net), []);
 });
 
 test("a save made while the pull is still in flight sends nothing", async () => {

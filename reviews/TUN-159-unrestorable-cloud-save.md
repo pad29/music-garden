@@ -68,3 +68,75 @@ allowed here). Whether any such rows exist in the table has still not been check
   restores, but every save that visit is refused, so the panel says the cloud is resting and the cloud copy
   never catches up. GPT raised it in TUN-139 (Design 2 review, finding 6). Out of scope here (it is the save
   path, not the load); filed as TUN-162 (Backlog, `needs-owner`).
+
+## PR review round 1 (`gpt-6.2-astra`, `ask.sh`, on `8f9efdf`) — changes requested
+<details><summary>GPT's review, verbatim</summary>
+
+## Changes required
+
+1. **High — The validator itself can throw, and a non-string ID can pass it.** With `current: { "toString": 0 }`, the `cat[k]` lookup throws during property-key conversion. The run never reaches `"unreachable"`. Home and the landing report a general sign-in failure, while boot leaves a rejected promise and the panel on “loading.” Separately, `current: ["studio"]` resolves to an own catalog entry but bypasses both strict string checks that exclude the Studio. The player can see **“You completed Studio!”**, and the render saves Studio progress as a package. This repeats TUN-139 finding 4. Check the ID’s type before lookup, including for `companion.type`. Preserve the fallback for an unknown string ID. [js/cloud.js:51](./js/cloud.js#L51) · [js/play-scope.js:89](./js/play-scope.js#L89) · [js/play-scope.js:16](./js/play-scope.js#L16) · [js/level-engine.js:111](./js/level-engine.js#L111)
+
+2. **High — Voice and tempo can throw after the device save has been replaced.** An otherwise ordinary row with `settings.tempo: { "toString": 0 }` passes validation. Assigning it to the range input throws during DOM string conversion, before the browser can apply its range fallback. The same value in `settings.voice` fails at the instrument catalog lookup during legacy migration or at the select setter when instruments are already present. At that point the pulled row is in `mg_progress`, sync is `"ready"`, and the next boot reads the same bad setting before it can retry the cloud load. Refuse unusable control values before storage. [js/cloud.js:59](./js/cloud.js#L59) · [js/cloud.js:255](./js/cloud.js#L255) · [js/cloud.js:189](./js/cloud.js#L189) · [js/playback.js:13](./js/playback.js#L13) · [js/boot.js:25](./js/boot.js#L25)
+
+3. **High — The object applied can expose fields the validator never inspected.** `cloudCopy` uses `Object.assign({}, p)`. An own `__proto__` member in parsed JSON can therefore change the copy’s prototype. For example, settings under that member are absent from `p.settings` during validation but visible to `applyProgress` after copying. The stored JSON omits those inherited settings, so live and stored state can already disagree when the audio restore fails. Preserve own-data-property semantics when copying, or refuse that member before copying. [js/cloud.js:59](./js/cloud.js#L59) · [js/cloud.js:134](./js/cloud.js#L134) · [js/cloud.js:190](./js/cloud.js#L190)
+
+4. **High — A toolbox that passes the existing shape filter can still throw during rendering.** `isToolShape` bounds `offs`, but `midis` has only a minimum length and a finiteness check. A saved pair with a sufficiently long finite pitch list reaches `pairSpan`, which spreads the entire list into `Math.max` and `Math.min`. Exceeding the engine’s argument limit throws while drawing the bag, after the row is stored and writes are enabled. Preserve TUN-15’s accepted legacy tools with unequal offset and pitch counts. The failure here is the unbounded argument list. [js/palettes.js:43](./js/palettes.js#L43) · [js/palettes.js:55](./js/palettes.js#L55) · [js/editing.js:232](./js/editing.js#L232) · [js/persistence.js:64](./js/persistence.js#L64)
+
+5. **Medium — An array can suppress instrument migration without restoring any earned instrument.** Take a garden with Footsteps progress, a saved `pluck` voice, and `instruments: [null]`. The array skips migration. The picker exposes only the music box, even though the same garden with a missing instrument field recovers marimba and guitar. This is a player-visible partial restore before any PUT. Refuse unusable array entries while preserving the existing migration for missing and non-array values. The implementation preserves that migration today, but its test would also pass if a future change replaced the earned set with just the music box. [js/cloud.js:44](./js/cloud.js#L44) · [js/playback.js:45](./js/playback.js#L45) · [tests/cloud-sync.test.mjs:260](./tests/cloud-sync.test.mjs#L260)
+
+6. **Medium — The documented null-settings behavior differs from what the player hears.** Sign in from a device with narration off and melody gain zero, then load a row with `settings: null`. `applyProgress` skips the settings block, leaving narration off and melody muted. A fresh boot of the same row starts with narration on and unit gain. Keep null loadable, but resolve the live defaults consistently. The current acceptance test checks only the level, packages, and instruments. [js/cloud.js:43](./js/cloud.js#L43) · [js/cloud.js:189](./js/cloud.js#L189) · [js/audio.js:4](./js/audio.js#L4) · [js/boot.js:30](./js/boot.js#L30)
+
+For rows the validator **actually refuses**, all three entry points reach the shared return before `Store.set`, `applyProgress`, or write enablement. The panel reads `"unreachable"`, and both write gates remain closed. One qualification matters for the tests: the forms subsequently draw the map, and `renderPkgs()` calls `pkgProg()` to create missing **local** package records in memory. That draw does not store the refused row. I found no historical writer that emitted values rejected by the new numeric, boolean, or gain bounds. The separate accepted-row/failed-PUT trade-off is already recorded under TUN-162. [js/cloud.js:247](./js/cloud.js#L247) · [js/cloud.js:278](./js/cloud.js#L278) · [js/home.js:221](./js/home.js#L221) · [js/persistence.js:8](./js/persistence.js#L8)
+
+## Missing tests
+
+1. Drive the malformed catalog IDs and control values above through Home’s real form. Assert counted sign-in, the exact resting-load message, unchanged device bytes and live controls, and one GET after a later local save. For `["studio"]`, also assert that no Studio completion is awarded. Exercise voice with instruments present and absent.
+2. Use parsed JSON with an own `__proto__` member. Assert that no unvalidated setting reaches the live controls and that the stored and applied settings agree. For the oversized toolbox case, assert that a refusal occurs before bag rendering or storage. Keep a valid unequal-count legacy tool as the positive control.
+3. Run a fractional-level **200** through the real landing form and cached-session boot. The existing cases use a network exception and a 503. Snapshot boot’s device save after its normal local render and before releasing the GET. Assert the local stage and settings survive, no account story or opening plays, the resting panel survives redraw, and a later save sends no PUT. Exercise the landing’s real map draw. [tests/cloud-sync.test.mjs:680](./tests/cloud-sync.test.mjs#L680) · [tests/garden-card.test.mjs:715](./tests/garden-card.test.mjs#L715)
+4. Load a legacy Footsteps garden with `pluck` and missing, then object-valued, `instruments`. Assert that marimba and guitar are unlocked in both live and stored progress. Use `[null]` as the refusal case. Load null settings over a muted device and compare the resulting controls with fresh boot.
+5. Correct two false positives in the table tests. The “Infinity” fixture goes through `JSON.stringify`, so it exercises `null` a second time. Add a negative finite gain for the lower bound. Also assert the exact field path for each refusal. The current regular expression accepts `current` as the diagnostic for every bad gain or package level. [tests/cloud-sync.test.mjs:13](./tests/cloud-sync.test.mjs#L13) · [tests/cloud-sync.test.mjs:65](./tests/cloud-sync.test.mjs#L65) · [tests/cloud-sync.test.mjs:242](./tests/cloud-sync.test.mjs#L242)
+
+**Verdict: Changes requested on `8f9efdf`.** Read-only source and history review. No PR code or tests executed.
+
+</details>
+
+### My answers (round 1)
+1. **High, catalog ids that aren't strings — agreed.** `current` and `companion.type` must be strings when
+   present (an unknown string still falls back); a non-string is refused before any lookup, so no
+   conversion can throw and `["studio"]` can't reach the Studio.
+2. **High, voice and tempo that can't be converted — agreed.** `settings.voice` must be a string and
+   `settings.tempo` a number or a string when present (older clients may have stored the range input's
+   string), so neither the select, the range input nor the instrument lookup converts an object.
+3. **High, an own `__proto__` member — agreed.** A row carrying one is now refused at load, so nothing the
+   check didn't read can reach the game.
+4. **High, a tool with an unbounded pitch list — agreed.** A saved tool whose `midis` is a list longer than
+   128 entries (more than MIDI's notes) is refused; TUN-15's legacy tools with unequal counts stay
+   loadable (positive control).
+5. **Medium, `instruments: [null]` suppresses the migration — agreed.** An `instruments` list must hold only
+   strings; a missing or non-list value is still left to `ensureInstruments`' migration (test: a legacy
+   Footsteps garden with `pluck` gets marimba and guitar, live and stored).
+6. **Medium, null settings keep this device's live settings — disagreed.** A missing `settings` does
+   exactly the same today, and what a cloud profile with no saved settings should do to this device's
+   voice, tempo, mix and read-aloud is the owner's open question in TUN-129 (Backlog). Not changed here.
+
+**Missing tests:** 1–5 to be added as listed (the Infinity fixture really was `null` after `clone`; the
+diagnostic assertion becomes the exact field path; a negative gain is added); 4's null-settings half is
+TUN-129's, as finding 6.
+
+**Stopped here** (owner's rule for TUN-159: a High in any round goes to the coordinator before any push or
+another round).
+
+### Round 1 fix (prepared while the owner decided whether to continue)
+`restoreProblem` now also refuses a non-string `current` or `companion.type`, a voice that isn't a string, a
+tempo that is neither a number nor a string, an own `__proto__` member, a saved tool (one `loadScopeToolbox`
+would keep) with more than 128 pitches, and an `instruments` list holding anything but names. No value is
+converted to a string inside the check. (The plan's *Not checked* list above is as first planned: voice, tempo and an
+instruments list are checked now.)
+**Tests:** every refused row now asserts its exact field and the unchanged live controls; new rows for each rule
+above, a negative gain, and a real `Infinity` (the old fixture became `null` through `clone`); `RESTORABLE` adds
+TUN-15's legacy unequal-count tool, a tempo kept as a string, unknown instrument names; a legacy Footsteps +
+`pluck` garden with a missing or object `instruments` gets marimba and guitar, live, stored and sent; the
+fractional-level row through boot's own resume (held, snapshot after boot's render) and the landing's sign-in
+(the real map drawn); Home's real form with the round's rows (no Studio, no completion card, controls kept).
+Syntax OK; suite 1,584 pass, 0 fail, 5 skipped. Mutation audit: 30 mutations (each rule dropped, loosened or
+made too strict), all killed.

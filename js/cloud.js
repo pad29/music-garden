@@ -40,25 +40,37 @@ const CLOUD_RESTING={
 const loadableShape=p=> !!p && typeof p==="object" && !Array.isArray(p) && !!p.packages && typeof p.packages==="object" && !Array.isArray(p.packages);
 const loadableProgress=p=> loadableShape(p) && !restoreProblem(p);
 // The first field of a pulled garden the restore can't use, or "" (TUN-159). Old rows come back as they were stored,
-// and one of these would throw partway through applyProgress, after the row is stored. Null counts as absent: every
-// reader falls back to its default on it. Not checked, because each restores: instruments (ensureInstruments rebuilds
-// an odd one), a toolbox (loadScopeToolbox drops damaged tools), voice, tempo, speak and click (read with defaults),
-// unknown keys and ids, and a level past a package's end (setPlayScope clamps it, as for a local save).
+// and one of these would throw partway through applyProgress, or half-restore, after the row is stored. Null counts as
+// absent: every reader falls back to its default on it. Not checked, because each restores: a missing or non-list
+// instruments (ensureInstruments rebuilds it), a damaged tool (loadScopeToolbox drops it), speak and click (read
+// with defaults), unknown keys and ids, and a level past a package's end (setPlayScope clamps it, as for a local save).
+// No value is converted to a string here: an object whose conversion throws is refused before any lookup reads it.
 function restoreProblem(p){
+  const own=(o,k)=> Object.prototype.hasOwnProperty.call(o,k);
   const rec=x=> !!x && typeof x==="object" && !Array.isArray(x);
   const level=x=> Number.isInteger(x) && x>=0 && x<=200;   // the server's LEVEL_MAX (backend/src/validate.mjs)
-  // A name a catalog only inherits ("constructor", "__proto__") passes a lookup and has none of an entry's fields.
-  const inherited=(cat,k)=> k!=null && cat[k]!==undefined && !Object.prototype.hasOwnProperty.call(cat,k);
+  // A catalog id is a string; one the catalog only inherits ("constructor", "__proto__") passes a lookup and has none
+  // of an entry's fields. An id the catalog doesn't know at all still falls back, as it always has.
+  const badId=(cat,k)=> k!=null && (typeof k!=="string" || (cat[k]!==undefined && !own(cat,k)));
+  // An own "__proto__" member can't be restored as plain data: refused before anything is copied from the row.
+  if(own(p,"__proto__")) return "__proto__";
   for(const id of Object.keys(p.packages)){ const pp=p.packages[id]; if(pp==null) continue;
     if(!rec(pp)) return "packages."+id;   // pkgProg would hand it out, and a save's fields would be lost
     for(const k of ["level","maxLevel","done"]) if(pp[k]!=null && !level(pp[k])) return "packages."+id+"."+k;
-    if(pp.completed!=null && typeof pp.completed!=="boolean") return "packages."+id+".completed"; }
-  if(inherited(PACKAGES,p.current)) return "current";
-  if(rec(p.companion) && inherited(COMPANIONS,p.companion.type)) return "companion";
+    if(pp.completed!=null && typeof pp.completed!=="boolean") return "packages."+id+".completed";
+    // A tool loadScopeToolbox keeps reaches pairSpan, which spreads its pitches into Math.max: never an unbounded list.
+    if(Array.isArray(pp.toolbox) && pp.toolbox.some(t=> isToolShape(t) && t.midis.length>128)) return "packages."+id+".toolbox"; }
+  if(badId(PACKAGES,p.current)) return "current";
+  if(rec(p.companion) && badId(COMPANIONS,p.companion.type)) return "companion.type";
   for(const k of ["metRegions","colors"]) if(p[k]!=null && !Array.isArray(p[k])) return k;
-  const s=p.settings, mix=rec(s) && rec(s.mix) ? s.mix : null;
-  // A gain is copied over its default as it is (applyMix): even a null one would silence its bus.
-  if(mix) for(const k of ["voice","band","drums"]) if(Object.prototype.hasOwnProperty.call(mix,k) && !(typeof mix[k]==="number" && mix[k]>=0 && mix[k]<=2)) return "settings.mix."+k;
+  // A list skips ensureInstruments' migration, so it must be one the picker can read: names, nothing else.
+  if(Array.isArray(p.instruments) && !p.instruments.every(x=> typeof x==="string")) return "instruments";
+  const s=rec(p.settings) ? p.settings : null;
+  if(s){ // the select and the range input convert what they are given: a string or a number, never an object
+    if(s.voice!=null && typeof s.voice!=="string") return "settings.voice";
+    if(s.tempo!=null && typeof s.tempo!=="number" && typeof s.tempo!=="string") return "settings.tempo";
+    // A gain is copied over its default as it is (applyMix): even a null one would silence its bus.
+    if(rec(s.mix)) for(const k of ["voice","band","drums"]) if(own(s.mix,k) && !(typeof s.mix[k]==="number" && s.mix[k]>=0 && s.mix[k]<=2)) return "settings.mix."+k; }
   return ""; }
 // An account is a garden name and a passphrase, nothing else (TUN-93): no attributes, no validation data. The
 // library's signUp takes them by position: (username, password, attributes, validationData, callback).
