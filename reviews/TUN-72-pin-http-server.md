@@ -36,7 +36,7 @@ one watching, where only 14.1.1 was measured under AO.
 - `node tools/check-syntax.mjs` OK (31 scripts); `node --test "tests/*.test.mjs"` 1531 pass, 5 skipped,
   0 fail — on `9da794b` and again after each round's fixes. CI green on `9da794b` and `f1b6f09`.
 - **On-disk mutation audit of `tests/ao-launch.test.mjs`**, as in `reviews/2026-11-08-ao-launch-json.md`:
-  each fault written to the real file, the test run, the file restored. All 24 red — the earlier ten (a
+  each fault written to the real file, the test run, the file restored. All 25 red — the earlier ten (a
   second configuration, `-a 0.0.0.0`, no `-a`, `-p 8377`, a fixed url port, a `localhost` url,
   `readyTimeoutMs: 60000`, no `-c-1`, `cwd: ".."`, no `--yes`) and seven new: in `.ao/launch.json`,
   plain `http-server`, `@14`, `@latest`, and `@14.1.2` with the fallback left on 14.1.1; in
@@ -44,7 +44,9 @@ one watching, where only 14.1.1 was measured under AO.
   fallback's `npx` line removed; and GPT's five from round 1 (below): `serve` inserted after `--yes`,
   `--yes` moved after the package, the fallback command commented out, deleted with a pinned example
   left elsewhere in the doc, and without `--yes`; and round 2's two: the spec duplicated at index 2,
-  and the fallback's block moved under a heading after the bullet. Round 2's two must-pass variants —
+  and the fallback's block moved under a heading after the bullet; and round 3's: the same heading and
+  block indented one space. Putting round 2's item boundary back into the test also turns it red. Round
+  2's two must-pass variants —
   an older pinned example before the fallback, extra spaces between the command's words — stay green.
   The test also passes with `browser.md` in LF and CRLF.
 - **`work-ticket` § 6 run as written, on the pinned spec's first start:** `ao preview start` →
@@ -119,3 +121,28 @@ My answers:
 
 Missing tests listed: the negative case in 1, the negative case in 2, the two positive cases in 3 — all
 added.
+
+### Round 3 — on `43d2104`: changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Request changes on `43d2104`.** Both unattended commands use `http-server@14.1.1`, the human commands stay plain, and the port and storage wording is accurate. One gap remains in the fallback test.
+
+1. **Medium — Round 2 finding 1 is partially resolved.** A flush-left `## Example` now ends the fallback item. With **one leading space** before the heading and each line of its fenced example, Markdown still places the example outside the `- ` item, which requires two columns of indentation for a child block. The extractor treats any leading whitespace as sufficient, so it accepts the example’s pinned command even though the fallback has no command of its own. **Add one negative case:** reuse the existing `block: false` fixture and prefix every nonblank line of `elsewhere` with one space. `fallbackMatches` must throw. Use the fallback item’s content indentation when bounding the search. [tests/ao-launch.test.mjs:20](https://github.com/pad29/music-garden/blob/43d2104/tests/ao-launch.test.mjs#L20) · [CommonMark list-item rules](https://spec.commonmark.org/0.31.2/#list-items)
+2. **Medium — Round 2 finding 2 is resolved.** The launch check requires `--yes` and the pinned package in the first two positions, counts package arguments, and includes the requested mutation that duplicates `runtimeArgs[1]` at index 2. [Launch assertions](https://github.com/pad29/music-garden/blob/43d2104/tests/ao-launch.test.mjs#L45) · [Duplicate-package case](https://github.com/pad29/music-garden/blob/43d2104/tests/ao-launch.test.mjs#L151)
+3. **Low — Round 2 finding 3 is resolved.** The fault cases now supply their own command directly. Positive fixtures cover an earlier older-version example and extra whitespace between command words. The real guide is still checked against the launch configuration. [tests/ao-launch.test.mjs](https://github.com/pad29/music-garden/blob/43d2104/tests/ao-launch.test.mjs#L109)
+
+**Verification note — not required.** I reviewed both commit diffs without executing PR code or editing files. The full-suite result and on-disk mutation audit are the author’s recorded checks.
+
+</details>
+
+My answers:
+
+1. **Medium — agreed, fixed.** The list item now ends at the first non-blank line indented less than the
+   bullet's content column (two, after `- `), so a heading or block one space in is outside it, as
+   Markdown reads it. Negative case added: the `block: false` fixture with every non-blank line of the
+   example after it indented one space. With round 2's boundary put back, the test fails.
+2. **Medium (round 2's finding 2) — resolved**, GPT says; nothing to do.
+3. **Low (round 2's finding 3) — resolved**, GPT says; nothing to do.
+
+Missing tests listed: the one negative case in 1 — added.

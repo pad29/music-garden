@@ -16,8 +16,10 @@ function fallbackCommands(doc) {
   const lines = doc.split(/\r?\n/);
   const bullet = lines.findIndex(line => line.startsWith("- **If `ao preview start` fails**"));
   assert.ok(bullet >= 0, "browser.md keeps its fallback bullet");
-  // The list item runs until the first line that is neither blank nor indented: a bullet, a heading, text.
-  let end = lines.findIndex((line, i) => i > bullet && line.trim() !== "" && !/^\s/.test(line));
+  // The list item runs until the first non-blank line indented less than its content (two columns after
+  // `- `, as Markdown reads it): a bullet, a heading, text — even one indented a single space.
+  const content = lines[bullet].match(/^ *- +/)[0].length;
+  let end = lines.findIndex((line, i) => i > bullet && line.trim() !== "" && line.search(/\S/) < content);
   if (end < 0) end = lines.length;
   const item = lines.slice(bullet + 1, end);
   const open = item.findIndex(line => line.trim() === "```bash");
@@ -106,7 +108,7 @@ function fallbackDoc({ command, block = true, before = [], after = [], eol = "\n
 
 // Faults: the fallback left unpinned, or on the old version after launch.json is bumped; its command
 // commented out, or missing while a pinned command survives elsewhere in the doc — after the bullet, or
-// as its whole block moved under the next heading; its --yes dropped.
+// as its whole block moved under the next heading, flush left or one space in; its --yes dropped.
 test("work-ticket's fallback server runs the same pinned http-server as AO's preview", () => {
   const config = launch.configurations[0];
   fallbackMatches(browserDoc, config);
@@ -129,6 +131,7 @@ test("work-ticket's fallback server runs the same pinned http-server as AO's pre
     fallbackDoc({ command: `# ${good}` }),
     fallbackDoc({ command: null, after: elsewhere }),
     fallbackDoc({ command: null, block: false, after: elsewhere }),
+    fallbackDoc({ command: null, block: false, after: elsewhere.map(line => line && ` ${line}`) }),
     fallbackDoc({ command: `npx ${spec} -p $PORT .` }),
   ]) assert.throws(() => fallbackMatches(doc, config), { name: "AssertionError" }, doc);
 });
