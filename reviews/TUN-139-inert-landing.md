@@ -14,6 +14,13 @@ Branch `ao/inert-landing/root` · PR #223
    signed-in account's first level. Decision 1 stands: nothing behind the landing can be reached. A change of
    approach, so a design and GPT's design review first. TUN-154 is done here. The owner (D6), relayed by the
    orchestrator, 2026-11-30, 11:20 AM.
+3. *Round 3 and the design reviews kept finding Highs in the widening: (a) or (d)?* (*My assessment (12:08)* and
+   *Option (d)*, below) — **(d): land the landing fix without the widening.** `js/cloud.js` and its tests are
+   `main`'s again; the landing's inert page, its z-index and their tests stay; the sign-in ordering and the
+   guest's card go to TUN-154, re-scoped design-first. This replaces decision 2's "TUN-154 is done here". The
+   owner (D9), 2026-11-30, 12:36 PM. *(Added by TUN-161, 2026-12-13: round 4 found it missing.)*
+4. *Round 4's two Lows (below)* — **merge PR #223 as it is; the two Lows go to a follow-up with no behaviour
+   change**, TUN-161. The owner (D14), 2026-11-30, 1:19 PM. *(Added by TUN-161, 2026-12-13.)*
 
 ## Plan (Claude)
 - **The bug:** the landing screen (`#landingoverlay`, z 70) covers the page to the pointer, but ☰
@@ -585,6 +592,47 @@ and the guest card to TUN-154, re-scoped as its own design-first ticket with thi
      card paints over the landing and stays live, so the player meets and closes it first (the landing's buttons
      are under it to the pointer; only Tab reaches them). With (d) the card waits under the landing (z 71, inert);
      a sign-in that loads another level then uncovers it over that level, where its 🎵 Studio button takes the
-     account's current song. A refused sign-in or ▶ Start playing uncovers it over its own finale, as a card after
-     the landing. Dropping z 71 would undo this but bring back round 1's finding 1 (the card painting over the
-     landing). Owned by TUN-154.
+     account's current song. A refused sign-in uncovers nothing: `doLandingSignIn` returns before `hideLanding`,
+     so the card stays inert under the landing, which stays up. ▶ Start playing uncovers it over its own finale,
+     as a card after the landing; a sign-in that loads another level uncovers it over that level, as above
+     (TUN-154). *(Corrected by TUN-161, 2026-12-13, as GPT's round-4 finding 2 asked: this sentence first said a
+     refused sign-in uncovers the card over its own finale, as Start playing does.)* Dropping z 71 would undo
+     this but bring back round 1's finding 1 (the card painting over the landing). Owned by TUN-154.
+
+## PR review, round 4 (`gpt-6.2-astra`, `ask.sh`, on `c36a773`) — changes requested; merged by the owner's D14
+Two Lows, which the owner sent to a follow-up (decision 4). Recorded here by TUN-161, from the ticket's copy, whose
+links to local file paths had been removed.
+
+<details><summary>GPT's round-4 review, verbatim</summary>
+
+## Required changes
+
+1. **Low — Verify the restored finale's paint order.** The revised test catches round 2's `#congratsoverlay { z-index: 72; }` mutation. Append `[id="congratsoverlay"] { z-index: 72; }` instead and Congratulations paints above the landing while all seven tests can still pass. The scan only checks selectors containing the literal `#congratsoverlay`. Narrow the test README's claim and put the exact finale fixture on the owner's browser checklist. Check that both landing buttons are **visible** and usable. An inert card can still paint over a button that receives the click.
+2. **Low — Record D9 and correct the refusal outcome.** "Owner's decisions" ends with D6 saying TUN-154 is done here. The last section still presents D9 as pending and says a refused sign-in uncovers Congratulations. On refusal, `doLandingSignIn()` returns before `hideLanding()`, so the card stays inert under the landing. Record the owner's 12:36 decision and distinguish refusal, Start, and a successful resume of another level.
+
+**I accept the TUN-154 deferral.** The late account-loss race already exists on `main`. The stale guest card is a regression for the companion-less unfinished-finale save: a pointer user can now sign in first and encounter the guest's Studio action over the account's song. The owner explicitly accepted that outcome. I found no further runtime merge blocker. On the reachable paths, `setLandingModal()` releases the elements it claimed, the sign-in controls remain reachable, the garden card opens through Home after the landing is gone, and the raised toast remains above both. The current 71 rule orders the overlays correctly.
+
+## Missing tests
+
+1. **Restored finale in a browser.** Boot signed out with no companion and intro `{level: 12, done: 12}`. Verify the landing paints in front of Congratulations and both landing buttons can be activated by pointer.
+2. **Native keyboard walk.** The new Cognito-present test covers opening Sign in, the exact empty-box refusal, and zero authentication calls. The owner's forward and reverse Tab walk through all six controls and past both ends remains pending. Repeat after refusal, then use Back and Start. Throughout the landing interaction, ☰ must stay closed and playback stopped.
+3. **Deferred to TUN-154.** Keep both integration cases: late account loss with a different saved level, checking the device save and narration, and successful sign-in from the guest finale, checking the stale card and its Studio action.
+
+Static review of `e77c01d...c36a773`. I executed no PR code or tests and edited no files.
+
+CHANGES REQUESTED on c36a773
+
+</details>
+
+**My answers (TUN-161, 2026-12-13):**
+1. **Low, the z-order scan misses other selector forms — agreed, done in TUN-161.** The test now matches every
+   z-index rule's selector against each overlay's own tag, id, classes and attributes, and a second test checks
+   that `[id="congratsoverlay"]`, a grouped `#moverlay, .x`, the landing's rule removed and nine more forms are
+   each caught (`reviews/TUN-161-stacking-test.md`). The test README's claim is narrowed to what it proves.
+   **Not done: the restored finale's browser check** — it needs a hand-made save and can't be staged by hand;
+   TUN-161 leaves it out of scope, and it stays unverified.
+2. **Low, D9 unrecorded and the refusal misstated — agreed, done in TUN-161.** D9 and D14 are decisions 3 and 4
+   above; *Option (d)*'s refusal sentence is corrected in place, with a note.
+
+**Missing tests:** (1) not added — the browser finale, as above; (2) stays the owner's keyboard walk (PR #223's
+checklist); (3) TUN-154's.

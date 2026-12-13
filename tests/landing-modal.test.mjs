@@ -143,21 +143,131 @@ test("TUN-139: a card boot's first render opened waits, inert, under the landing
   assert.equal(t.elements.compoverlay.style.display, "flex");
 });
 
-test("TUN-139: the landing paints in front of every other overlay, and under the garden card and a raised toast", () => {
-  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+// The overlays' paint order, read from index.html as text (the harness has no browser). Each z-index rule's selector
+// is matched against each overlay <div> — its tag, id, classes and attributes — by the selector's last compound, so
+// every form counts: an id, an attribute selector, a class, a group. A rule that only *might* apply (through an
+// ancestor, a pseudo-class, an attribute other than id and class — JS sets `inert` and `style` — or inside an @media
+// block) counts against every other overlay, and fails the check on the landing or the garden card, whose z-index it
+// then can't tell. Their z-index is the winning rule (importance, specificity, order); the overlays' own inline
+// `style` attributes count as rules. What it can't see: a z-index set from JS (none is, TUN-161), and a selector it
+// can't read fails it rather than slipping past.
+const SEL_TOKEN = /\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|::?[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|[#.]?-?[\w-]+|\*|\s*[>+~]\s*|\s+/g;
+const isCombinator = t => /^\s*[>+~]?\s*$/.test(t);
+const isPseudoElement = t => t.startsWith("::") || /^:(before|after|first-line|first-letter)$/i.test(t);
+function readSelector(sel) {
+  const toks = sel.match(SEL_TOKEN) || [];
+  assert.equal(toks.join(""), sel, `the z-order check can read the selector "${sel}"`);
+  let last = -1; toks.forEach((t, i) => { if (isCombinator(t)) last = i; });
+  const spec = [0, 0, 0];
+  for (const t of toks) {
+    if (t[0] === "#") spec[0]++;
+    else if (t[0] === "." || t[0] === "[" || (t[0] === ":" && !isPseudoElement(t))) spec[1]++;
+    else if (/^[\w-]/.test(t) || isPseudoElement(t)) spec[2]++;
+  }
+  return { subject: toks.slice(last + 1), hasAncestor: last >= 0, spec };
+}
+// "yes", "maybe" or "no": does this compound select the element?
+function selects(subject, el) {
+  let maybe = false;
+  for (const t of subject) {
+    if (isPseudoElement(t)) return "no";                         // a ::before paints inside the overlay's own stacking context
+    if (t === "*") continue;
+    if (t[0] === ":") { maybe = true; continue; }
+    if (t[0] === "#") { if (el.attrs.id !== t.slice(1)) return "no"; continue; }
+    if (t[0] === ".") { if (!(el.attrs.class || "").split(/\s+/).includes(t.slice(1))) return "no"; continue; }
+    if (t[0] === "[") {
+      const m = t.match(/^\[\s*([\w-]+)\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s"'\]]+))\s*([is])?\s*)?\]$/i);
+      assert.ok(m, `the z-order check can read ${t}`);
+      const name = m[1].toLowerCase();
+      if (name !== "id" && name !== "class") { maybe = true; continue; }
+      if (!(name in el.attrs)) return "no";
+      if (!m[2]) continue;
+      let have = el.attrs[name], want = m[3] ?? m[4] ?? m[5];
+      if (m[6] && m[6].toLowerCase() === "i") { have = have.toLowerCase(); want = want.toLowerCase(); }
+      const ok = { "=": have === want, "~=": have.split(/\s+/).includes(want), "|=": have === want || have.startsWith(want + "-"),
+        "^=": want !== "" && have.startsWith(want), "$=": want !== "" && have.endsWith(want), "*=": want !== "" && have.includes(want) }[m[2]];
+      if (!ok) return "no"; continue;
+    }
+    if (el.tag !== t.toLowerCase()) return "no";
+  }
+  return maybe ? "maybe" : "yes";
+}
+const zDecl = flags => new RegExp(String.raw`(?<![\w-])z-index\s*:\s*([^;!]+?)\s*(!\s*important)?\s*(?:;|$)`, flags);
+const zValue = (v, where) => { const z = v === "auto" ? 0 : Number(v); assert.ok(Number.isInteger(z), `the z-order check can read z-index:${v} (${where})`); return z; };
+function checkLandingStacking(html) {
   const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
-  // Every rule that sets a z-index: its selectors, and the number (whatever the spacing).
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, sel, body]) => {
-    const z = body.match(/z-index\s*:\s*(-?\d+)/); return z ? [{ sels: sel.split(",").map(x => x.trim()), z: Number(z[1]) }] : []; });
-  const zOf = sel => { const r = rules.filter(r => r.sels.includes(sel)); assert.equal(r.length, 1, `one z-index rule for ${sel}`); return r[0].z; };
-  const landing = zOf("#landingoverlay"), overlay = zOf(".overlay");
-  assert.ok(landing > overlay, `the landing (${landing}) is in front of the other overlays (${overlay}), whatever their DOM order`);
-  assert.ok(landing < zOf("#cardoverlay"), "the garden card stays in front of it");
-  assert.ok(landing < zOf(".toast.above"), "and a toast raised above everything (TUN-135)");
-  // No rule anywhere raises another overlay to the landing's level or above.
-  const overlays = [...html.matchAll(/<div id="(\w+)" class="overlay"/g)].map(m => m[1]);
-  assert.ok(overlays.includes("congratsoverlay") && overlays.includes("landingoverlay"), "the overlays were found");
-  for (const id of overlays) if (!["landingoverlay", "cardoverlay"].includes(id))
-    for (const r of rules) if (r.sels.some(x => new RegExp("#" + id + "(?![\\w-])").test(x)))
-      assert.ok(r.z < landing, `#${id} (${r.sels.join(", ")}: ${r.z}) stays behind the landing`);
+  // Every rule that sets a z-index, one entry per selector in its group; `nested` = inside an @media (or any) block.
+  const rules = []; let depth = 0, pos = 0;
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const c of css.slice(pos, m.index)) depth += c === "{" ? 1 : c === "}" ? -1 : 0;
+    pos = m.index + m[0].length;
+    const decl = [...m[2].matchAll(zDecl("gi"))].at(-1);
+    if (decl) for (const sel of m[1].split(/,(?![^(]*\))/).map(s => s.trim()))
+      rules.push({ sel, z: zValue(decl[1], sel), important: !!decl[2], nested: depth > 0, order: rules.length, ...readSelector(sel) });
+  }
+  const overlays = [...html.matchAll(/<div\b([^>]*)>/g)].map(m => ({ tag: "div", attrs: Object.fromEntries(
+    [...m[1].matchAll(/([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)].map(a => [a[1].toLowerCase(), a[2] ?? a[3] ?? a[4] ?? ""]))
+  })).filter(el => (el.attrs.class || "").split(/\s+/).includes("overlay"));
+  const ids = overlays.map(el => el.attrs.id);
+  assert.ok(ids.includes("congratsoverlay") && ids.includes("landingoverlay") && ids.includes("cardoverlay"), "the overlays were found");
+  // The rules that reach an overlay, each "yes" or "maybe"; its own inline style counts as one, above every sheet rule.
+  const reaching = el => {
+    const out = rules.map(r => ({ r, how: selects(r.subject, el) })).filter(x => x.how !== "no")
+      .map(({ r, how }) => ({ ...r, how: how === "maybe" || r.hasAncestor || r.nested ? "maybe" : "yes" }));
+    const inline = (el.attrs.style || "").match(zDecl("i"));
+    if (inline) out.push({ sel: `#${el.attrs.id}'s style attribute`, z: zValue(inline[1], "inline"), important: !!inline[2], spec: [Infinity, 0, 0], order: Infinity, how: "yes" });
+    return out;
+  };
+  const zOfEl = id => {
+    const rs = reaching(overlays.find(el => el.attrs.id === id));
+    for (const r of rs) assert.equal(r.how, "yes", `#${id}: can't tell whether "${r.sel}" (z-index ${r.z}) applies — keep its z-index rules plain`);
+    assert.ok(rs.length, `#${id} has a z-index`);
+    const key = r => [r.important ? 1 : 0, ...r.spec, r.order];
+    return rs.reduce((a, b) => { const ka = key(a), kb = key(b), i = ka.findIndex((v, j) => v !== kb[j]); return i >= 0 && kb[i] > ka[i] ? b : a; }).z;
+  };
+  const landing = zOfEl("landingoverlay");
+  assert.ok(landing < zOfEl("cardoverlay"), "the garden card stays in front of it");
+  const toast = rules.filter(r => r.sel === ".toast.above");
+  assert.equal(toast.length, 1, "one z-index rule for .toast.above");
+  assert.ok(landing < toast[0].z, "and a toast raised above everything (TUN-135)");
+  // No rule that can reach another overlay puts it at the landing's level or above — whatever its selector.
+  for (const el of overlays) if (!["landingoverlay", "cardoverlay"].includes(el.attrs.id))
+    for (const r of reaching(el)) assert.ok(r.z < landing, `#${el.attrs.id} ("${r.sel}": ${r.z}) stays behind the landing (${landing})`);
+  return { landing, overlays: ids };
+}
+const INDEX_HTML = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+
+test("TUN-139: the landing paints in front of every other overlay, and under the garden card and a raised toast", () => {
+  const { landing, overlays } = checkLandingStacking(INDEX_HTML);
+  assert.equal(landing, 71);
+  assert.ok(overlays.length >= 10, `every overlay was read (${overlays.join(", ")})`);
+});
+
+test("TUN-161: the z-order check catches another overlay raised by any selector form, and the landing's own rule removed", () => {
+  const withCss = css => INDEX_HTML.replace("</style>", `${css}\n</style>`);
+  const landingRule = "#landingoverlay{ z-index:71;}";
+  assert.ok(INDEX_HTML.includes(landingRule), "the landing's own rule is where the mutation expects it");
+  const mutants = {
+    "#congratsoverlay { z-index: 72; }": withCss("#congratsoverlay { z-index: 72; }"),
+    '[id="congratsoverlay"] { z-index: 72; }': withCss('[id="congratsoverlay"] { z-index: 72; }'),
+    "#moverlay, .x { z-index:80 }": withCss("#moverlay, .x { z-index:80 }"),
+    "the landing's own rule removed": INDEX_HTML.replace(landingRule, ""),
+    "div[id^=congrats] (prefix)": withCss("div[id^=congrats]{z-index:75}"),
+    "[class~='overlay'][id$=\"OVERLAY\" i] (all overlays, at the landing's level)": withCss("[class~='overlay'][id$=\"OVERLAY\" i]{z-index:71}"),
+    ".overlay (all overlays, later)": withCss(".overlay{z-index:72}"),
+    "an ancestor: body.cardopen #homeoverlay": withCss("body.cardopen #homeoverlay{z-index:85}"),
+    "a pseudo-class: #compoverlay:not(.x)": withCss("#compoverlay:not(.x){z-index:85}"),
+    "an attribute JS may set: .overlay[inert]": withCss(".overlay[inert]{z-index:85}"),
+    "inside @media": withCss("@media (min-width:1px){ #questfinale{ z-index:99 } }"),
+    "!important on the class": withCss(".overlay{ z-index:72 !important; }"),
+    "a lower landing that wins": withCss("#landingoverlay#landingoverlay{z-index:60}"),
+    "an unreadable selector": withCss("#congrats\\overlay{z-index:72}"),
+  };
+  for (const [name, html] of Object.entries(mutants))
+    assert.throws(() => checkLandingStacking(html), assert.AssertionError, `caught: ${name}`);
+  // And what it must not flag: a rule inside an overlay's own stacking context, another element's, a pseudo-element,
+  // a landing rule that loses to its own, a custom property.
+  for (const css of ["#congratsoverlay .card{ z-index:99 }", ".maptip.x{z-index:85}", "#homeoverlay::after{z-index:99}",
+    '[id="landingoverlay"]{z-index:65}', "#congratsoverlay{ --my-z-index:99 }"])
+    assert.equal(checkLandingStacking(withCss(css)).landing, 71, `not flagged: ${css}`);
 });
