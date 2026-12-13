@@ -16,11 +16,14 @@ function fallbackCommands(doc) {
   const lines = doc.split(/\r?\n/);
   const bullet = lines.findIndex(line => line.startsWith("- **If `ao preview start` fails**"));
   assert.ok(bullet >= 0, "browser.md keeps its fallback bullet");
-  const open = lines.findIndex((line, i) => i > bullet && line.trim() === "```bash");
-  const close = lines.findIndex((line, i) => i > open && line.trim() === "```");
-  assert.ok(open > bullet && close > open, "the fallback bullet has a bash block");
-  assert.ok(!lines.slice(bullet + 1, open).some(line => line.startsWith("- ")), "the block is the bullet's own");
-  return lines.slice(open + 1, close).map(line => line.replace(/(^|\s)#.*$/, "").trim()).filter(Boolean);
+  // The list item runs until the first line that is neither blank nor indented: a bullet, a heading, text.
+  let end = lines.findIndex((line, i) => i > bullet && line.trim() !== "" && !/^\s/.test(line));
+  if (end < 0) end = lines.length;
+  const item = lines.slice(bullet + 1, end);
+  const open = item.findIndex(line => line.trim() === "```bash");
+  const close = item.findIndex((line, i) => i > open && line.trim() === "```");
+  assert.ok(open >= 0 && close > open, "the fallback bullet has a bash block of its own");
+  return item.slice(open + 1, close).map(line => line.replace(/(^|\s)#.*$/, "").trim()).filter(Boolean);
 }
 
 function singleConfiguration(value) {
@@ -43,6 +46,8 @@ function serverContract(config) {
   assert.strictEqual(args[0], "--yes", "an unattended install must not prompt");
   // Pinned exactly (owner, TUN-72): an empty npx cache would otherwise run whatever the registry serves.
   assert.match(args[1], SERVER_SPEC, "npx runs an exactly pinned http-server");
+  // A second http-server spec would be http-server's first positional argument: its document root.
+  assert.strictEqual(args.filter(arg => /^http-server(?:@|$)/.test(arg)).length, 1, "one http-server");
   // This checks the documented split-argument form, not every possible CLI spelling.
   for (const [flag, expected] of [["-p", "${PORT}"], ["-a", "127.0.0.1"]]) {
     assert.strictEqual(args.filter(arg => arg === flag).length, 1, `one ${flag} argument`);
@@ -86,25 +91,46 @@ test("AO launch has one app configuration for a bare preview start", () => singl
 test("AO server binds loopback using the allocated port and the worktree root", () => serverContract(launch.configurations[0]));
 test("AO browser URL uses the server's allocated loopback HTTP origin", () => urlContract(launch.configurations[0]));
 test("AO readiness timeout is omitted or within the accepted range", () => timeoutContract(launch.configurations[0]));
+// A small browser.md: the fallback bullet, its bash block holding `command` (none if null, no block at
+// all if `block` is false), with `before` and `after` lines around the bullet.
+function fallbackDoc({ command, block = true, before = [], after = [], eol = "\n" }) {
+  return [
+    "# Checking the game", "", ...before,
+    "- **If `ao preview start` fails** — serve the worktree yourself:",
+    ...(block ? ["  ```bash", "  PORT=$((8400 + ${AO_SESSION_ID##*-}))   # first candidate",
+      ...(command === null ? [] : [`  ${command}`]), "  ```"] : []),
+    "  Stop the server when you are done.", ...after,
+    "- AO redacts query values in the URLs it reports.", "",
+  ].join(eol);
+}
+
 // Faults: the fallback left unpinned, or on the old version after launch.json is bumped; its command
-// commented out, or deleted while a pinned example survives elsewhere in the doc; its --yes dropped.
+// commented out, or missing while a pinned command survives elsewhere in the doc — after the bullet, or
+// as its whole block moved under the next heading; its --yes dropped.
 test("work-ticket's fallback server runs the same pinned http-server as AO's preview", () => {
   const config = launch.configurations[0];
   fallbackMatches(browserDoc, config);
   const spec = config.runtimeArgs[1];
-  const command = /^( *)(npx --yes [^\r\n]*)$/m;
-  assert.match(browserDoc, command, "the fault cases below find the fallback's command");
   const bumped = structuredClone(config);
   bumped.runtimeArgs[1] = "http-server@99.0.0";
-  const example = `\nFor example: \`npx --yes ${spec} -p 8377 -c-1 .\`\n\`\`\`bash\nnpx --yes ${spec} .\n\`\`\`\n`;
-  for (const [doc, against] of [
-    [browserDoc.replaceAll(spec, "http-server"), config],
-    [browserDoc.replaceAll(spec, "http-server@14"), config],
-    [browserDoc, bumped],
-    [browserDoc.replace(command, "$1# $2"), config],
-    [browserDoc.replace(command, "$1") + example, config],
-    [browserDoc.replace(command, (line, indent, rest) => indent + rest.replace("--yes ", "")), config],
-  ]) assert.throws(() => fallbackMatches(doc, against), { name: "AssertionError" });
+  assert.throws(() => fallbackMatches(browserDoc, bumped), { name: "AssertionError" });
+
+  const good = `npx --yes ${spec} -p $PORT -c-1 -a 127.0.0.1 .   # background`;
+  const elsewhere = ["", "## Example", "```bash", `npx --yes ${spec} -p 8377 .`, "```", ""];
+  for (const doc of [
+    fallbackDoc({ command: good }),
+    fallbackDoc({ command: good, eol: "\r\n" }),
+    fallbackDoc({ command: `npx  --yes   ${spec}   -p $PORT .` }),
+    fallbackDoc({ command: good, before: ["```bash", "npx --yes http-server@0.0.1 .", "```", ""] }),
+  ]) fallbackMatches(doc, config);
+  for (const doc of [
+    fallbackDoc({ command: "npx --yes http-server -p $PORT ." }),
+    fallbackDoc({ command: "npx --yes http-server@14 -p $PORT ." }),
+    fallbackDoc({ command: `# ${good}` }),
+    fallbackDoc({ command: null, after: elsewhere }),
+    fallbackDoc({ command: null, block: false, after: elsewhere }),
+    fallbackDoc({ command: `npx ${spec} -p $PORT .` }),
+  ]) assert.throws(() => fallbackMatches(doc, config), { name: "AssertionError" }, doc);
 });
 
 test("AO launch contract rejects representative configuration regressions", () => {
@@ -122,6 +148,7 @@ test("AO launch contract rejects representative configuration regressions", () =
     // npx would run `serve`, passing the pinned spec to it; --yes after the package is the package's.
     [serverContract, config => { config.runtimeArgs.splice(1, 0, "serve"); }],
     [serverContract, config => { config.runtimeArgs.splice(0, 2, config.runtimeArgs[1], "--yes"); }],
+    [serverContract, config => { config.runtimeArgs.splice(2, 0, config.runtimeArgs[1]); }],
     [urlContract, config => { config.url = config.url.replace("${PORT}", "8377"); }],
     [urlContract, config => { config.url = config.url.replace("127.0.0.1", "example.com"); }],
     [urlContract, config => { config.url = config.url.replace("http:", "https:"); }],

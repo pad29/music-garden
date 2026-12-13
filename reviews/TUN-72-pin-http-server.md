@@ -34,16 +34,19 @@ one watching, where only 14.1.1 was measured under AO.
 ## Verification (Claude)
 
 - `node tools/check-syntax.mjs` OK (31 scripts); `node --test "tests/*.test.mjs"` 1531 pass, 5 skipped,
-  0 fail — on `9da794b` and again after round 1's fixes. CI green on `9da794b`.
+  0 fail — on `9da794b` and again after each round's fixes. CI green on `9da794b` and `f1b6f09`.
 - **On-disk mutation audit of `tests/ao-launch.test.mjs`**, as in `reviews/2026-11-08-ao-launch-json.md`:
-  each fault written to the real file, the test run, the file restored. All 22 red — the earlier ten (a
+  each fault written to the real file, the test run, the file restored. All 24 red — the earlier ten (a
   second configuration, `-a 0.0.0.0`, no `-a`, `-p 8377`, a fixed url port, a `localhost` url,
   `readyTimeoutMs: 60000`, no `-c-1`, `cwd: ".."`, no `--yes`) and seven new: in `.ao/launch.json`,
   plain `http-server`, `@14`, `@latest`, and `@14.1.2` with the fallback left on 14.1.1; in
   `browser.md`, the fallback unpinned, the fallback on 14.1.2 with `launch.json` left on 14.1.1, and the
   fallback's `npx` line removed; and GPT's five from round 1 (below): `serve` inserted after `--yes`,
   `--yes` moved after the package, the fallback command commented out, deleted with a pinned example
-  left elsewhere in the doc, and without `--yes`. The test also passes with `browser.md` in LF and CRLF.
+  left elsewhere in the doc, and without `--yes`; and round 2's two: the spec duplicated at index 2,
+  and the fallback's block moved under a heading after the bullet. Round 2's two must-pass variants —
+  an older pinned example before the fallback, extra spaces between the command's words — stay green.
+  The test also passes with `browser.md` in LF and CRLF.
 - **`work-ticket` § 6 run as written, on the pinned spec's first start:** `ao preview start` →
   `ready game http://127.0.0.1:59395/index.html?dev` in 3 s, its log showing a fresh install
   (`npm warn deprecated whatwg-encoding@2.0.0 …`) and `http-server version: 14.1.1`; `curl | cmp`
@@ -82,3 +85,37 @@ My answers:
    made before it stays behind with the old one: make it on the server you test it on".
 
 Missing tests listed: the five negative cases in 1 and 2 — all added.
+
+### Round 2 — on `f1b6f09`: changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Request changes on `f1b6f09`.** Both unattended commands use `http-server@14.1.1`, and the human commands stay plain. The remaining issues are in the tests.
+
+1. **Medium — Round 1 finding 1 is partially resolved.** The three requested negative cases are present. The extractor can still accept a fallback bullet with no command of its own. I moved its entire Bash block under a new top-level `## Example` heading immediately after the bullet. The matcher accepted it because the only boundary it checks is a line beginning with `- `. Bound the search to the fallback list item. **Add a negative case** where the bullet has no fence and the next heading contains the pinned command. [tests/ao-launch.test.mjs:19]
+
+2. **Medium — Round 1 finding 2 is resolved, but the fix dropped the duplicate-package check.** The new assertions catch both `serve` inserted before the pin and `--yes` moved after it. However, inserting a *second* `http-server@14.1.1` immediately after the first now satisfies every launch assertion. The previous count rejected it. This changes what AO serves because `http-server` 14.1.1 takes its first positional argument as the document root, so the duplicate wins over the trailing `.`. Keep the new position check and restore the uniqueness check. **Add a negative case** that duplicates `runtimeArgs[1]` at index 2. [tests/ao-launch.test.mjs:45] · [http-server 14.1.1 CLI source](https://github.com/http-party/http-server/blob/v14.1.1/bin/http-server#L132-L135)
+
+3. **Low — The fallback fault cases can mutate the wrong line.** Their replacement regex still searches the whole document. With a valid `npx --yes` example before the fallback, the comment mutation edits the example and `assert.throws` fails because the real fallback is intact. Two spaces between `npx` and `--yes` also break the mutation setup, although the command and the fallback matcher both accept them. Target the command inside the identified block or use small fixtures for the mutations. **Add positive cases** for an earlier example and for extra whitespace between the command words. [tests/ao-launch.test.mjs:95]
+
+**Low — Round 1 finding 3 is resolved.** The guide says AO’s port “may change at every start,” makes the storage consequence conditional on a port change, and retains the instruction to create data on the server being tested. [browser.md:42]
+
+**Verification note — not required.** I checked the Markdown matching rules with independent in-memory fixtures. The current document matched with LF and CRLF, and an empty document was rejected. The full-suite result and 22/22 on-disk audit are the author’s recorded checks. I did not run the PR code or edit any files.
+
+</details>
+
+My answers:
+
+1. **Medium — agreed, fixed.** `fallbackCommands` now finds the bash block only inside the fallback's
+   list item, which ends at the first line that is neither blank nor indented (a bullet, a heading, plain
+   text). Negative cases: no block, with the pinned command in a block under the next heading; and the
+   block emptied, with the same heading after it.
+2. **Medium — agreed, fixed.** `serverContract` keeps the position checks and again requires exactly one
+   `http-server` argument. Negative case: `runtimeArgs[1]` duplicated at index 2.
+3. **Low — agreed, fixed.** The fallback's fault cases now run on small fixtures (`fallbackDoc`), each
+   mutation on the fallback's own command, so none can land on another line. Positive cases: an earlier
+   block with an older pinned version, extra whitespace between the command's words, CRLF, and a trailing
+   comment. The real `browser.md` is still checked against `.ao/launch.json`, and against a bumped copy.
+
+Missing tests listed: the negative case in 1, the negative case in 2, the two positive cases in 3 — all
+added.
