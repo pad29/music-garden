@@ -708,9 +708,19 @@ test("TUN-128 (51, 57): Home's form keeps its words, its message and Sign in whe
 // A stand-in <select id="instr">: its options are the game's voices; a value that is none of them empties it (TUN-159).
 function voiceSelect(value) {
   const options = ["musicbox", "piano", "marimba", "kalimba", "guitar", "harp", "vibraphone", "glockenspiel"].map(v => ({ value: v, hidden: false }));
-  let v = value;
-  return Object.assign(el("select"), { options, get value() { return v; }, set value(x) { const s = String(x); v = options.some(o => o.value === s) ? s : ""; } });
+  let v = value; const e = el("select"); e.options = options;
+  // An accessor on the element itself (Object.assign would copy the getter's value and drop the setter): the browser
+  // converts what it is given to a string, and a value no option has empties the select.
+  Object.defineProperty(e, "value", { configurable: true, get: () => v, set: x => { const s = String(x); v = options.some(o => o.value === s) ? s : ""; } });
+  return e;
 }
+test("TUN-159: the voice select stand-in behaves as a browser's: a known voice sticks, an unknown one empties it", () => {
+  const s = voiceSelect("marimba");
+  assert.equal(s.value, "marimba");
+  s.value = "piano"; assert.equal(s.value, "piano");
+  s.value = "theremin"; assert.equal(s.value, "", "an unknown option clears the selection");
+  assert.throws(() => { s.value = { toString: 0 }; }, TypeError, "an object whose conversion throws, throws");
+});
 // TUN-159: an old cloud row whose fields the restore can't use is TUN-106's failed load, through Home's real form.
 test("TUN-159: Home's form with a cloud garden that can't be restored keeps this device's garden, says the cloud is resting, and sends no save", async () => {
   const base = { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: { voice: "piano", tempo: 96 } };
@@ -729,16 +739,21 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     "a companion that is a string": { ...base, companion: "sprout" },
     "a colors list holding a list": { ...base, colors: ["F", ["B"]] },
     "a metRegions list holding a list": { ...base, current: "footsteps", packages: { ...base.packages, footsteps: { level: 1, maxLevel: 1 } }, metRegions: [["pulse-woods"]] },
+    "a companion with no type": { ...base, companion: {} },
+    "a companion whose type is null": { ...base, companion: { type: null } },
+    "a settings that is a list": { ...base, settings: [{ tempo: 96, voice: "piano", speak: false }] },
     "a tool with more than 128 pitches": { ...base, packages: { intro: { level: 3, toolbox: [{ offs: [0, 1], midis: Array(129).fill(60) }] } } },
     "an own __proto__ member": '{"__proto__":{"settings":{"voice":"piano","tempo":60}},' + JSON.stringify(base).slice(1),
   };
   for (const [name, row] of Object.entries(rows)) {
     // A select that keeps its value, as the browser's does: only an option's value; anything else empties it.
-    const t = cardGame({ extra: { congratsoverlay: el(), instr: voiceSelect("marimba"), tempo: Object.assign(el("input"), { value: "123" }) } });
+    const t = cardGame({ extra: { congratsoverlay: el(), instr: voiceSelect("marimba") } });
     t.g.onSignedIn = t.realOnSignedIn;
     const w = t.g.__window, realSet = w.setTimeout, saves = [];
     w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
     t.g.progress.packages.intro = { level: 1, maxLevel: 1, completed: false }; t.g.commitProgress();
+    t.g.tempoEl.value = 123; t.g.instrEl.value = "marimba";   // a distinctive device tempo and voice
+    assert.deepEqual([+t.g.tempoEl.value, t.g.instrEl.value], [123, "marimba"]);
     const stored = w.localStorage.getItem("mg_progress"), playing = JSON.stringify(t.g.progress), level = t.g.levelIdx;
     const controls = () => JSON.stringify([t.g.tempoEl.value, t.g.instrEl.value, t.g.mix, t.g.speakOn, t.g.clickMode]);
     const live = controls(), congrats = t.elements.congratsoverlay.style.display;
@@ -748,8 +763,13 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     t.session.api = method => (method === "GET" ? { ok: true, status: 200, json: async () => JSON.parse(text) }
       : assert.fail(`${name}: a PUT after a failed load`));
     t.g.renderAuth();
+    // During the submission itself: no save of any kind, and no first-visit greeting (TUN-159 round 3).
+    let commits = 0, toasts = 0; const commit = t.g.commitProgress; t.g.commitProgress = (...a) => { commits++; return commit(...a); };
+    const toast = t.g.toast; t.g.toast = (...a) => { toasts++; return toast(...a); };
     const { done } = submitHome(t, "brave-otter-42", "acorn map tulip wren");
     await done;
+    t.g.commitProgress = commit; t.g.toast = toast;
+    assert.equal(commits, 0, `${name}: nothing saved during the sign-in`); assert.equal(toasts, 0, `${name}: no greeting`);
     assert.equal(w.localStorage.getItem("mg_progress"), stored, `${name}: the device save survives`);
     assert.equal(JSON.stringify(t.g.progress), playing, `${name}: nothing applied`);
     assert.equal(t.g.levelIdx, level, `${name}: play stays on this device's level`);
@@ -758,7 +778,7 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     assert.equal(controls(), live, `${name}: the live controls are this device's`);
     assert.equal(t.g.cloudSync, "unreachable", name);
     assert.equal(inputs(t.authbox).length, 0, `${name}: a failed load is still a sign-in: the form goes`);
-    assert.match(t.authbox.textContent, /Signed in as .* the cloud is resting just now\. Your cloud garden is safe there, and what you play now is kept on this device\./, name);
+    assert.ok(t.authbox.textContent.includes(t.g.CLOUD_RESTING.load), `${name}: the whole failed-load message`);
     // A later local save lands on the device and sends nothing.
     t.g.progress.packages.intro.level = 2; t.g.commitProgress();
     for (const f of saves.splice(0)) await f();
@@ -768,8 +788,24 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
   }
 });
 
+test("TUN-159 control: Home's form with a valid Footsteps garden not yet greeted there greets and saves, so the refused rows' zero counts are live", async () => {
+  const t = cardGame({ extra: { instr: voiceSelect("marimba") } });
+  t.g.onSignedIn = t.realOnSignedIn;
+  const row = { v: 1, current: "footsteps", packages: { intro: { level: 3, maxLevel: 3, completed: true }, footsteps: { level: 1, maxLevel: 1 } },
+    settings: { voice: "piano", tempo: 96 }, metRegions: [] };
+  t.session.api = method => ({ ok: true, status: 200, json: async () => (method === "GET" ? JSON.parse(JSON.stringify(row)) : { ok: true }) });
+  t.g.renderAuth();
+  let commits = 0, toasts = 0; const commit = t.g.commitProgress; t.g.commitProgress = (...a) => { commits++; return commit(...a); };
+  const toast = t.g.toast; t.g.toast = (...a) => { toasts++; return toast(...a); };
+  await submitHome(t, "brave-otter-42", "acorn map tulip wren").done;
+  assert.equal(t.g.cloudSync, "ready"); assert.equal(t.g.activePackageId(), "footsteps");
+  assert.ok(commits > 0, "the greeting saves"); assert.ok(toasts > 0, "and greets");
+  assert.ok(t.g.progress.metRegions.includes("pulse-woods"));
+});
+
 test("TUN-159: Home's form with a cloud garden whose tempo was kept as the string \"96\" loads it, and plays at 96", async () => {
-  const t = cardGame({ extra: { instr: voiceSelect("marimba"), tempo: Object.assign(el("input"), { value: "123" }) } });
+  const t = cardGame({ extra: { instr: voiceSelect("marimba") } });
+  t.g.tempoEl.value = 123;
   t.g.onSignedIn = t.realOnSignedIn;
   const row = { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: { voice: "piano", tempo: "96" } };
   t.session.api = method => ({ ok: true, status: 200, json: async () => (method === "GET" ? JSON.parse(JSON.stringify(row)) : { ok: true }) });

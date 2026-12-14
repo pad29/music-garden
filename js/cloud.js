@@ -65,12 +65,15 @@ function restoreProblem(p){
   if(badId(PACKAGES,p.current)) return "current";
   // A companion that isn't a record still counts as chosen (boot skips the picker), and no friend ever appears.
   if(p.companion!=null && !rec(p.companion)) return "companion";
-  if(rec(p.companion) && badId(COMPANIONS,p.companion.type)) return "companion.type";
+  // …and one with no name of its own ({}, {type:null}) is the same: a starter chosen that never shows.
+  if(rec(p.companion) && (typeof p.companion.type!=="string" || badId(COMPANIONS,p.companion.type))) return "companion.type";
   // Lists of names: their readers look a name up (includes) or add one (push). An unknown name is kept as it is.
   const names=x=> Array.isArray(x) && x.every(n=> typeof n==="string");
   for(const k of ["metRegions","colors"]) if(p[k]!=null && !names(p[k])) return k;
   // A list skips ensureInstruments' migration, so it must be one the picker can read: names, nothing else.
   if(Array.isArray(p.instruments) && !names(p.instruments)) return "instruments";
+  // A settings that isn't a record would skip every check below and still be read (null, like none, is TUN-129's).
+  if(p.settings!=null && !rec(p.settings)) return "settings";
   const s=rec(p.settings) ? p.settings : null;
   if(s){ // the select and the range input convert what they are given: a string or a number, never an object
     if(s.voice!=null && typeof s.voice!=="string") return "settings.voice";

@@ -46,6 +46,13 @@ const settingsWith = fields => ({ ...clone(CLOUD), settings: { voice: "piano", t
 // A conversion that throws: String(x) finds a toString that isn't a function, then a valueOf that returns an object.
 const THROWS = { toString: 0 };
 const TOOL = { offs: [0, 1], midis: [60, 62] };
+// A stand-in <select id="instr"> that keeps its value as a browser's does: only an option's; anything else empties it.
+function voiceSelect(value) {
+  const options = ["musicbox", "piano", "marimba", "kalimba", "guitar", "harp", "vibraphone", "glockenspiel"].map(v => ({ value: v, hidden: false }));
+  let v = value; const e = { options, style: {}, addEventListener() {}, setAttribute() {} };
+  Object.defineProperty(e, "value", { configurable: true, get: () => v, set: x => { const s = String(x); v = options.some(o => o.value === s) ? s : ""; } });
+  return e;
+}
 // name → [the field the console names, the row]. A row is made afresh for each use: a function where clone() would
 // change it (JSON turns Infinity into null; JSON.parse is what makes an own "__proto__" member).
 const UNRESTORABLE = {
@@ -70,6 +77,10 @@ const UNRESTORABLE = {
   "a companion type whose conversion throws": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: THROWS } })],
   "a companion that is a string": ["companion", () => ({ ...clone(CLOUD), companion: "sprout" })],
   "a companion that is a list": ["companion", () => ({ ...clone(CLOUD), companion: [{ type: "sprout" }] })],
+  "a companion with no type": ["companion.type", () => ({ ...clone(CLOUD), companion: {} })],
+  "a companion whose type is null": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: null } })],
+  "a settings that is a list": ["settings", () => ({ ...clone(CLOUD), settings: [{ tempo: 96, voice: "piano", speak: false }] })],
+  "a settings that is a string": ["settings", () => ({ ...clone(CLOUD), settings: "piano" })],
   "a metRegions that is an object": ["metRegions", () => ({ ...clone(CLOUD), metRegions: {} })],
   "a metRegions that is a string": ["metRegions", () => ({ ...clone(CLOUD), metRegions: "first-garden" })],
   "a colors that is a string": ["colors", () => ({ ...clone(CLOUD), colors: "FB" })],
@@ -333,15 +344,18 @@ test("TUN-159: a legacy cloud garden without a usable instruments list still get
 
 test("TUN-159: boot's own resume of a cloud garden with a level of 0.5 keeps this device's garden, reads nothing aloud, and sends nothing", async () => {
   const row = UNRESTORABLE["a level of 0.5"][1]();
-  const { g, net, runSaves, panel, releaseBoot } = cloudGame({ bootUser: "ann", holdBoot: true, answer: routes({ get: () => reply(200, row), put: () => assert.fail("no PUT") }) });
+  const { g, net, runSaves, panel, releaseBoot } = cloudGame({ bootUser: "ann", holdBoot: true, elements: { instr: voiceSelect("marimba") },
+    answer: routes({ get: () => reply(200, row), put: () => assert.fail("no PUT") }) });
   await tick();
+  g.instrEl.value = "marimba"; assert.equal(g.instrEl.value, "marimba", "a stateful voice select, holding a real voice");
   // The device's garden as boot rendered it, before the cloud answers.
   const stored = g.__window.localStorage.getItem("mg_progress"), playing = JSON.stringify(g.progress), level = g.levelIdx;
   const controls = JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]);
-  let narrated = 0, applied = 0, openings = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
+  let narrated = 0, applied = 0, scheduled = 0, played = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
   const apply = g.applyProgress; g.applyProgress = () => { applied++; apply(); };
-  const soon = g.openingSoon; g.openingSoon = (...a) => { openings++; return soon(...a); };
-  const phrase = g.playPhrase; g.playPhrase = (...a) => { openings++; return phrase(...a); };
+  const soon = g.openingSoon; g.openingSoon = (...a) => { scheduled++; return soon(...a); };
+  const phrase = g.playPhrase; g.playPhrase = (...a) => { played++; return phrase(...a); };
+  g.initAudio(); const clock = g.actx; g.actx = new Proxy(clock, { get: (o, k) => (k === "state" ? "running" : Reflect.get(o, k)) });   // a running clock
   releaseBoot(); for (let i = 0; i < 6; i++) await tick();
   await new Promise(r => setTimeout(r, 400));   // past the opening's 350 ms
   assert.deepEqual(methods(net), ["GET"]);
@@ -350,7 +364,7 @@ test("TUN-159: boot's own resume of a cloud garden with a level of 0.5 keeps thi
   assert.equal(JSON.stringify(g.progress), playing); assert.equal(g.levelIdx, level);
   assert.equal(JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]), controls, "this device's settings");
   assert.equal(applied, 0); assert.equal(narrated, 0, "the account's story is not read");
-  assert.equal(openings, 0, "nor its opening melody scheduled or played");
+  assert.equal(scheduled, 0, "nor its opening melody scheduled"); assert.equal(played, 0, "nor played");
   assert.match(panel(), UNREACHABLE);
   g.renderAuth(); assert.match(panel(), UNREACHABLE, "the panel says so again when redrawn");
   g.commitProgress(); await runSaves();
@@ -360,19 +374,23 @@ test("TUN-159: boot's own resume of a cloud garden with a level of 0.5 keeps thi
 test("TUN-159: the landing's sign-in to a cloud garden with a level of 0.5 keeps this device's garden and controls, plays and reads nothing, and sends nothing", async () => {
   const field = value => ({ value, focus() {}, addEventListener() {}, setAttribute() {} });
   for (const good of [true, false]) {   // the same sign-in to an ordinary garden is the positive control
-    const { g, net, runSaves, panel } = cloudGame({ elements: { landingUser: field("ann"), landingPass: field("password1"), landingMsg: { textContent: "" } } });
+    const { g, net, runSaves, panel } = cloudGame({ elements: { landingUser: field("ann"), landingPass: field("password1"), landingMsg: { textContent: "" }, instr: voiceSelect("marimba") } });
+    g.instrEl.value = "marimba"; g.tempoEl.value = 123;   // a distinctive device voice and tempo
     net.answer = routes({ get: () => reply(200, good ? withLevel(clone(CLOUD), 4) : UNRESTORABLE["a level of 0.5"][1]()), put: () => reply(200, { ok: true }) });
     g.cogSignIn = async () => signedInSession({ "cognito:username": "ann", sub: "sub-ann" });
     const stored = g.__window.localStorage.getItem("mg_progress"), playing = JSON.stringify(g.progress), level = g.levelIdx;
     const controls = () => JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]), live = controls();
-    let narrated = 0, mapped = 0, openings = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
+    let narrated = 0, mapped = 0, scheduled = 0, played = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
     const map = g.renderPkgs; g.renderPkgs = (...a) => { mapped++; return map(...a); };   // the real map, counted
-    const soon = g.openingSoon; g.openingSoon = (...a) => { openings++; return soon(...a); };
-    const phrase = g.playPhrase; g.playPhrase = (...a) => { openings++; return phrase(...a); };
+    const soon = g.openingSoon; g.openingSoon = (...a) => { scheduled++; return soon(...a); };
+    const phrase = g.playPhrase; g.playPhrase = (...a) => { played++; return phrase(...a); };
     await g.doLandingSignIn();
+    // The harness's audio clock is a stub; present it as running, so a scheduled opening would really play.
+    const clock = g.actx; g.actx = new Proxy(clock, { get: (o, k) => (k === "state" ? "running" : Reflect.get(o, k)) });
     await new Promise(r => setTimeout(r, 400));   // past the opening's 350 ms
     // Control: Garden Basics 5 has an opening melody, so the spies can see one when a garden is entered.
-    if (good) { assert.equal(g.cloudSync, "ready"); assert.equal(g.levelIdx, 4, "control: the account's level"); assert.ok(openings > 0, "control: its opening is scheduled"); continue; }
+    if (good) { assert.equal(g.cloudSync, "ready"); assert.equal(g.levelIdx, 4, "control: the account's level");
+      assert.ok(scheduled > 0, "control: its opening is scheduled"); assert.ok(played > 0, "control: and plays after 350 ms"); continue; }
     assert.deepEqual(methods(net), ["GET"]);
     assert.equal(g.cloudSync, "unreachable");
     assert.equal(g.__window.localStorage.getItem("mg_progress"), stored, "the device save survives");
@@ -382,7 +400,8 @@ test("TUN-159: the landing's sign-in to a cloud garden with a level of 0.5 keeps
     for (const id of Object.keys(now.packages)) if (!(id in was) && JSON.stringify(now.packages[id]) === blank) delete now.packages[id];
     assert.equal(JSON.stringify(now), playing, "the live garden is this device's"); assert.equal(g.levelIdx, level);
     assert.equal(controls(), live, "the live controls are this device's");
-    assert.equal(narrated, 0, "the account's story is not read"); assert.equal(openings, 0, "nor its opening scheduled or played");
+    assert.equal(narrated, 0, "the account's story is not read");
+    assert.equal(scheduled, 0, "nor its opening scheduled"); assert.equal(played, 0, "nor played");
     assert.match(panel(), UNREACHABLE);
     assert.ok(mapped >= 1, "the landing drew the map after the sign-in, over this device's garden");
     g.commitProgress(); await runSaves();

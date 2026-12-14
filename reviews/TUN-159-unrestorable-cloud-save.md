@@ -201,3 +201,50 @@ opening melody past its 350 ms (the landing's control, an ordinary garden on Gar
 landing compares the live controls. Mutation audit: 13 more mutations of the new rules, all killed (40 in all
 across both rounds, counting the round-1 audit re-run on this code).
 Syntax OK; suite 1,599 pass, 0 fail, 5 skipped. The owner chose to continue after round 2's High (D8).
+
+## PR review round 3 (`gpt-6.2-astra`, `ask.sh`, on `5beba92`) — changes requested
+<details><summary>GPT's review, verbatim</summary>
+
+## Changes required
+
+1. **Medium — A companion record with no type still counts as a chosen starter.** A 200 response with `current: "intro"` and `companion: {}` passes the new record check. `badId` accepts the missing `type`, the cloud row replaces the device save, and `regionFriend` finds no companion to display. On the next signed-out boot, the truthy record skips the landing where the player can choose a starter. `{type: null}` takes the same path. Round‑2 finding 2 is closed for strings and arrays, but the player-visible failure remains. Require a string `type` on a present companion record. A missing or null companion and a retired string ID can keep their existing behavior. [js/cloud.js:68](https://github.com/pad29/music-garden/blob/5beba92/js/cloud.js#L68) · [js/level-engine.js:301](https://github.com/pad29/music-garden/blob/5beba92/js/level-engine.js#L301) · [js/boot.js:147](https://github.com/pad29/music-garden/blob/5beba92/js/boot.js#L147)
+
+2. **Medium — A malformed settings container bypasses every settings check and can be overwritten with device preferences.** Consider an otherwise ordinary row with `settings: [{"tempo":96,"voice":"piano","speak":false}]`. `restoreProblem` skips the array. `applyProgress` then enters its truthy settings branch, keeps the device’s tempo and voice, and turns narration on. The panel reports a successful load. Toggling read-aloud calls `saveUserSettings`, which replaces the array with a valid settings record containing the device’s tempo and voice and queues it for upload. Refuse a present, non-record `settings` before storage. This leaves TUN-129’s decision about absent settings open. [js/cloud.js:74](https://github.com/pad29/music-garden/blob/5beba92/js/cloud.js#L74) · [js/cloud.js:209](https://github.com/pad29/music-garden/blob/5beba92/js/cloud.js#L209) · [js/play-scope.js:158](https://github.com/pad29/music-garden/blob/5beba92/js/play-scope.js#L158) · [js/persistence.js:31](https://github.com/pad29/music-garden/blob/5beba92/js/persistence.js#L31)
+
+3. **Low — The backend documentation now gives the wrong diagnosis for a refused tempo.** It says only rows stored before `checkProgress` can contain a value the client refuses. An otherwise valid PUT with `settings.tempo: 96.5` passes the current backend’s finite-number range check. This head then refuses the resulting GET. Correct the claim that these rows must predate validation. [backend/README.md:505](https://github.com/pad29/music-garden/blob/5beba92/backend/README.md#L505) · [backend/src/validate.mjs:218](https://github.com/pad29/music-garden/blob/5beba92/backend/src/validate.mjs#L218) · [js/cloud.js:79](https://github.com/pad29/music-garden/blob/5beba92/js/cloud.js#L79)
+
+**Round‑2 disposition.** Findings 1 and 3 are closed. The guard refuses `96.5`, `0`, and non-string list entries before storage or write enablement. It accepts `"96"` and unknown string list entries. The unequal-count tool test now checks its exact contents in the live bag, storage, and PUT. I accept deferring finding 4, the tempo loan, to a separate ticket. It occurs with a valid row and predates this PR. I found no historical writer that produced a value newly refused by the delta, no new runtime regression, and no additional restore-time throw. This was a read-only source and history review. I did not execute PR code or tests. [js/cloud.js:67](https://github.com/pad29/music-garden/blob/5beba92/js/cloud.js#L67) · [tests/cloud-sync.test.mjs:393](https://github.com/pad29/music-garden/blob/5beba92/tests/cloud-sync.test.mjs#L393)
+
+## Missing tests
+
+1. Submit `{}` and `{type: null}` as separate companions through Home, then submit the settings array from finding 2 over a device with a distinctive voice and tempo. Assert the exact refused field, unchanged device bytes and live controls, the full resting-load message, and only the GET after a later local save. Keep `companion: null`, a retired string type, and `settings: null` as acceptance controls.
+2. For Home’s malformed Footsteps row, count first-visit toasts and `commitProgress` calls **during submission**, before the intentional later save. Require zero of each. Home’s current assertion also stops before the resting message’s final sentence. [tests/garden-card.test.mjs:731](https://github.com/pad29/music-garden/blob/5beba92/tests/garden-card.test.mjs#L731) · [tests/garden-card.test.mjs:761](https://github.com/pad29/music-garden/blob/5beba92/tests/garden-card.test.mjs#L761)
+3. Exercise the voice selector’s claimed conversion behavior. `Object.assign` reads the source getter once and copies `"marimba"` into a plain writable property. The setter never reaches the returned element. A known voice persists, but an unknown assignment also persists, and an object bypasses DOM string conversion. Assert that an unknown option clears the selection. Set and assert the initial 123 BPM through `g.tempoEl` too. The harness gives its built-in tempo range precedence over `extra.tempo`. [tests/garden-card.test.mjs:712](https://github.com/pad29/music-garden/blob/5beba92/tests/garden-card.test.mjs#L712) · [tests/harness.mjs:233](https://github.com/pad29/music-garden/blob/5beba92/tests/harness.mjs#L233)
+4. Give the landing’s Garden Basics 5 control a running audio clock and count `openingSoon` and `playPhrase` separately. Scheduling alone satisfies `openings > 0` today, even if playback never occurs. Require the valid control to reach `playPhrase` after 350 ms and the refused row to reach neither function. Give boot and landing a stateful instrument selector so their live-control comparisons can detect a voice change. [tests/cloud-sync.test.mjs:370](https://github.com/pad29/music-garden/blob/5beba92/tests/cloud-sync.test.mjs#L370) · [js/level-engine.js:44](https://github.com/pad29/music-garden/blob/5beba92/js/level-engine.js#L44) · [tests/harness.mjs:35](https://github.com/pad29/music-garden/blob/5beba92/tests/harness.mjs#L35)
+
+**Verdict: Changes requested on `5beba92`.**
+
+</details>
+
+### My answers (round 3)
+1. **Medium, a companion record without a string `type` — agreed:** a present companion must be a record whose
+   `type` is a string (a retired name still loads; a missing or null companion keeps its behaviour).
+2. **Medium, a `settings` that isn't a record — agreed:** a present, non-record `settings` is refused; `null` and a
+   missing `settings` stay loadable (TUN-129's question).
+3. **Low, the backend doc's claim that refused rows must predate validation — agreed:** a tempo of 96.5 passes
+   today's `checkProgress`; the doc is corrected to say most, not all, such values are refused on a `PUT`.
+Missing tests 1–4 agreed, including two faults in my own test fixtures: the voice select lost its setter through
+`Object.assign`, and the harness's own tempo range took precedence over the 123 BPM one I passed.
+
+### Round 3 fix
+`restoreProblem` also refuses a companion record whose `type` isn't a string (`{}`, `{type: null}`) and a
+`settings` that is present but not a record; `null` and missing settings, a null companion and a retired
+companion name still load. `backend/README.md` no longer says refused rows must predate `checkProgress`.
+**Tests:** the new refused rows (table and Home's form, over a device at 123 BPM with the marimba); the voice
+select stand-in is now an accessor on the element (its own test: a known voice sticks, an unknown one empties
+it, an object that can't convert throws); Home's refused rows count commits and greetings during the submission
+(zero), with a control — a valid Footsteps garden not yet greeted there greets and saves — and assert the whole
+failed-load message; boot and the landing count scheduling and playback separately on a running clock, the
+landing's control (Garden Basics 5) reaching playback after 350 ms; both use the stateful voice select.
+Mutation audit: 5 more mutations of the new rules, all killed; the earlier audits re-run on this code, every
+mutation still applicable killed.

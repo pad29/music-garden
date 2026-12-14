@@ -502,8 +502,9 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   moves this line; the newest call to start wins.
 - A failed progress load at sign-in or page load — or a 200 that is neither `null` nor progress, or old
   progress with a field the game can't restore (TUN-159: `restoreProblem` in `js/cloud.js` lists them, a
-  level that isn't a whole number from 0 to 200 among them; `checkProgress` refuses them on a `PUT`, so
-  only rows stored before it can hold one) — leaves the cloud copy alone (TUN-106). Such a row is
+  level that isn't a whole number from 0 to 200 among them; `checkProgress` refuses most of them on a `PUT`,
+  so mostly rows stored before it hold one, but not all: a tempo of 96.5 passes it, and the game never saves
+  one) — leaves the cloud copy alone (TUN-106). Such a row is
   refused, never repaired, and its field goes to the console. Nothing is pushed until a later load
   succeeds, the player plays on this device's progress, and the panel says "☁️ the cloud is resting just
   now. Your cloud garden is safe there, and what you play now is kept on this device. When the cloud
