@@ -705,6 +705,12 @@ test("TUN-128 (51, 57): Home's form keeps its words, its message and Sign in whe
   }
 });
 
+// A stand-in <select id="instr">: its options are the game's voices; a value that is none of them empties it (TUN-159).
+function voiceSelect(value) {
+  const options = ["musicbox", "piano", "marimba", "kalimba", "guitar", "harp", "vibraphone", "glockenspiel"].map(v => ({ value: v, hidden: false }));
+  let v = value;
+  return Object.assign(el("select"), { options, get value() { return v; }, set value(x) { const s = String(x); v = options.some(o => o.value === s) ? s : ""; } });
+}
 // TUN-159: an old cloud row whose fields the restore can't use is TUN-106's failed load, through Home's real form.
 test("TUN-159: Home's form with a cloud garden that can't be restored keeps this device's garden, says the cloud is resting, and sends no save", async () => {
   const base = { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: { voice: "piano", tempo: 96 } };
@@ -718,11 +724,17 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     "a voice whose conversion throws": { ...base, settings: { voice: THROWS, tempo: 96 } },
     "a voice whose conversion throws, with instruments saved": { ...base, settings: { voice: THROWS }, instruments: ["musicbox", "piano"] },
     "a tempo whose conversion throws": { ...base, settings: { voice: "piano", tempo: THROWS } },
+    "a tempo of 96.5": { ...base, settings: { voice: "piano", tempo: 96.5 } },
+    "a tempo of 0": { ...base, settings: { voice: "piano", tempo: 0 } },
+    "a companion that is a string": { ...base, companion: "sprout" },
+    "a colors list holding a list": { ...base, colors: ["F", ["B"]] },
+    "a metRegions list holding a list": { ...base, current: "footsteps", packages: { ...base.packages, footsteps: { level: 1, maxLevel: 1 } }, metRegions: [["pulse-woods"]] },
     "a tool with more than 128 pitches": { ...base, packages: { intro: { level: 3, toolbox: [{ offs: [0, 1], midis: Array(129).fill(60) }] } } },
     "an own __proto__ member": '{"__proto__":{"settings":{"voice":"piano","tempo":60}},' + JSON.stringify(base).slice(1),
   };
   for (const [name, row] of Object.entries(rows)) {
-    const t = cardGame({ extra: { congratsoverlay: el() } });
+    // A select that keeps its value, as the browser's does: only an option's value; anything else empties it.
+    const t = cardGame({ extra: { congratsoverlay: el(), instr: voiceSelect("marimba"), tempo: Object.assign(el("input"), { value: "123" }) } });
     t.g.onSignedIn = t.realOnSignedIn;
     const w = t.g.__window, realSet = w.setTimeout, saves = [];
     w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
@@ -730,6 +742,7 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     const stored = w.localStorage.getItem("mg_progress"), playing = JSON.stringify(t.g.progress), level = t.g.levelIdx;
     const controls = () => JSON.stringify([t.g.tempoEl.value, t.g.instrEl.value, t.g.mix, t.g.speakOn, t.g.clickMode]);
     const live = controls(), congrats = t.elements.congratsoverlay.style.display;
+    assert.notEqual(t.g.instrEl.value, "", "the voice select holds a real voice, so a conversion to nothing would show");
     // As the API's r.json() hands it over: parsed from text (so an own "__proto__" member stays a member).
     const text = typeof row === "string" ? row : JSON.stringify(row);
     t.session.api = method => (method === "GET" ? { ok: true, status: 200, json: async () => JSON.parse(text) }
@@ -753,6 +766,20 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     assert.equal(await t.g.cloudPush(), false);
     assert.deepEqual(t.session.requests.map(r => r.method), ["GET"], `${name}: one load, no write`);
   }
+});
+
+test("TUN-159: Home's form with a cloud garden whose tempo was kept as the string \"96\" loads it, and plays at 96", async () => {
+  const t = cardGame({ extra: { instr: voiceSelect("marimba"), tempo: Object.assign(el("input"), { value: "123" }) } });
+  t.g.onSignedIn = t.realOnSignedIn;
+  const row = { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: { voice: "piano", tempo: "96" } };
+  t.session.api = method => ({ ok: true, status: 200, json: async () => (method === "GET" ? JSON.parse(JSON.stringify(row)) : { ok: true }) });
+  t.g.renderAuth();
+  const { done } = submitHome(t, "brave-otter-42", "acorn map tulip wren");
+  await done;
+  assert.equal(t.g.cloudSync, "ready");
+  assert.equal(t.g.levelIdx, 3, "the account's level");
+  assert.equal(String(t.g.tempoEl.value), "96"); assert.equal(t.g.playerTempo(), 96, "it plays at 96");
+  assert.equal(t.g.instrEl.value, "piano", "and with the account's voice");
 });
 
 test("TUN-128 (51, 57; round 1, 4 and 6): reopening Home keeps a waiting form; a newer sign-in wins, and the older one leaves the form alone", async () => {

@@ -140,3 +140,64 @@ fractional-level row through boot's own resume (held, snapshot after boot's rend
 (the real map drawn); Home's real form with the round's rows (no Studio, no completion card, controls kept).
 Syntax OK; suite 1,584 pass, 0 fail, 5 skipped. Mutation audit: 30 mutations (each rule dropped, loosened or
 made too strict), all killed.
+
+## PR review round 2 (`gpt-6.2-astra`, `ask.sh`, on `33a25eb`) — changes requested
+<details><summary>GPT's review, verbatim</summary>
+
+## Changes required
+
+1. **High — A saved tempo can pass validation, play at a different speed, and be overwritten in the cloud.** `settings.tempo: 96.5` passes both `restoreProblem` and the backend validator. The tempo slider has a one-BPM step, so it plays at 97 while `progress.settings.tempo` still says 96.5. Changing only the instrument then snapshots 97 and queues a valid PUT. A saved tempo of `0` takes another path through the same guard: `applyProgress` skips the assignment and leaves the device’s previous tempo playing. Refuse a present tempo the control cannot represent. A legacy `"96"` can still restore exactly. [js/cloud.js:71](./js/cloud.js#L71) · [js/cloud.js:201](./js/cloud.js#L201) · [index.html:725](./index.html#L725) · [js/persistence.js:31](./js/persistence.js#L31) · [backend/src/validate.mjs:218](./backend/src/validate.mjs#L218)
+
+2. **Medium — A malformed companion can count as chosen while no companion appears.** A row with `current: "intro"` and `companion: "sprout"` passes because the guard checks `.type` only on records. `regionFriend` reads `.type` from the string, finds no friend, and `syncCompanion` hides the card. The row replaces the device garden. On a subsequent signed-out boot, the same truthy string skips the landing where the player could choose a starter. Refuse a present, non-record companion. This requires no change to sign-in ordering or the landing screen. [js/cloud.js:64](./js/cloud.js#L64) · [js/level-engine.js:301](./js/level-engine.js#L301) · [js/level-engine.js:313](./js/level-engine.js#L313) · [js/boot.js:147](./js/boot.js#L147)
+
+3. **Medium — The color and visited-region lists still accept entries their readers cannot use.** A garden resumed in Intro with `colors: ["F", ["B"]]` loads successfully, but opening Studio gives the player the narrower pentatonic palette because `widestPalette` cannot find `"B"`. Likewise, resuming Footsteps with `metRegions: [["pulse-woods"]]` replays the first-visit greeting, appends `"pulse-woods"`, and commits during restore. Both effects occur before any backend rejection of a later PUT. Apply the same string-entry rule used for instruments, preserving unknown string IDs. [js/cloud.js:65](./js/cloud.js#L65) · [js/packages.js:1501](./js/packages.js#L1501) · [js/level-engine.js:338](./js/level-engine.js#L338)
+
+4. **Medium — A valid cloud tempo can inherit the previous garden’s tempo when the player next saves.** If a famous tune borrowed the dial while the device was at 108 BPM, loading a cloud garden at 96 sets the dial to 96 but leaves `tempoOnLoan` at 108. Toggling read-aloud then saves 108 to the loaded account. This path predates the delta. It concerns an explicitly saved, valid tempo, so TUN-129’s decision about *absent* settings does not resolve it. Applying the saved tempo must also end the previous garden’s loan. [js/famous.js:264](./js/famous.js#L264) · [js/cloud.js:201](./js/cloud.js#L201) · [js/playback.js:9](./js/playback.js#L9) · [js/play-scope.js:158](./js/play-scope.js#L158) · [js/persistence.js:31](./js/persistence.js#L31)
+
+Round‑1 findings **1–5 are closed for their reported cases**: non-string catalog IDs, throwing voice and tempo conversions, the top-level `__proto__` copy, the unbounded pitch spread, and `[null]` suppressing instrument migration. I accept deferring **6** to TUN-129. The comment that every reader restores its default on `null` should still be corrected. I found no historical game writer that produced a value newly refused by this delta, and no new runtime regression attributable to it. [js/cloud.js:44](./js/cloud.js#L44)
+
+## Missing tests
+
+1. Through Home’s form, return `96.5`, `0`, and `"96"` as separate saved tempos. The first two must preserve device bytes and live tempo, show the full resting-load message, and leave only the GET after a later save. The third must load and play at 96.
+2. Drive the malformed companion, color list, and region list from findings 2–3 through Home. Check the exact refused field, the original live garden, unchanged storage, and zero PUTs. For Footsteps, also assert that no first-visit greeting or commit occurs.
+3. Start a famous-tune tempo loan at 108, load a valid 96-BPM garden, toggle read-aloud, and check the dial, stored settings, and PUT body all say 96.
+4. Make the new positive and negative controls observe the behavior they claim. Assert the unequal-count legacy tool’s exact offsets and pitches in both the live bag and stored toolbox. The current test would pass if both silently dropped it. Give Home’s voice test a stateful instrument select initialized to a distinctive voice. Its current generic stub reads `""` before and after every assignment. [tests/cloud-sync.test.mjs:283](./tests/cloud-sync.test.mjs#L283) · [tests/garden-card.test.mjs:731](./tests/garden-card.test.mjs#L731) · [tests/harness.mjs:35](./tests/harness.mjs#L35)
+5. Complete the landing and boot assertions for the fractional-level 200. Observe opening-melody playback past its 350 ms timer as well as narration, and compare the landing’s live controls before and after submission. Counting `narrate()` calls cannot detect `playPhrase()`. [tests/cloud-sync.test.mjs:321](./tests/cloud-sync.test.mjs#L321) · [tests/cloud-sync.test.mjs:343](./tests/cloud-sync.test.mjs#L343) · [js/level-engine.js:33](./js/level-engine.js#L33) · [js/level-engine.js:48](./js/level-engine.js#L48)
+
+Read-only source and history review. No PR code or tests executed.
+
+**Verdict: Changes requested on `33a25eb`.**
+
+</details>
+
+### My answers (round 2)
+1. **High, a tempo the slider can't show (`96.5`, `0`) — fix agreed; severity disputed (I'd call it Low).** No game
+   version wrote a fractional tempo (it saves the slider's whole-number value), and the effect is half a BPM; but
+   refusing it is cheap and consistent: a present tempo must be a whole number from 40 to 180, or a string of one.
+2. **Medium, a companion that isn't a record — agreed:** a present, non-record companion is refused.
+3. **Medium, list entries that aren't names (`colors`, `metRegions`) — agreed:** the instruments rule (strings
+   only, unknown names kept) applies to both.
+4. **Medium, a famous tune's tempo loan carried into a loaded garden — real, but out of scope (proposed):** it
+   predates this PR and concerns a valid row, not one the restore can't use; proposed as its own Backlog ticket
+   rather than widening this one. The owner decides.
+Missing tests 1–3 and 5 to be added (3 only if 4 is taken here); 4 agreed (assert the legacy tool's exact
+offsets and pitches live and stored; a stateful instrument select in Home's voice test).
+
+**Stopped here** (owner's rule for TUN-159: a High in any round goes to the coordinator before any push or
+another round).
+
+### Round 2 fix (prepared while the owner decides D8)
+`restoreProblem` also refuses a tempo that isn't a whole number from 40 to 180 (older saves' string of one, such
+as `"96"`, still loads), a companion that is present but not a record, and `colors` or `metRegions` lists holding
+anything but names (unknown names still load). The header comment no longer says every reader restores its
+default on `null`: a null `settings`, like a missing one, leaves this device's settings (TUN-129). Finding 4 is
+drafted as a Backlog ticket for the owner, unfiled.
+**Tests:** refused rows for tempos `96.5`, `0`, `39`, `181`, `"fast"`, `"96.5"`, a string or list companion, and
+lists holding lists; restorable rows for tempos `40` and `"180"` and unknown names in both lists; Home's real form
+with the tempo, companion and list rows (a stateful voice select holding a real voice, so a lost voice would
+show), and with a `"96"` tempo that loads and plays at 96 in the account's voice; the legacy unequal-count tool
+asserted exactly in the live bag, the store and the PUT; boot's resume and the landing's sign-in also count the
+opening melody past its 350 ms (the landing's control, an ordinary garden on Garden Basics 5, shows one) and the
+landing compares the live controls. Mutation audit: 13 more mutations of the new rules, all killed (40 in all
+across both rounds, counting the round-1 audit re-run on this code).
+Syntax OK; suite 1,599 pass, 0 fail, 5 skipped. The owner chose to continue after round 2's High (D8).

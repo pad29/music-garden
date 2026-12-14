@@ -41,14 +41,16 @@ const loadableShape=p=> !!p && typeof p==="object" && !Array.isArray(p) && !!p.p
 const loadableProgress=p=> loadableShape(p) && !restoreProblem(p);
 // The first field of a pulled garden the restore can't use, or "" (TUN-159). Old rows come back as they were stored,
 // and one of these would throw partway through applyProgress, or half-restore, after the row is stored. Null counts as
-// absent: every reader falls back to its default on it. Not checked, because each restores: a missing or non-list
-// instruments (ensureInstruments rebuilds it), a damaged tool (loadScopeToolbox drops it), speak and click (read
-// with defaults), unknown keys and ids, and a level past a package's end (setPlayScope clamps it, as for a local save).
+// absent, as the readers treat it (a null settings, like a missing one, leaves this device's settings: TUN-129).
+// Not checked, because each restores: a missing or non-list instruments (ensureInstruments rebuilds it), a damaged
+// tool (loadScopeToolbox drops it), speak and click (read with defaults), unknown keys and ids, and a level past a
+// package's end (setPlayScope clamps it, as for a local save).
 // No value is converted to a string here: an object whose conversion throws is refused before any lookup reads it.
 function restoreProblem(p){
   const own=(o,k)=> Object.prototype.hasOwnProperty.call(o,k);
   const rec=x=> !!x && typeof x==="object" && !Array.isArray(x);
   const level=x=> Number.isInteger(x) && x>=0 && x<=200;   // the server's LEVEL_MAX (backend/src/validate.mjs)
+  const tempoOk=x=>{ const t=typeof x==="string" && /^[0-9]{2,3}$/.test(x) ? +x : x; return Number.isInteger(t) && t>=40 && t<=180; };
   // A catalog id is a string; one the catalog only inherits ("constructor", "__proto__") passes a lookup and has none
   // of an entry's fields. An id the catalog doesn't know at all still falls back, as it always has.
   const badId=(cat,k)=> k!=null && (typeof k!=="string" || (cat[k]!==undefined && !own(cat,k)));
@@ -61,14 +63,20 @@ function restoreProblem(p){
     // A tool loadScopeToolbox keeps reaches pairSpan, which spreads its pitches into Math.max: never an unbounded list.
     if(Array.isArray(pp.toolbox) && pp.toolbox.some(t=> isToolShape(t) && t.midis.length>128)) return "packages."+id+".toolbox"; }
   if(badId(PACKAGES,p.current)) return "current";
+  // A companion that isn't a record still counts as chosen (boot skips the picker), and no friend ever appears.
+  if(p.companion!=null && !rec(p.companion)) return "companion";
   if(rec(p.companion) && badId(COMPANIONS,p.companion.type)) return "companion.type";
-  for(const k of ["metRegions","colors"]) if(p[k]!=null && !Array.isArray(p[k])) return k;
+  // Lists of names: their readers look a name up (includes) or add one (push). An unknown name is kept as it is.
+  const names=x=> Array.isArray(x) && x.every(n=> typeof n==="string");
+  for(const k of ["metRegions","colors"]) if(p[k]!=null && !names(p[k])) return k;
   // A list skips ensureInstruments' migration, so it must be one the picker can read: names, nothing else.
-  if(Array.isArray(p.instruments) && !p.instruments.every(x=> typeof x==="string")) return "instruments";
+  if(Array.isArray(p.instruments) && !names(p.instruments)) return "instruments";
   const s=rec(p.settings) ? p.settings : null;
   if(s){ // the select and the range input convert what they are given: a string or a number, never an object
     if(s.voice!=null && typeof s.voice!=="string") return "settings.voice";
-    if(s.tempo!=null && typeof s.tempo!=="number" && typeof s.tempo!=="string") return "settings.tempo";
+    // The tempo is the slider's: a whole number of BPM from 40 to 180 (index.html's #tempo), or older saves' string of
+    // one. Anything else would play one tempo while the garden says another, or leave this device's playing.
+    if(s.tempo!=null && !tempoOk(s.tempo)) return "settings.tempo";
     // A gain is copied over its default as it is (applyMix): even a null one would silence its bus.
     if(rec(s.mix)) for(const k of ["voice","band","drums"]) if(own(s.mix,k) && !(typeof s.mix[k]==="number" && s.mix[k]>=0 && s.mix[k]<=2)) return "settings.mix."+k; }
   return ""; }

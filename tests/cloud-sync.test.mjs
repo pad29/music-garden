@@ -68,13 +68,23 @@ const UNRESTORABLE = {
   "a companion type that COMPANIONS only inherits": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: "toString" } })],
   "a companion type that is a list": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: ["sprout"] } })],
   "a companion type whose conversion throws": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: THROWS } })],
+  "a companion that is a string": ["companion", () => ({ ...clone(CLOUD), companion: "sprout" })],
+  "a companion that is a list": ["companion", () => ({ ...clone(CLOUD), companion: [{ type: "sprout" }] })],
   "a metRegions that is an object": ["metRegions", () => ({ ...clone(CLOUD), metRegions: {} })],
   "a metRegions that is a string": ["metRegions", () => ({ ...clone(CLOUD), metRegions: "first-garden" })],
   "a colors that is a string": ["colors", () => ({ ...clone(CLOUD), colors: "FB" })],
+  "a colors list holding a list": ["colors", () => ({ ...clone(CLOUD), colors: ["F", ["B"]] })],
+  "a metRegions list holding a list": ["metRegions", () => ({ ...clone(CLOUD), metRegions: [["pulse-woods"]] })],
   "an instruments list holding null": ["instruments", () => ({ ...clone(CLOUD), instruments: [null] })],
   "a voice whose conversion throws": ["settings.voice", () => settingsWith({ voice: THROWS })],
   "a voice whose conversion throws, with instruments saved": ["settings.voice", () => ({ ...settingsWith({ voice: THROWS }), instruments: ["musicbox", "piano"] })],
   "a tempo whose conversion throws": ["settings.tempo", () => settingsWith({ tempo: THROWS })],
+  "a tempo of 96.5": ["settings.tempo", () => settingsWith({ tempo: 96.5 })],
+  "a tempo of 0": ["settings.tempo", () => settingsWith({ tempo: 0 })],
+  "a tempo of 39": ["settings.tempo", () => settingsWith({ tempo: 39 })],
+  "a tempo of 181": ["settings.tempo", () => settingsWith({ tempo: 181 })],
+  "a tempo of \"fast\"": ["settings.tempo", () => settingsWith({ tempo: "fast" })],
+  "a tempo of \"96.5\"": ["settings.tempo", () => settingsWith({ tempo: "96.5" })],
   "a mix gain that is a string": ["settings.mix.voice", () => settingsMix({ voice: "loud" })],
   "a mix gain of 3": ["settings.mix.band", () => settingsMix({ band: 3 })],
   "a mix gain of -0.5": ["settings.mix.band", () => settingsMix({ band: -0.5 })],
@@ -101,7 +111,10 @@ const RESTORABLE = {
   "a mix at both ends": settingsMix({ voice: 0, band: 2, drums: 1.5 }),
   "a mix that is a string": { ...clone(CLOUD), settings: { mix: "loud" } },
   "a legacy voice, a tempo kept as a string, odd speak and click": settingsWith({ voice: "pluck", tempo: "96", speak: "yes", click: 7 }),
-  "a voice and a tempo the game doesn't know": settingsWith({ voice: "constructor", tempo: "fast" }),
+  "a voice the game doesn't know": settingsWith({ voice: "constructor" }),
+  "tempos at both ends, one kept as a string": settingsWith({ tempo: "180" }),
+  "the slowest tempo": settingsWith({ tempo: 40 }),
+  "lists of names the game doesn't know": { ...clone(CLOUD), colors: ["F", "Z"], metRegions: ["first-garden", "retired-region"] },
   "a key the game doesn't know": { ...clone(CLOUD), extra: { anything: 1 } },
 };
 
@@ -325,45 +338,69 @@ test("TUN-159: boot's own resume of a cloud garden with a level of 0.5 keeps thi
   // The device's garden as boot rendered it, before the cloud answers.
   const stored = g.__window.localStorage.getItem("mg_progress"), playing = JSON.stringify(g.progress), level = g.levelIdx;
   const controls = JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]);
-  let narrated = 0, applied = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
+  let narrated = 0, applied = 0, openings = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
   const apply = g.applyProgress; g.applyProgress = () => { applied++; apply(); };
+  const soon = g.openingSoon; g.openingSoon = (...a) => { openings++; return soon(...a); };
+  const phrase = g.playPhrase; g.playPhrase = (...a) => { openings++; return phrase(...a); };
   releaseBoot(); for (let i = 0; i < 6; i++) await tick();
+  await new Promise(r => setTimeout(r, 400));   // past the opening's 350 ms
   assert.deepEqual(methods(net), ["GET"]);
   assert.equal(g.cloudSync, "unreachable");
   assert.equal(g.__window.localStorage.getItem("mg_progress"), stored, "the device save survives");
   assert.equal(JSON.stringify(g.progress), playing); assert.equal(g.levelIdx, level);
   assert.equal(JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]), controls, "this device's settings");
   assert.equal(applied, 0); assert.equal(narrated, 0, "the account's story is not read");
+  assert.equal(openings, 0, "nor its opening melody scheduled or played");
   assert.match(panel(), UNREACHABLE);
   g.renderAuth(); assert.match(panel(), UNREACHABLE, "the panel says so again when redrawn");
   g.commitProgress(); await runSaves();
   assert.deepEqual(puts(net), []);
 });
 
-test("TUN-159: the landing's sign-in to a cloud garden with a level of 0.5 keeps this device's garden, reads nothing aloud, and sends nothing", async () => {
+test("TUN-159: the landing's sign-in to a cloud garden with a level of 0.5 keeps this device's garden and controls, plays and reads nothing, and sends nothing", async () => {
   const field = value => ({ value, focus() {}, addEventListener() {}, setAttribute() {} });
-  const { g, net, runSaves, panel } = cloudGame({ elements: { landingUser: field("ann"), landingPass: field("password1"), landingMsg: { textContent: "" } } });
-  net.answer = routes({ get: () => reply(200, UNRESTORABLE["a level of 0.5"][1]()), put: () => assert.fail("no PUT") });
-  g.cogSignIn = async () => signedInSession({ "cognito:username": "ann", sub: "sub-ann" });
-  const stored = g.__window.localStorage.getItem("mg_progress"), playing = JSON.stringify(g.progress), level = g.levelIdx;
-  let narrated = 0, mapped = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
-  const map = g.renderPkgs; g.renderPkgs = (...a) => { mapped++; return map(...a); };   // the real map, counted
-  await g.doLandingSignIn();
-  assert.deepEqual(methods(net), ["GET"]);
-  assert.equal(g.cloudSync, "unreachable");
-  assert.equal(g.__window.localStorage.getItem("mg_progress"), stored, "the device save survives");
-  // The map's pkgProg makes a blank record, in memory only, for each package it draws: nothing of the account's.
-  const blank = JSON.stringify({ level: 0, maxLevel: 0, completed: false }), was = JSON.parse(playing).packages;
-  const now = JSON.parse(JSON.stringify(g.progress));
-  for (const id of Object.keys(now.packages)) if (!(id in was) && JSON.stringify(now.packages[id]) === blank) delete now.packages[id];
-  assert.equal(JSON.stringify(now), playing, "the live garden is this device's"); assert.equal(g.levelIdx, level);
-  assert.equal(narrated, 0, "the account's story is not read");
-  assert.match(panel(), UNREACHABLE);
-  assert.ok(mapped >= 1, "the landing drew the map after the sign-in, over this device's garden");
-  g.commitProgress(); await runSaves();
-  assert.deepEqual(puts(net), []);
+  for (const good of [true, false]) {   // the same sign-in to an ordinary garden is the positive control
+    const { g, net, runSaves, panel } = cloudGame({ elements: { landingUser: field("ann"), landingPass: field("password1"), landingMsg: { textContent: "" } } });
+    net.answer = routes({ get: () => reply(200, good ? withLevel(clone(CLOUD), 4) : UNRESTORABLE["a level of 0.5"][1]()), put: () => reply(200, { ok: true }) });
+    g.cogSignIn = async () => signedInSession({ "cognito:username": "ann", sub: "sub-ann" });
+    const stored = g.__window.localStorage.getItem("mg_progress"), playing = JSON.stringify(g.progress), level = g.levelIdx;
+    const controls = () => JSON.stringify([g.tempoEl.value, g.instrEl.value, g.mix, g.speakOn, g.clickMode]), live = controls();
+    let narrated = 0, mapped = 0, openings = 0; const narrate = g.narrate; g.narrate = (...a) => { narrated++; return narrate(...a); };
+    const map = g.renderPkgs; g.renderPkgs = (...a) => { mapped++; return map(...a); };   // the real map, counted
+    const soon = g.openingSoon; g.openingSoon = (...a) => { openings++; return soon(...a); };
+    const phrase = g.playPhrase; g.playPhrase = (...a) => { openings++; return phrase(...a); };
+    await g.doLandingSignIn();
+    await new Promise(r => setTimeout(r, 400));   // past the opening's 350 ms
+    // Control: Garden Basics 5 has an opening melody, so the spies can see one when a garden is entered.
+    if (good) { assert.equal(g.cloudSync, "ready"); assert.equal(g.levelIdx, 4, "control: the account's level"); assert.ok(openings > 0, "control: its opening is scheduled"); continue; }
+    assert.deepEqual(methods(net), ["GET"]);
+    assert.equal(g.cloudSync, "unreachable");
+    assert.equal(g.__window.localStorage.getItem("mg_progress"), stored, "the device save survives");
+    // The map's pkgProg makes a blank record, in memory only, for each package it draws: nothing of the account's.
+    const blank = JSON.stringify({ level: 0, maxLevel: 0, completed: false }), was = JSON.parse(playing).packages;
+    const now = JSON.parse(JSON.stringify(g.progress));
+    for (const id of Object.keys(now.packages)) if (!(id in was) && JSON.stringify(now.packages[id]) === blank) delete now.packages[id];
+    assert.equal(JSON.stringify(now), playing, "the live garden is this device's"); assert.equal(g.levelIdx, level);
+    assert.equal(controls(), live, "the live controls are this device's");
+    assert.equal(narrated, 0, "the account's story is not read"); assert.equal(openings, 0, "nor its opening scheduled or played");
+    assert.match(panel(), UNREACHABLE);
+    assert.ok(mapped >= 1, "the landing drew the map after the sign-in, over this device's garden");
+    g.commitProgress(); await runSaves();
+    assert.deepEqual(puts(net), []);
+  }
 });
 
+test("TUN-159: a legacy tool with more pitches than offsets loads into the bag and the store exactly; a damaged one is dropped", async () => {
+  const legacy = { offs: [0, 2], midis: [60, 64, 67] };
+  const { g, net, runSaves } = cloudGame();
+  net.answer = answers(() => reply(200, intro({ level: 1, toolbox: [TOOL, legacy, { offs: "x" }] })));
+  await g.onSignedIn(false);
+  assert.equal(g.cloudSync, "ready");
+  assert.deepEqual(JSON.parse(JSON.stringify(g.toolbox)), [TOOL, legacy], "the live bag holds both tools, exactly");
+  g.savePackageProgress(); await runSaves();
+  assert.deepEqual(g.Store.get("progress").packages.intro.toolbox, [TOOL, legacy], "and stores them exactly");
+  assert.deepEqual(JSON.parse(puts(net).at(-1).body).packages.intro.toolbox, [TOOL, legacy]);
+});
 test("a save made while the pull is still in flight sends nothing", async () => {
   const { g, net, runSaves, panel } = cloudGame();
   const get = deferred();
