@@ -410,3 +410,41 @@ refused), all killed.
 and 50% released: the open sliders and labels show 29% and 50%, and moving only the band slider to 80% gives
 29%, 80% and 50% live, stored and sent (it fails without the fix); missing test 2 as above. Syntax OK; suite
 1,624 pass, 0 fail, 5 skipped.
+
+## PR review round 7 (`gpt-6.2-astra`, `ask.sh`, on `bf90d32`) — changes requested
+<details><summary>GPT's review, verbatim</summary>
+
+1. **Medium — The new mixer refresh can interrupt a valid restore.** On a signed-in reload, suppose the device has a damaged Melody gain whose numeric conversion throws. Boot copies that gain into `mix`. A valid cloud garden with `settings: {voice: "piano", tempo: 96}` supplies no replacement mix. With audio still uninitialized, `applyMix()` returns, but the new `syncMixSliders()` converts the device gain even while the mixer is closed. It throws **after** the cloud row is stored and writes are enabled, **before** the loaded level appears. Refresh the sliders when a saved mix is applied. This regression is new in `bf90d32`. [js/boot.js:28](https://github.com/pad29/music-garden/blob/bf90d32/js/boot.js#L28) · [js/audio.js:5](https://github.com/pad29/music-garden/blob/bf90d32/js/audio.js#L5) · [js/cloud.js:222–229](https://github.com/pad29/music-garden/blob/bf90d32/js/cloud.js#L222-L229) · [js/save-share.js:288](https://github.com/pad29/music-garden/blob/bf90d32/js/save-share.js#L288) · [js/cloud.js:283–291](https://github.com/pad29/music-garden/blob/bf90d32/js/cloud.js#L283-L291)
+
+2. **Medium — An open Home map can save the device’s old resume level over the loaded one.** During the signed-in boot GET, open Home and select Garden Basics with `intro.level` at `1`. Its **Continue** button captures the device’s package record. Release a valid cloud row with `intro.level` at `3`. `applyProgress` refreshes Home’s quest card but leaves the selected map action in place. Pressing **Continue** opens index `1`, and `renderLevel()` saves that index into the loaded garden and queues a PUT. Refresh the open map and invalidate its old action when the cloud garden is applied. This path predates round 7. [js/home.js:297–308](https://github.com/pad29/music-garden/blob/bf90d32/js/home.js#L297-L308) · [js/cloud.js:229–231](https://github.com/pad29/music-garden/blob/bf90d32/js/cloud.js#L229-L231) · [js/home.js:64–70](https://github.com/pad29/music-garden/blob/bf90d32/js/home.js#L64-L70) · [js/persistence.js:40–47](https://github.com/pad29/music-garden/blob/bf90d32/js/persistence.js#L40-L47)
+
+3. **Low — The mixer test opens the mixer before the GET starts.** `holdBoot` suspends the first Cognito session lookup. The GET receives an immediate answer after `releaseBoot()`. The test detects stale sliders across a load, but a refresh performed only before dispatching the GET could pass it and still fail for a player who opens the mixer while the request is outstanding. [tests/cloud-sync.test.mjs:179–195](https://github.com/pad29/music-garden/blob/bf90d32/tests/cloud-sync.test.mjs#L179-L195) · [tests/cloud-sync.test.mjs:448–455](https://github.com/pad29/music-garden/blob/bf90d32/tests/cloud-sync.test.mjs#L448-L455)
+
+**Both round‑6 findings are closed for their reported cases.** Applying saved gains now updates all three sliders and labels before a Band edit reads them. For both blank companion types, Home’s test now verifies Sprout and muted drums in `mg_progress` before capturing the bytes, then checks the full resting message and GET-only traffic after later saves. I found no value an older game writer actually produced that this change newly refuses. This was a read-only source and history review. I did not run the suite or a live sign-in. [Mixer reader](https://github.com/pad29/music-garden/blob/bf90d32/js/save-share.js#L285-L293) · [Device fixture](https://github.com/pad29/music-garden/blob/bf90d32/tests/garden-card.test.mjs#L748-L766) · [Refusal assertions](https://github.com/pad29/music-garden/blob/bf90d32/tests/garden-card.test.mjs#L782-L803)
+
+## Missing tests
+
+1. Boot with the existing `THROWS` fixture as the device’s Melody gain, audio uninitialized, and the mixer closed. Return a valid cloud row with an explicit voice and tempo, no `mix` field, and a different level. Require that level on screen and the successful-load message.
+2. Hold the boot GET, open the real Home map, and select Garden Basics at device index `1`. Release cloud index `3`. Without closing Home, continue from the map and require index `3` on screen, in `mg_progress`, and in the PUT.
+3. In the mixer test, defer the GET response itself. Assert that the GET is recorded and `cloudSync` is `"loading"` before opening the mixer. Then release the row and keep the existing slider, label, live-state, storage, and PUT assertions.
+
+**Verdict: Changes requested on `bf90d32`.**
+
+</details>
+
+### My answers (round 7) — not built: an eighth review is the owner's decision
+1. **Medium, the mixer refresh can interrupt a valid restore — agreed: a regression my round-6 fix introduced.** The
+   refresh runs on every load, even when the loaded garden saves no mix. The fix is to refresh only when a saved
+   mix is applied. **`bf90d32` should not be merged as it is.**
+2. **Medium, an open Home map keeps the device's old Continue — real, pre-existing, and already Backlog TUN-158**
+   ("Don't let a cloud load leave the old garden's rewards or map choices live", from TUN-139's GPT finding 6).
+   Proposed: leave it to TUN-158.
+3. **Low, the mixer test opens the mixer before the GET is sent — agreed;** test-only (defer the GET response
+   itself, assert the GET recorded and `cloudSync` "loading" before opening the mixer).
+
+## Owner's decisions (continued)
+8. *Review 7 is not clean: an eighth review, revert the round-6 mixer change, or wait?* — **open** (D14 in my
+   numbering; the coordinator's may differ). Options: (A) an eighth review, with 1 and 3 fixed here and 2 left to
+   TUN-158 (recommended); (B) without another review, revert the round-6 mixer refresh (the code returns to the
+   `2e80b36` code round 6 reviewed), keep the fixture fix, file the open-mixer issue, and hand off; (C) leave the PR
+   at `bf90d32` until decided — not to be merged as it is.
