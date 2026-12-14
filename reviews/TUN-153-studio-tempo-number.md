@@ -22,8 +22,9 @@ number is not known.
 **Evidence.** AO's browser cannot run page code, so a throwaway copy of the game in the system temp
 directory (never in this worktree: `git archive HEAD` unpacked there, one extra `<script>` added after the
 last game script, served with `npx --yes http-server <dir> -p 8482 -c-1 -a 127.0.0.1 -s` — loopback only,
-no caching — and the served probe script byte-compared with the temp copy, as `browser.md`'s
-`curl -fsS … | cmp - <file>` line does) drew a fixed panel listing `tempoTip`'s
+no caching; the served probe script was fetched and showed its own first line, a weaker check than the
+byte comparison `browser.md`'s `curl -fsS … | cmp - <file>` line makes, which the warning there now asks
+for) drew a fixed panel listing `tempoTip`'s
 state, the tip's `hidden` and computed style, `document.hasFocus()`, `document.hidden`, and a log of window
 focus/blur, `visibilitychange`, and the slider's focus, keydown and pointer events. Opened in AO's browser
 (Electron 44, Chrome 152), 1600×900 screenshots.
