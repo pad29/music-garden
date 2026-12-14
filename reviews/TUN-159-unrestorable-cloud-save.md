@@ -533,4 +533,4 @@ This was a read-only source and history review. I found no newly refused value g
 
 ## Owner's decisions (continued)
 10. *Review 9 found a High: fix it now unreviewed, stop for tonight and fix with a tenth review tomorrow, or a
-    design review?* — **open.** Recommended: stop for tonight; tomorrow, the fix for 1 and 3 and a tenth review.
+    design review?* — **open** (D17). Recommended: stop for tonight; tomorrow, the fix for 1 and 3 and a tenth review.
