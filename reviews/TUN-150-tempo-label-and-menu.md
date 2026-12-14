@@ -80,4 +80,6 @@ Full suite: CI.
 - **Seen, not this change:** in the Studio (reached by the `?dev` jump), the same Tab and arrow show no number
   (the focus ring is on and the thumb moves), with the row's isolation and without it, so it predates TUN-150.
   A resting mouse showed none there either, but hover was not compared on level 1. Filed to Backlog, not
-  fixed here.
+  fixed here. *Later (TUN-153, 2026-12-13): measured then, AO's browser hid the page after its commands
+  and the game dropped the number, on level 1 and in the Studio alike; held back, the number showed in both.
+  Why level 1 showed it here is not known. `reviews/TUN-153-studio-tempo-number.md`.*
