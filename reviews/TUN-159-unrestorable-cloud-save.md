@@ -248,3 +248,45 @@ failed-load message; boot and the landing count scheduling and playback separate
 landing's control (Garden Basics 5) reaching playback after 350 ms; both use the stateful voice select.
 Mutation audit: 5 more mutations of the new rules, all killed; the earlier audits re-run on this code, every
 mutation still applicable killed.
+
+## PR review round 4 (`gpt-6.2-astra`, `ask.sh`, on `a54c79b`) — changes requested
+<details><summary>GPT's review, verbatim</summary>
+
+1. **Medium — A malformed mixer can still replace the cloud mix with this device’s settings.** An otherwise valid row with `settings.mix: false` passes `restoreProblem`. `applyProgress` skips the mixer assignment, so a device with muted drums keeps them muted while Home reports “loaded from cloud.” Toggling read-aloud then saves the device’s mix into the account and queues a valid PUT. Refuse a present, non-null mixer that isn’t a record before enabling writes. The existing acceptance test for `mix: "loud"` checks the level and instruments but never checks the mix. [js/cloud.js:84](https://github.com/pad29/music-garden/blob/a54c79b/js/cloud.js#L84) · [js/cloud.js:213](https://github.com/pad29/music-garden/blob/a54c79b/js/cloud.js#L213) · [js/persistence.js:31](https://github.com/pad29/music-garden/blob/a54c79b/js/persistence.js#L31) · [tests/cloud-sync.test.mjs:123](https://github.com/pad29/music-garden/blob/a54c79b/tests/cloud-sync.test.mjs#L123)
+
+2. **Medium — Changing the band slider can overwrite an untouched melody gain.** Both the backend and the restore guard accept `settings.mix.voice: 0.004`. The audio restore applies that gain, but opening the mixer displays melody at 0%. Moving only the band slider reads **all three** sliders back, mutes the melody, and saves `voice: 0` to the cloud. A gain the mixer cannot represent has the same round-trip problem as the fractional tempo from round 2. Refuse it before storage while preserving every gain the game’s whole-percent sliders actually write. [backend/src/validate.mjs:222](https://github.com/pad29/music-garden/blob/a54c79b/backend/src/validate.mjs#L222) · [js/cloud.js:84](https://github.com/pad29/music-garden/blob/a54c79b/js/cloud.js#L84) · [js/audio.js:6](https://github.com/pad29/music-garden/blob/a54c79b/js/audio.js#L6) · [js/save-share.js:288](https://github.com/pad29/music-garden/blob/a54c79b/js/save-share.js#L288)
+
+3. **Medium — An empty companion type still skips the starter picker.** The new check closes the reported `{}` and `{type: null}` cases. `{type: ""}` still passes. On an intro garden, `regionFriend` finds no friend and `syncCompanion` hides the card. The stored companion object is truthy, so the next signed-out boot skips the landing where the player could choose one. Refusing an empty ID preserves the agreed behavior for retired names. [js/cloud.js:69](https://github.com/pad29/music-garden/blob/a54c79b/js/cloud.js#L69) · [js/level-engine.js:301](https://github.com/pad29/music-garden/blob/a54c79b/js/level-engine.js#L301) · [js/boot.js:147](https://github.com/pad29/music-garden/blob/a54c79b/js/boot.js#L147)
+
+The other two round-3 findings are closed. A non-record `settings` now reaches the failed-load return before storage or write enablement. The backend documentation correctly identifies `96.5` as a tempo the server accepts. The revised tests distinguish opening playback from scheduling and count Home’s greetings and commits during submission. I found no additional restore-time throw, no historical game writer that produced a value newly refused by this delta, and no runtime regression introduced by `a54c79b`. This was a read-only source and history review. I did not execute PR code or tests. [js/cloud.js:76](https://github.com/pad29/music-garden/blob/a54c79b/js/cloud.js#L76) · [js/cloud.js:270](https://github.com/pad29/music-garden/blob/a54c79b/js/cloud.js#L270) · [backend/README.md:505](https://github.com/pad29/music-garden/blob/a54c79b/backend/README.md#L505)
+
+## Missing tests
+
+1. Submit `settings.mix: false` and `settings.mix: []` separately through Home over a device with muted drums. Require the `settings.mix` diagnostic, unchanged device bytes and live gains, the full resting-load message, and only the GET after toggling read-aloud.
+2. Submit a melody gain of `0.004` and require refusal at `settings.mix.voice`. As a compatibility control, load `0.29`, open the mixer, and move only the band slider. Assert the melody gain remains `0.29` in audio state, storage, and the PUT body.
+3. Submit `companion: {type: ""}` through Home and require refusal at `companion.type`, preservation of the device starter, and no later PUT. Keep `{type: "retired-friend"}` as the acceptance control.
+
+**Verdict: Changes requested on `a54c79b`.**
+
+</details>
+
+### My answers (round 4) — not built: the fourth round was the last before the owner
+1. **Medium, a mixer that isn't a record (`mix: false`) — agreed.** It should be refused; my own acceptance row
+   for `mix: "loud"` was wrong to call it restorable.
+2. **Medium, a gain the whole-percent sliders can't show (`0.004`) — agreed.** The same round trip as round 2's
+   tempo: refuse a gain that isn't a whole percent from 0 to 200%.
+3. **Medium, a companion type of `""` — agreed.** Refuse an empty name; a retired name still loads.
+None is a throw: each is a setting or a starter misapplied, then saved over the cloud copy by a later save.
+The pattern across rounds (6, 4, 3, 3 findings; High in rounds 1–2, Medium since) is more shapes of the same
+two fields, `settings` and `companion`, so a fifth round would be better spent on one rule for each than on
+three more patches.
+
+## Owner's decisions
+1. *Round 1 found Highs: continue today or stop?* — **continue** (D6): the owner, relayed by the coordinator,
+   2026-12-13, about 4:40 PM PT.
+2. *Round 2 found a High: continue, stop, or restart from a design review?* — **continue** (D8), and rounds up to
+   the fourth became the coordinator's call, a fifth the owner's: the owner, relayed, 2026-12-13, about 4:48 PM PT.
+3. *Round 4 is not clean: a fifth round, or stop here?* — **open.**
+4. *The famous-tune tempo loan (round 2, finding 4): a separate Backlog ticket, or fixed here?* — **open**
+   (GPT accepted a separate ticket; the draft is in the session's artifacts).
+5. *What a missing or null `settings` does to this device's settings (round 1, finding 6)* — TUN-129, open there.
