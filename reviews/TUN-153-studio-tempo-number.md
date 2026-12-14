@@ -21,7 +21,9 @@ number is not known.
 
 **Evidence.** AO's browser cannot run page code, so a throwaway copy of the game in the system temp
 directory (never in this worktree: `git archive HEAD` unpacked there, one extra `<script>` added after the
-last game script, served with `npx http-server <dir> -p <port>`) drew a fixed panel listing `tempoTip`'s
+last game script, served with `npx --yes http-server <dir> -p 8482 -c-1 -a 127.0.0.1 -s` — loopback only,
+no caching — and the served probe script byte-compared with the temp copy, as `browser.md`'s
+`curl -fsS … | cmp - <file>` line does) drew a fixed panel listing `tempoTip`'s
 state, the tip's `hidden` and computed style, `document.hasFocus()`, `document.hidden`, and a log of window
 focus/blur, `visibilitychange`, and the slider's focus, keydown and pointer events. Opened in AO's browser
 (Electron 44, Chrome 152), 1600×900 screenshots.
@@ -67,6 +69,16 @@ Verbatim on PR #238 (comment of 2026-12-13). All agreed; the coordinator gave th
    the untried map route and November's level-1 result are stated as unknown.
 3. **Low — the hover timeline** (the hidden event cancels the hover timer; `109` proves a DOM update, not a
    paint). Agreed: keyboard and hover described separately.
-4. **Low — the overlay side check** (the tip's cream digits would dim; only the dark background was
-   sampled). Agreed: the aside is removed.
+4. **Low — the overlay side check** (the tip's cream digits would dim under the backdrop). Agreed: the aside
+   is removed.
 - **Missing test (Low) — a visibility-guard case.** Added (see *Test*), and mutation-checked.
+
+## PR review, round 2 (`gpt-6.2-astra`, via `ask.sh`) — on `9695ef3`: changes requested
+
+Verbatim on PR #238 (comment of 2026-12-13). Round 1's findings resolved except the overlay recap; no missing
+tests. Both agreed; the coordinator gave the go.
+
+1. **Low — the overlay recap** still said what was sampled. Agreed: the clause is gone.
+2. **Low — the probe command** lacked the loopback and no-cache flags, and a byte check of the served probe.
+   Agreed, and it corrects the record too: the command above is what ran, and the warning in `browser.md`
+   now names both steps.

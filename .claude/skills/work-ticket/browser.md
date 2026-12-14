@@ -41,7 +41,9 @@ produced it.**
   within milliseconds. Whatever the game drops on a hidden page can then be gone before the screenshot —
   the Tempo number did (`dropTempoTip`, `js/playback.js`), on level 1 and in the Studio. So a missing
   on-screen state *can* have this cause; before you blame it, check for the transition: serve a throwaway
-  copy of the game from the system temp directory with a script that logs `visibilitychange` on screen
+  copy of the game from the system temp directory with a script that logs `visibilitychange` on screen,
+  with `npx --yes http-server <dir> -p <port> -c-1 -a 127.0.0.1`, and byte-compare the served probe script
+  with its temp copy (the `curl … | cmp` line above) before you read its output
   (`reviews/TUN-153-studio-tempo-number.md` says how). If it is the cause, prove the logic in Node tests and
   put the on-screen check on the owner's list.
 - **This worker's browser profile is its own** (AO isolates each worker's), so `localStorage` — saves,
