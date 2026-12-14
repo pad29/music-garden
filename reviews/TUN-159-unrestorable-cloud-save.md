@@ -348,7 +348,21 @@ Syntax OK; suite 1,616 pass, 0 fail, 5 skipped.
    version wrote one. Missing test 2 agreed (Home's fixture should seed a device starter, so its preservation shows).
 
 ## Owner's decisions (continued)
-6. *Review 5 is not clean: a sixth round, stop here, or a design review?* — **open** (D11). Options: (A) a sixth
+6. *Review 5 is not clean: a sixth round, stop here, or a design review?* — **A: fix both here, then a sixth
+   review** (D11): the owner, relayed by the coordinator, 2026-12-13, about 7:50 PM PT. I had proposed TUN-129 for
+   finding 1 (the empty voice); the owner chose to fix it here. Earlier options as asked (D11): Options: (A) a sixth
    round, fixing both (~30 min plus the round); (B) stop: take `49b065a`, merge `origin/main`, re-run, hand off In
    Review, file finding 2 as a small Backlog ticket and add finding 1 to TUN-129 (recommended); (C) a design review
    of the settings and companion contract (M).
+
+### Round 5 fix (D11: A)
+1. **The empty voice:** `applyProgress` now applies any saved voice string, so an explicitly empty one goes
+   through `setVoice`'s existing music-box fallback; the row keeps loading. (I had proposed TUN-129 for it; the
+   owner chose to fix it here.) `boot.js`'s own read of a stored voice is unchanged.
+2. **A blank starter name:** a companion `type` that is blank after trimming is refused at `companion.type`.
+**Tests:** GPT's two missing tests — Home on the marimba loads a garden saved with `voice: ""`, selects the music
+box, and toggling read-aloud stores and sends `musicbox`; Home's refused rows now run over a device with its own
+starter (Sprout) and drums muted, keep that starter, and for the starter rows the console names
+`companion.type` (rows `{type: ""}`, `{type: " "}`). The table adds a spaces and a tab name, and an empty voice as
+restorable. Mutation audit: 3 more (the empty voice skipped again, a blank name passing, an empty voice
+refused), all killed.

@@ -746,6 +746,7 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     "a mix that is a list": { ...base, settings: { voice: "piano", tempo: 96, mix: [] } },
     "a melody gain the sliders can't show": { ...base, settings: { voice: "piano", tempo: 96, mix: { voice: 0.004, band: 1, drums: 1 } } },
     "a companion whose type is empty": { ...base, companion: { type: "" } },
+    "a companion whose type is only spaces": { ...base, companion: { type: " " } },
     "a tool with more than 128 pitches": { ...base, packages: { intro: { level: 3, toolbox: [{ offs: [0, 1], midis: Array(129).fill(60) }] } } },
     "an own __proto__ member": '{"__proto__":{"settings":{"voice":"piano","tempo":60}},' + JSON.stringify(base).slice(1),
   };
@@ -755,7 +756,8 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     t.g.onSignedIn = t.realOnSignedIn;
     const w = t.g.__window, realSet = w.setTimeout, saves = [];
     w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
-    t.g.progress.packages.intro = { level: 1, maxLevel: 1, completed: false }; t.g.commitProgress();
+    t.g.progress.packages.intro = { level: 1, maxLevel: 1, completed: false };
+    t.g.progress.companion = { type: "sprout" }; t.g.commitProgress();   // the device has a starter of its own
     t.g.tempoEl.value = 123; t.g.instrEl.value = "marimba"; t.g.mix = { voice: 1, band: 1, drums: 0 };   // a distinctive device tempo, voice and mix (drums muted)
     assert.deepEqual([+t.g.tempoEl.value, t.g.instrEl.value], [123, "marimba"]);
     const stored = w.localStorage.getItem("mg_progress"), playing = JSON.stringify(t.g.progress), level = t.g.levelIdx;
@@ -768,12 +770,16 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
       : assert.fail(`${name}: a PUT after a failed load`));
     t.g.renderAuth();
     // During the submission itself: no save of any kind, and no first-visit greeting (TUN-159 round 3).
+    const warned = []; w.console = { ...console, warn: (...a) => warned.push(a.map(String).join(" ")) };
     let commits = 0, toasts = 0; const commit = t.g.commitProgress; t.g.commitProgress = (...a) => { commits++; return commit(...a); };
     const toast = t.g.toast; t.g.toast = (...a) => { toasts++; return toast(...a); };
     const { done } = submitHome(t, "brave-otter-42", "acorn map tulip wren");
     await done;
     t.g.commitProgress = commit; t.g.toast = toast;
     assert.equal(commits, 0, `${name}: nothing saved during the sign-in`); assert.equal(toasts, 0, `${name}: no greeting`);
+    assert.equal(warned.length, 1, `${name}: one note for whoever is helping`);
+    if (/companion/.test(name) && !/is a string/.test(name)) assert.ok(warned[0].endsWith(" companion.type"), `${name}: names companion.type, not "${warned[0]}"`);
+    assert.equal(t.g.progress.companion && t.g.progress.companion.type, "sprout", `${name}: the device's own starter stays`);
     assert.equal(w.localStorage.getItem("mg_progress"), stored, `${name}: the device save survives`);
     assert.equal(JSON.stringify(t.g.progress), playing, `${name}: nothing applied`);
     assert.equal(t.g.levelIdx, level, `${name}: play stays on this device's level`);
@@ -793,6 +799,24 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     assert.equal(await t.g.cloudPush(), false);
     assert.deepEqual(t.session.requests.map(r => r.method), ["GET"], `${name}: one load, no write`);
   }
+});
+
+test("TUN-159: Home's form with a cloud garden whose voice was saved empty loads it with the music box, and a later save says so", async () => {
+  const t = cardGame({ extra: { instr: voiceSelect("marimba"), speak: Object.assign(el("button"), { classList: { add() {}, remove() {}, toggle() {} } }) } });
+  t.g.onSignedIn = t.realOnSignedIn;
+  const w = t.g.__window, realSet = w.setTimeout, saves = [];
+  w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
+  t.g.instrEl.value = "marimba"; assert.equal(t.g.instrEl.value, "marimba", "the device plays the marimba");
+  const row = { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: { voice: "", tempo: 96 } };
+  t.session.api = method => ({ ok: true, status: 200, json: async () => (method === "GET" ? JSON.parse(JSON.stringify(row)) : { ok: true }) });
+  t.g.renderAuth();
+  await submitHome(t, "brave-otter-42", "acorn map tulip wren").done;
+  assert.equal(t.g.cloudSync, "ready", "the garden loads");
+  assert.equal(t.g.instrEl.value, "musicbox", "with the music box, not the device's marimba");
+  t.elements.speak.onclick(); for (const f of saves.splice(0)) await f();   // toggle only read-aloud: a settings save
+  assert.equal(JSON.parse(w.localStorage.getItem("mg_progress")).settings.voice, "musicbox", "stored");
+  const sent = t.session.requests.filter(r => r.method === "PUT").at(-1);
+  assert.ok(sent, "a settings save went up"); assert.equal(JSON.parse(sent.body).settings.voice, "musicbox", "and sent");
 });
 
 test("TUN-159 control: Home's form with a valid Footsteps garden not yet greeted there greets and saves, so the refused rows' zero counts are live", async () => {

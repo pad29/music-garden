@@ -66,9 +66,9 @@ function restoreProblem(p){
   if(badId(PACKAGES,p.current)) return "current";
   // A companion that isn't a record still counts as chosen (boot skips the picker), and no friend ever appears.
   if(p.companion!=null && !rec(p.companion)) return "companion";
-  // …and one with no name of its own ({}, {type:null}, {type:""}) is the same: a starter chosen that never shows. The
+  // …and one with no name of its own ({}, {type:null}, a blank one) is the same: a starter chosen that never shows. The
   // game only ever saved { type } with a name from COMPANIONS (pickCompanion); a retired name still loads.
-  if(rec(p.companion) && (typeof p.companion.type!=="string" || p.companion.type==="" || badId(COMPANIONS,p.companion.type))) return "companion.type";
+  if(rec(p.companion) && (typeof p.companion.type!=="string" || p.companion.type.trim()==="" || badId(COMPANIONS,p.companion.type))) return "companion.type";
   // Lists of names: their readers look a name up (includes) or add one (push). An unknown name is kept as it is.
   const names=x=> Array.isArray(x) && x.every(n=> typeof n==="string");
   for(const k of ["metRegions","colors"]) if(p[k]!=null && !names(p[k])) return k;
@@ -216,7 +216,9 @@ async function cloudSongDelete(id){ const done=cloudCall(); const t=await freshT
     const gone=r.ok || await songGone(r); done(gone); return gone; }catch(e){ done(false); return false; } }
 function applyProgress(){   // re-apply the progress object to the running game
   ensureInstruments();   // cloud progress may predate the gradual reveal — derive/refresh the unlocked set
-  if(progress.settings){ if(progress.settings.voice) setVoice(progress.settings.voice); if(progress.settings.tempo) tempoEl.value=progress.settings.tempo;
+  // An explicitly empty voice is one older games could save (a song's voice with no option emptied the select): it is
+  // the music box, as setVoice falls back, never this device's voice left playing (TUN-159).
+  if(progress.settings){ if(typeof progress.settings.voice==="string") setVoice(progress.settings.voice); if(progress.settings.tempo) tempoEl.value=progress.settings.tempo;
     if(progress.settings.mix) mix=Object.assign({voice:1,band:1,drums:1}, progress.settings.mix); applyMix();
     speakOn=progress.settings.speak!==false; renderSpeak(); }   // read-aloud ON by default (unless turned off)
   // A profile saved before the count-in has no click: that means the default, "off", as on a fresh page —
