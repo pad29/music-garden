@@ -1,6 +1,6 @@
 # TUN-161 — Tighten the landing's stacking test and finish TUN-139's review record
 
-Branch `orchestrator/stacking-test/root` · PR (below)
+Branch `orchestrator/stacking-test/root` · PR #237
 
 Follow-up to TUN-139 (PR #223): GPT's two round-4 Lows, which the owner sent here (D14, 2026-11-30). No change
 in `js/` or `index.html`.
@@ -8,6 +8,11 @@ in `js/` or `index.html`.
 ## Owner's decisions
 1. *Selected from Backlog for today* — the owner, relayed by the coordinator (music-garden-5), 2026-12-13. Size S
    (the ticket's label and section agree).
+2. *GPT's round 4, the last under today's cap, was not clean: (A) merge as it is, (B) narrow the two doc claims
+   first, (C) fix all four and run a fifth round, or (D) change approach?* — **(C):** fix round 4's four findings with
+   a test each, within the ticket's scope (tests and docs only), and run GPT's review once more: one round beyond the
+   cap of four, authorized by the owner. If round 5 is not clean, stop; no sixth round without the owner. The owner
+   (D7), in chat, relayed by the coordinator, 2026-12-13, about 4:45 PM Pacific.
 
 ## Plan (Claude)
 - **The z-order test** (`tests/landing-modal.test.mjs`, *the landing paints in front of every other overlay…*)
@@ -221,3 +226,63 @@ than growing a second set of patterns.
 
 **The trend, for the owner:** three rounds, each finding new ways a text reader can be fooled (no High in any). Round
 4 is the last under today's cap; if it is not clean, I stop and report rather than patch again.
+
+### Round 4 (`gpt-6.2-astra`, `ask.sh`, delta `37b2a88..749f974`) — changes requested; the last round under the cap of four
+<details><summary>GPT's review, verbatim (its links to local file paths kept as given)</summary>
+
+`749f974` catches all four mutations named in TUN-161. Two round‑3 findings remain partially resolved, and the checker can still accept both a live `#congratsoverlay` rule at 72 and a landing rule that exists only in inert markup.
+
+### Round‑3 findings
+
+| # | Result on `749f974` |
+|---|---|
+| 1. HTML tag boundaries | Resolved for both reported cases. The quoted `>` preserves the reward overlay, and a sheet inside an actual HTML comment no longer supplies the landing’s 71. |
+| 2. Inline character references | The checker decodes Mix’s `z&#45;index:72` and rejects 72. The regression assertion still accepts any `AssertionError`, so it does not pin the requested diagnostic. |
+| 3. CSS token boundaries | Resolved for both reported cases. `url(a/*b)` preserves the following 72, and `.stage/**/.overlay` remains a compound selector. |
+| 4. `all` resetting the card | Resolved. The later `all:initial` sets the card’s modeled z-index to 0 and fails the comparison. |
+| 5. Mutation helpers | Partially resolved. The helpers handle the two generated fixtures, but the mutation suite still fails if either requested spelling is already in `index.html`. |
+| 6. Repository-local sheet reads | Partially resolved. `../outside.css` is rejected before reading, and the injected local-sheet tests cover 72 and 5. The path check does not resolve filesystem links. |
+
+### Required changes and missing tests
+
+1. **Medium — Distinguish live stylesheet text from inert HTML.** Add `<style><!--` followed by `#congratsoverlay { z-index:72 }` and then `--></style>`. CSS accepts those markers around a top-level rule. The global HTML-comment replacement erases the rule before the checker sees it. In the other direction, move the landing’s only 71 rule into `<template><style>#landingoverlay { z-index:71 }</style></template>`. The checker counts the inert sheet and accepts 71 while the live landing falls back to 70. Add both as failing cases. Explicit rejection of unsupported markup is sufficient here. Narrow the README’s “as the HTML parser would” claim to the contexts the scanner handles. [HTML scan](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:240) · [README](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/README.md:154)
+
+2. **Medium — Preserve CSS token boundaries through declaration splitting.** Add `#congratsoverlay { background:url(tile[.svg); z-index:72 }`. The `[` is part of the unquoted URL. `splitTop` counts it as an opening bracket, skips the declaration separator, and loses the 72. Also add `#congratsoverlay { z-index:72; z-index:+/**/1 }`. The browser discards the invalid second value, but comment removal joins `+` and `1`, so the checker accepts 1. Both cases should fail on 72 or an explicit unsupported-syntax diagnostic. The header’s “comments as spaces” description also needs correcting. [Declaration splitter](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:203) · [Comment scanner](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:221) · [Header](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:148)
+
+3. **Low — Make the fixture checks work when the source already uses the target spelling.** With `</STYLE>` in the real page, `upperEnd` replaces it with itself and `changed` throws. With Congratulations already using `style='display:none'`, constructing `singleQuoted` likewise throws. Exercise the fixture setup with each spelling already present. The intact page should pass, then the inserted 72 should fail on Congratulations. Construct the mutants before `assert.throws` so a helper assertion cannot satisfy the checker assertion. Pin the decoded Mix case to its 72 diagnostic as well. [Fixture setup](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:379) · [Mutation assertions](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:443)
+
+4. **Low — Check the linked sheet’s filesystem destination before reading.** A relative href such as `local.css` passes the URL-prefix check even when that path is a symlink to a sheet outside the checkout. `readFileSync` then follows it. Compare canonical filesystem paths before reading and retain the early rejection for a missing `../outside.css`. Add a case with an in-repository link pointing to an external fixture and require the repository-boundary diagnostic. [Linked-sheet reader](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:256)
+
+The full PR records D9, D14, the TUN‑139 round‑4 review and answers, and the corrected refusal outcome. Its diff contains no changes to `js/` or `index.html`. I reviewed both requested Git ranges statically, ran no PR code or tests, and edited no files.
+
+CHANGES REQUESTED on 749f974
+
+</details>
+
+**My answers:** all four agreed and fixed, under the owner's **C** (decision 2 above), after the round was first held
+unpatched under the coordinator's stop rule. Nothing in `js/` or `index.html`.
+1. **Medium, live sheets vs inert markup — agreed, fixed.** `startTags` now reads the page in order: an HTML comment
+   is skipped only outside raw text; the bodies of `<style>`, `<script>`, `<title>`, `<textarea>`, `<noscript>` and
+   the like are raw text, never tags or comments; a `<template>`'s content is skipped whole. In CSS, `<!--` and `-->`
+   are ignored between rules and refused inside a block. The README and the header no longer say "as the HTML parser
+   would": they name the contexts read, and say it is not a full parser.
+2. **Medium, token boundaries in declaration splitting — agreed, fixed.** Strings and unquoted `url(…)` are opaque to
+   the comment stripper, the declaration splitter and the block scanner alike (`opaqueEnd`), so `url(tile[.svg)` no
+   longer hides the next declaration. A comment that would join two tokens fails, now including a sign and its
+   number (`+/**/1`). The header's stale "comments as spaces" is corrected.
+3. **Low, fixture checks — agreed, fixed.** The upper-case `</STYLE>` and single-quoted style fixtures are idempotent
+   and are run on pages that already use each spelling (twice over); every mutant is built before its
+   `assert.throws`; and every mutant is pinned to its own message — the decoded Mix case to
+   `#mixoverlay's style attribute": 72`.
+4. **Low, symlinked sheets — agreed, fixed.** `readLocal(href, root)` refuses a path outside `root` as written before
+   reading, then follows links on disk (`realpathSync`) and refuses a real path outside the real root. A new test
+   builds a stand-in repository in a temporary folder, with a junction leading outside: the linked sheet through it
+   fails with the boundary message, `../outside/x.css` and a missing `../missing.css` fail before any read, and a
+   sheet inside is read.
+
+**Missing tests — all added:** `<style><!-- … --></style>` (caught on 72); the landing's rule only in a `<template>`,
+as a `<textarea>`'s text, or in a `<noscript>` (each caught: the landing falls to 70); `url(tile[.svg); z-index:72`
+(caught) and with 5 (not flagged); `+/**/1` (caught); `<!--` inside a block (caught); a `<template>`'s sheet and
+overlay, a sheet in an HTML comment, a `<textarea>`'s text (none flagged); the fixture pages; the symlink test. Each
+fix was also undone in a throwaway copy, one at a time — the template skip, url() opacity, the sign-joining rule,
+the comment markers, the real-path check, raw text beyond `<style>` — and its test failed each time.
