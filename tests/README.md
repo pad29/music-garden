@@ -155,9 +155,26 @@ busy and idle.
 keep `inert` — the same objects as the game's id lookups, in place before the scripts run — so it reads what the
 first-load gate itself did: everything behind the landing is inert (☰ and its menu among it) but the landing,
 the toast and the scripts, and what was inert before stays so; ▶ Start playing and a sign-in give the page back,
-a refused one keeps it inert (empty boxes, with the sign-in library there: the exact refusal, nothing sent); a card boot's first render opened (a stored finale) waits inert under the landing;
-and no CSS rule puts another overlay at or above the landing's z-index. What `inert` does in a browser, and the native Tab
-walk, it cannot reach: those are the browser check's and the owner's keyboard steps.
+a refused one keeps it inert (empty boxes, with the sign-in library there: the exact refusal, nothing sent); a card boot's first render opened (a stored finale) waits inert under the landing.
+Its z-order test reads `index.html` in order, as text, in the contexts it names (HTML comments skipped; the bodies of
+`<style>`, `<script>`, `<title>`, `<textarea>`, `<noscript>` and the like read as raw text; a `<template>`'s content
+skipped; quoted attribute values whole; character references in an id, class or style decoded), and its style
+sheets — each `<style>` and each linked sheet in the repository, in document order — block by block, taking each
+block's z-index from its `z-index` (and `all`) declarations as a browser does (the last `!important` one, else the
+last; never one inside a string, an unquoted `url()` or a comment; `<!--` and `-->` ignored between rules). It matches each z-index rule's selector against every overlay's (any element with the
+class `overlay`) tag, id, classes and attributes, and its inline `style` (TUN-161): the landing's winning z-index is
+under the garden card's and under a raised toast's (`toast()`'s `div.toast` with `above` and `show`, in either
+order), and no rule that can reach another overlay — by id, attribute selector, class or group, or one that only
+might apply (through an ancestor, a pseudo-class, an attribute JS sets, an `@media` block) — gives it the landing's
+z-index or more. What it can't read fails it: an unreadable selector, any CSS escape, a comment that would join two
+tokens, `<!--` or `-->` inside a block, a character reference it can't decode, a linked sheet that leaves the
+repository (as written, or once links on disk are followed), a z-index in a nested style rule or in `@keyframes`, a
+value other than an integer or `auto`. A second test feeds it the ways to break that (`[id="congratsoverlay"]`, a
+grouped `#moverlay, .x`, the landing's own rule removed, an earlier `!important`, a `<template>`'s sheet, …) and checks
+each fails with its own message; a third checks linked sheets against a stand-in repository with a link on disk.
+It is not a full HTML or CSS parser. It can't see a z-index set from JS, markup outside the contexts it names
+(foreign content such as `<svg>`), or the paint order a browser computes: what `inert` does in a browser, the
+restored finale's paint order and the native Tab walk are the browser check's and the owner's keyboard steps.
 
 **The cloud resting (TUN-87).** `cloud-resting.test.mjs` answers every way a switched-off or busy API can
 (429, 503, API Gateway's own 404, 403, a thrown fetch, bodies that are not the song) and checks the player
