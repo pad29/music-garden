@@ -36,12 +36,14 @@ produced it.**
   Verify through what the page shows (`snapshot`, `act`, `console`, `errors`) and prove logic in Node
   tests. A check that needs page code — a `window.` probe, the playback goldens' console capture in
   `tools/goldens/README.md` — goes under *Not verified*, and on the owner's list when it matters.
-- **AO's browser hides the page around every command** (measured 2026-12-13, TUN-153): each `press`,
-  `focus`, `hover`, `click` or `screenshot` turns `visibilitychange` to hidden and back within milliseconds.
-  Anything the game drops on a hidden page is gone before the screenshot, on every level — the Tempo
-  number among it (`dropTempoTip`, `js/playback.js`). Not seeing it there is not evidence of a bug: prove
-  its logic in Node tests and put the on-screen check on the owner's list
-  (`reviews/TUN-153-studio-tempo-number.md` has the measurement).
+- **AO's browser can hide the page between commands** (TUN-153, measured 2026-12-13 on Electron 44 /
+  Chrome 152): after `press`, `focus`, `hover` and `screenshot`, `visibilitychange` went to hidden and back
+  within milliseconds. Whatever the game drops on a hidden page can then be gone before the screenshot —
+  the Tempo number did (`dropTempoTip`, `js/playback.js`), on level 1 and in the Studio. So a missing
+  on-screen state *can* have this cause; before you blame it, check for the transition: serve a throwaway
+  copy of the game from the system temp directory with a script that logs `visibilitychange` on screen
+  (`reviews/TUN-153-studio-tempo-number.md` says how). If it is the cause, prove the logic in Node tests and
+  put the on-screen check on the owner's list.
 - **This worker's browser profile is its own** (AO isolates each worker's), so `localStorage` — saves,
   progress, settings — starts with none of the owner's. To test against stored data, create it in this
   browser first (play to it, or use the `?dev` buttons) and say so. Storage belongs to the origin, port
