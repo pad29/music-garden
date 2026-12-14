@@ -429,6 +429,34 @@ test("a page hidden and shown again mid-drag stays clear; a capture lost with a 
   shows(v.tip, v.tempo, "no leave: the pointer is still resting on the slider, so its hover shows");
 });
 
+// TUN-153, GPT's PR review round 1, missing test: only a HIDDEN page drops the number. AO's browser hides the
+// page after its commands (reviews/TUN-153-*.md), which is why the number seemed missing there; a page made
+// visible must leave a showing number alone, or every tab switch back would clear it.
+test("a page made visible leaves the number up; a hidden one drops it until the next arrow, and cancels a pending hover", async () => {
+  let hidden = false;
+  const t = game(w => { const doc = w.document;
+    w.document = new Proxy(doc, { get: (_, p) => p === "hidden" ? hidden : doc[p] }); });
+  keyboardOn(t);
+  t.fire("keydown", { key: "ArrowRight" });
+  shows(t.tip, t.tempo, "the keyboard's number");
+  t.fireWin("visibilitychange");
+  shows(t.tip, t.tempo, "a visibilitychange to visible leaves it");
+  hidden = true;  t.fireWin("visibilitychange");
+  assert.strictEqual(t.tip.hidden, true, "a hidden page drops it");
+  hidden = false; t.fireWin("visibilitychange");
+  assert.strictEqual(t.tip.hidden, true, "and it stays down when the page shows again");
+  t.fire("keydown", { key: "ArrowRight" });
+  shows(t.tip, t.tempo, "the next arrow brings it back");
+
+  const h = game(w => { const doc = w.document;
+    w.document = new Proxy(doc, { get: (_, p) => p === "hidden" ? hidden : doc[p] }); });
+  h.fire("pointerenter", MOUSE);
+  hidden = true;  h.fireWin("visibilitychange");
+  hidden = false; h.fireWin("visibilitychange");
+  await wait(h.g.TIP_PAUSE_MS + PAUSE_SLACK);
+  assert.strictEqual(h.tip.hidden, true, "a page hidden during the pause: the hover number never appears");
+});
+
 // GPT's PR review, round 3, Low 4: the tip is not dimmed by the row it sits in.
 test("the tip paints at the note tip's strength: the row's dimming is on each control, not on the row or Tempo's box", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
