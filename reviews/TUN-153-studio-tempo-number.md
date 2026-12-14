@@ -83,3 +83,19 @@ tests. Both agreed; the coordinator gave the go.
 2. **Low — the probe command** lacked the loopback and no-cache flags, and a byte check of the served probe.
    Agreed, and it corrects the record too: the command above is what ran, and the warning in `browser.md`
    now names both steps.
+
+## PR review, round 3 (`gpt-6.2-astra`, via `ask.sh`) — **approved on `bff06fe`**
+
+Verbatim: "Approved on bff06fed7bd9996243a982f5e79e2e1263972b52". Both round-2 findings resolved; no new
+findings; no missing tests.
+
+## After the approval — not reviewed by GPT
+
+GPT approved `bff06fe`. **Everything below came after that approval and was not GPT-reviewed** (the
+coordinator's decision, under the owner's delegation, 2026-12-13: round 4 skipped, not used — three rounds).
+
+- The merge of `origin/main` at `0df8ac4`, which brought TUN-72's rule that agents run `http-server` pinned.
+- One word in `.claude/skills/work-ticket/browser.md`, so the warning agrees with that rule:
+  `npx --yes http-server <dir> -p <port> -c-1 -a 127.0.0.1` became
+  `npx --yes http-server@14.1.1 <dir> -p <port> -c-1 -a 127.0.0.1` (TUN-72's form, as in `.ao/launch.json`).
+- *Evidence* above keeps the unpinned command: it records what ran on 2026-12-13, not an instruction.

@@ -4,7 +4,7 @@
     {
       "name": "game",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["--yes", "http-server", "-p", "${PORT}", "-a", "127.0.0.1", "-c-1", "."],
+      "runtimeArgs": ["--yes", "http-server@14.1.1", "-p", "${PORT}", "-a", "127.0.0.1", "-c-1", "."],
       "cwd": ".",
       "autoPort": true,
       "url": "http://127.0.0.1:${PORT}/index.html?dev",

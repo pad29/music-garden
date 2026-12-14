@@ -254,11 +254,12 @@ switch's exemption (unqualified, `$LATEST`, a version, an alias) against a look-
 missing condition keys. It cannot prove AWS accepts the policy: the owner's deploys do.
 
 **The AO preview config.** `ao-launch.test.mjs` (GPT's test pass) pins what `work-ticket` § 6 relies on
-in `.ao/launch.json`: one configuration, so a bare `ao preview start` works; `http-server` serving the
-worktree uncached, bound to `127.0.0.1` on AO's `${PORT}`; the url on that same origin; and
-`readyTimeoutMs`, if set, within AO's 0–55000 — one bad entry makes AO reject the whole file. It is a
-static check: that AO really starts, serves and stops the server was measured, in
-`reviews/2026-11-08-ao-launch-json.md`.
+in `.ao/launch.json`: one configuration, so a bare `ao preview start` works; `http-server`, pinned to an
+exact version, serving the worktree uncached, bound to `127.0.0.1` on AO's `${PORT}`; the url on that
+same origin; and `readyTimeoutMs`, if set, within AO's 0–55000 — one bad entry makes AO reject the whole
+file. It also requires the fallback server in `work-ticket/browser.md` to run the same spec (TUN-72), so
+a version bump must change both. It is a static check: that AO really starts, serves and stops the
+server was measured, in `reviews/2026-11-08-ao-launch-json.md`.
 
 **The workflow's scripts and cross-references.** `workflow-scripts.test.mjs` runs `.claude/gpt/gpt-lock.sh`
 (one GPT job at a time, `CLAUDE.md` § Cost), the review poller printed in

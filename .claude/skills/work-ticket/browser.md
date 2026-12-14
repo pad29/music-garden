@@ -11,8 +11,8 @@ ao browser open "http://127.0.0.1:<port>/index.html?dev"
 ```
 
 `ao preview start` returns once the server answers — no background command: AO runs `http-server` in
-this worktree on a loopback port it picks, a new one at every start, and a second start replaces the
-running server. Start it once: the server caches nothing (`-c-1`), so an edit needs only a reload.
+this worktree on a loopback port it picks, which may change at every start, and a second start
+replaces the running server. Start it once: the server caches nothing (`-c-1`), so an edit needs only a reload.
 `ao preview status` shows the server's log, down to each file the browser fetched; `ao preview stop`
 ends it, whole process tree included — do that when you are done. **Open the URL yourself after every
 start**: only a session's first start moved the agent's tab, and a page whose server has stopped goes
@@ -24,7 +24,7 @@ produced it.**
   background command, then run the `curl … | cmp` and `ao browser open` lines with its port:
   ```bash
   PORT=$((8400 + ${AO_SESSION_ID##*-}))                # first candidate: music-garden-7 → 8407
-  npx --yes http-server -p $PORT -c-1 -a 127.0.0.1 .   # background; if it can't bind, try the next port
+  npx --yes http-server@14.1.1 -p $PORT -c-1 -a 127.0.0.1 .   # background; can't bind? try the next port
   ```
   Here the byte comparison also catches another session's server answering the port. Stop the server
   when you are done.
@@ -42,15 +42,15 @@ produced it.**
   the Tempo number did (`dropTempoTip`, `js/playback.js`), on level 1 and in the Studio. So a missing
   on-screen state *can* have this cause; before you blame it, check for the transition: serve a throwaway
   copy of the game from the system temp directory with a script that logs `visibilitychange` on screen,
-  with `npx --yes http-server <dir> -p <port> -c-1 -a 127.0.0.1`, and byte-compare the served probe script
+  with `npx --yes http-server@14.1.1 <dir> -p <port> -c-1 -a 127.0.0.1`, and byte-compare the served probe script
   with its temp copy (the `curl … | cmp` line above) before you read its output
   (`reviews/TUN-153-studio-tempo-number.md` says how). If it is the cause, prove the logic in Node tests and
   put the on-screen check on the owner's list.
 - **This worker's browser profile is its own** (AO isolates each worker's), so `localStorage` — saves,
   progress, settings — starts with none of the owner's. To test against stored data, create it in this
   browser first (play to it, or use the `?dev` buttons) and say so. Storage belongs to the origin, port
-  included, so what you made before a restart of `ao preview start` stays behind with the old port:
-  make it on the server you test it on (measured 2026-11-09). Never point the game at
+  included, so when a restart of `ao preview start` changes the port, what you made before it stays
+  behind with the old one: make it on the server you test it on (measured 2026-11-09). Never point the game at
   `ao browser target chrome`: that is the owner's own Chrome and profile.
 - Once the PR exists, its Cloudflare preview opens the same way. The *Cloudflare Pages* check's link in
   `gh pr checks <n>` opens the owner's Cloudflare dashboard, not the preview: the URLs are in the comment
