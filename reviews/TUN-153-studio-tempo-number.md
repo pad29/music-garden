@@ -44,4 +44,7 @@ page around it measured 244 → 168, as that backdrop gives.
 
 ## Owner's decisions
 
-1. *Not a bug in the game: what happens to TUN-153?* — **open** (asked on the ticket, 2026-12-13).
+1. *Not a bug in the game: what happens to TUN-153?* — **A, close it and merge this record**: the owner, in
+   chat, relayed by the coordinator (`music-garden-5`), 2026-12-13, about 4:47 PM Pacific.
+2. *Keep the warning in `.claude/skills/work-ticket/browser.md` and the pointer in TUN-150's record (commit
+   `61ec3fb`)?* — **open**; the commit stays until the owner answers (coordinator, 2026-12-13).
