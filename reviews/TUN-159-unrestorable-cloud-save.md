@@ -533,4 +533,167 @@ This was a read-only source and history review. I found no newly refused value g
 
 ## Owner's decisions (continued)
 10. *Review 9 found a High: fix it now unreviewed, stop for tonight and fix with a tenth review tomorrow, or a
-    design review?* — **open** (D17). Recommended: stop for tonight; tomorrow, the fix for 1 and 3 and a tenth review.
+    design review?* — **A: stop tonight; restart from a GPT design review of the mixer-volume rule** (D17): the
+    owner, relayed by the coordinator, 2026-12-13, about 9:40 PM PT — "Run the GPT design review of the volume rule
+    first, keep #239 as a draft, and nothing merges tonight." Options as asked (D17): Recommended: stop for tonight; tomorrow, the fix for 1 and 3 and a tenth review.
+
+## Design (Claude) — one volume rule across load, writes and server (D17: A; not built)
+
+**The invariant.** The game never refuses on load what it can itself upload, and, as far as the client can make it
+so, never refuses what the server has already accepted and stored. In sets: *what the game can upload* ⊆ *what the
+server accepts* (the server is the gate), and *what the game can upload* ⊆ *what the load accepts* (no lockout by
+the game's own hand).
+
+**The facts the rule must account for** (source, `05b4d51`):
+- **Server** (`checkProgress`, `backend/src/validate.mjs`): `settings.mix` a record of `voice`/`band`/`drums`, each a
+  finite number from 0 to 2; `settings.tempo` a finite number from 40 to 180 (fractions accepted).
+- **Load** (`restoreProblem`, `js/cloud.js`, this PR): a gain must be a whole percent from 0 to 2 (`gainOk`); a tempo a
+  whole number from 40 to 180 or a string of one. These two "can the control show it" rules (round 2 for the tempo,
+  round 4 for the gains) are **the only places where the server accepts what the load refuses**. Every other field
+  the load checks is refused by the server at least as strictly (verified field by field against `checkProgress`).
+- **Writes — two paths, one sink.** (1) `saveUserSettings` (`js/persistence.js`) writes the *live* controls:
+  `mix:mix` (the live object, verbatim), `tempo:playerTempo()` (the range input's value, always a whole number:
+  the control quantises). (2) Every other save — package progress, greetings, instruments — goes through
+  `commitProgress`, which sends `progress.settings` **as stored**, without reading a control. Both reach the cloud
+  only through `cloudPush`, which sends `cloudCopy(progress)`.
+- **Where a device's values come from.** The sliders (`onMixSlide`: slider value / 100, whole percent), Reset (1),
+  a cloud load (now checked by the load rule), and **this device's own stored save**, which boot copies unchecked
+  (`mix=Object.assign(mix, progress.settings.mix)`, `js/boot.js`). A device that pulled an old row before this PR
+  holds whatever that row held — a sub-percent gain, a fractional tempo, or a gain that isn't a number at all.
+- **Old cloud rows.** Any row the server accepted before this PR may hold a sub-percent gain or a fractional tempo;
+  this PR's load refuses it on every device, and no client can repair it (the load never applies it).
+- **The mixer** (`js/save-share.js`): `syncMixSliders` shows each gain rounded to a whole percent; `onMixSlide`
+  reads **all three** sliders back on any move — so an untouched sub-percent gain becomes its rounded value (round
+  4's Medium: 0.004 becomes 0).
+- **Audio** (`js/audio.js`): `initAudio` creates the context and buses, then `applyMix`; a gain whose conversion
+  throws stops it halfway, before the reverb (round 9's Medium); later notes then reach missing nodes.
+
+**Candidate directions** (presented without a preference):
+- **D1 — The load accepts what the server accepts, for these two fields.** `gainOk` becomes "a finite number from 0
+  to 2" and the tempo "a finite number from 40 to 180" (or older saves' string of one), as `checkProgress`. The
+  load still refuses what the restore can't use (non-numbers, out of range). Old rows load again. A sub-percent gain
+  plays as stored; a fractional tempo plays at the slider's nearest step (round 2's High: the garden says 96.5,
+  the slider plays 97, and a later settings save writes 97). Round 4's Medium is closed in the mixer: `onMixSlide`
+  updates only the slider that moved, so an untouched gain keeps its exact value.
+- **D2 — Check the outgoing copy before replacing the cloud copy** (GPT's round-9 suggestion). Keep the load's
+  representability rules; in `cloudPush` (the single sink, both write paths), run `restoreProblem` on
+  `cloudCopy(progress)` before sending. When it fails: (D2a) send nothing — the device keeps its garden, the cloud
+  copy stays, and the panel must say something true (it isn't the cloud resting); or (D2b) normalise the outgoing
+  copy (round a gain to a whole percent, a tempo to a whole number) and send that. Old rows stay refused.
+- **D3 — The device holds only values its controls can show.** Quantise at the device: when boot reads its own save
+  and when a load is applied, round each gain to a whole percent and the tempo to a whole number (a value that isn't
+  a usable number becomes the default). Keep the load's representability rules. Uploads are then representable by
+  construction; D2's check can stay as a safety net. Old rows stay refused unless the load also quantises (which is
+  normalising a cloud field — what the ticket's constraint argues against).
+- **D4 — The server refuses what the load refuses.** `checkProgress` requires whole-percent gains and whole-number
+  tempos. A device's bad upload is then refused by the server (the cloud copy stays; the device's saves fail until
+  its values change). **A backend change and deploy: the owner's decision; no agent deploys.** Old stored rows are
+  unchanged and stay refused by the load.
+
+**Common to every direction:**
+- **A damaged value already on the device** (not a finite number from 0 to 2): the audio must not stop halfway.
+  Either boot treats such a gain as the default when it reads the device's save (repairing the device's own copy,
+  which the server would refuse to take anyway), or `applyMix` applies the default for an unusable gain without
+  changing the stored value. Either way `initAudio` completes.
+- **Round 4's Medium** (an untouched sub-percent gain becomes 0 when another slider moves): `onMixSlide` updates only
+  the moved slider's gain (under D1 this is the whole fix; under D3 there is no sub-percent gain left to lose).
+- **A test of the invariant itself:** every outgoing `cloudCopy` the tests produce (settings saves, package saves,
+  mixer moves, Reset, over devices seeded with odd stored values) is passed through the real `checkProgress`; each
+  body it accepts must pass `loadableProgress`.
+
+**Open questions for the owner** (with GPT's review, below): which direction; whether a device's own damaged gain
+may be repaired at boot; whether a fractional tempo may play at the slider's step (D1) or must be refused (D2–D4);
+and, for D4, whether to change and deploy the backend.
+
+### Design review (`gpt-6.2-astra`, `ask.sh`, read-only, on draft `d6cb870` / code `05b4d51`) — changes requested
+<details><summary>GPT's design review, verbatim</summary>
+
+**Changes requested. Keep #239 in draft.** I would accept finite mixer gains from `0` through `2` and preserve each gain until the player edits that bus or presses Reset. I would keep the whole-BPM cloud-load rule and block an outgoing fractional tempo at `cloudPush`. The distinction follows the code. The mixer already has an exact saved value independent of its slider. Playback takes its tempo directly from the stepped slider.
+
+## Findings
+
+1. **High — D1 restores volume correctly but reintroduces the round-2 tempo overwrite.** With saved Melody `0.004`, the audio bus uses the gain even though the slider displays `0%`. Updating only Band can preserve Melody exactly in the following save. With saved tempo `96.5`, the range input takes `97`, `stepDur()` plays at `97`, and changing only read-aloud saves `97` back to the account. D1 therefore passes its proposed loadability test while changing the player’s garden. Require two properties for these settings: every successful PUT from this client can be loaded on a fresh device, and an unrelated edit preserves an explicitly saved, supported value. `playerTempo()` also has a loan branch. Its ordinary source and the value captured for a loan both come from the dial. That qualification requires no change to TUN-164. [Mixer and Reset](https://github.com/pad29/music-garden/blob/05b4d51/js/save-share.js#L285) · [Audio gains](https://github.com/pad29/music-garden/blob/05b4d51/js/audio.js#L4) · [Tempo input](https://github.com/pad29/music-garden/blob/05b4d51/index.html#L725) · [Playback duration](https://github.com/pad29/music-garden/blob/05b4d51/js/playback.js#L103) · [Settings snapshot](https://github.com/pad29/music-garden/blob/05b4d51/js/persistence.js#L30) · [Loan capture](https://github.com/pad29/music-garden/blob/05b4d51/js/famous.js#L264)
+
+2. **High — The design omits the first upload, where D3 can fail before the player touches a control.** `saveUserSettings()` replaces `progress.settings` and calls `commitProgress()`. Package, greeting and instrument saves commit the existing in-memory settings. There is also a direct `cloudPush()` on sign-up and after a GET returns explicit `null`. Seed a guest with tempo `96.5`. Boot sets the dial to `97` but leaves `progress.settings.tempo` at `96.5`. The first upload can store `96.5` immediately. The same distinction applies to a gain repaired only in live `mix`. `cloudPush` really is the single network sink. Any outgoing guard belongs after its asynchronous account/readiness checks, on the same snapshot that will be serialized. The backend README’s claim that the game never saves `96.5` is false for this pass-through path. [Boot assignments](https://github.com/pad29/music-garden/blob/05b4d51/js/boot.js#L25) · [Commit and settings writers](https://github.com/pad29/music-garden/blob/05b4d51/js/persistence.js#L19) · [PUT body](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L169) · [Direct first upload](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L295) · [Backend README](https://github.com/pad29/music-garden/blob/05b4d51/backend/README.md#L503)
+
+3. **Medium — “Only gains and tempo” is correct for rows accepted by today’s `checkProgress`. It is false for rows the server can already hold.** Before TUN-83, the progress handler could store a parsed request without field validation. Today’s GET still reads old rows without running `checkProgress`, removing the top-level player name. A historical row can therefore contain `packages.intro.level: 0.5`, `companion: {}`, or `metRegions: {}`. TUN-159 **requires** refusal for those rows. There is no evidence here about their prevalence in production. Likewise, a nonnumeric device gain could come from a pre-validator row or damaged local storage. Today’s validator could never have accepted it. [Historical PUT](https://github.com/pad29/music-garden/blob/be32387/backend/src/progress.mjs#L21) · [Current GET and PUT](https://github.com/pad29/music-garden/blob/05b4d51/backend/src/progress-api.mjs#L25) · [Load checks](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L49)
+
+   | Fields checked on load | Writer and current-server comparison |
+   |---|---|
+   | Root, `packages`, own `__proto__`, package IDs and records, `current` | Initialization and package saves create records and write the active package ID. The server requires records, known IDs and allowed keys. Its accepted values pass the load checks, including `studio`, which follows the existing Intro resume fallback. [Initialization](https://github.com/pad29/music-garden/blob/05b4d51/js/persistence.js#L6) · [Resume](https://github.com/pad29/music-garden/blob/05b4d51/js/play-scope.js#L87) · [Validator](https://github.com/pad29/music-garden/blob/05b4d51/backend/src/validate.mjs#L185) |
+   | `level`, `maxLevel`, `done`, `completed`, package `toolbox` | Package saves write indices, completion writes counts, and the dev unlock writes the same types. The server requires integers `0–200` and a boolean. It caps each tool’s pitch list at eight, well below the load refusal above 128 for a tool the client would retain. [Package save](https://github.com/pad29/music-garden/blob/05b4d51/js/persistence.js#L40) · [Completion](https://github.com/pad29/music-garden/blob/05b4d51/js/level-engine.js#L217) · [Dev unlock](https://github.com/pad29/music-garden/blob/05b4d51/js/boot.js#L79) · [Validator](https://github.com/pad29/music-garden/blob/05b4d51/backend/src/validate.mjs#L182) |
+   | `companion.type`, `metRegions`, `colors`, `instruments` | The picker writes a catalog key, greeting appends a region, the color package writes `["F","B"]`, and migration, discovery and dev relock write instrument lists. All server-accepted names satisfy the load checks. [Picker and greeting](https://github.com/pad29/music-garden/blob/05b4d51/js/level-engine.js#L335) · [Colors](https://github.com/pad29/music-garden/blob/05b4d51/js/persistence.js#L45) · [Instrument writers](https://github.com/pad29/music-garden/blob/05b4d51/js/playback.js#L45) · [Dev relock](https://github.com/pad29/music-garden/blob/05b4d51/js/boot.js#L102) · [Validator](https://github.com/pad29/music-garden/blob/05b4d51/backend/src/validate.mjs#L229) |
+   | `settings`, `voice`, `mix`, its three gains, `tempo` | The settings action writes a record with the selected voice, live mix and player tempo. Other uploads can carry stored settings verbatim. The server’s allowed containers and voices, including `""`, pass the load guard. The two differences in the server-to-load direction are **numeric sub-percent gains and numeric fractional BPM**. Legacy integer tempo strings go the other direction. Click and speak retain TUN-12’s fallbacks. [Settings writer](https://github.com/pad29/music-garden/blob/05b4d51/js/persistence.js#L30) · [Load rules](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L77) · [Validator](https://github.com/pad29/music-garden/blob/05b4d51/backend/src/validate.mjs#L213) |
+
+4. **Medium — An `applyMix()`-only fallback leaves the mixer broken on the damaged device.** Opening the mixer calls `syncMixSliders()` first. Its multiplication can throw on the same stored `{toString: 0}` before the overlay opens. A later settings snapshot can also copy that object back into progress. Validate the three named gains as numbers before either consumer sees them. A device gain outside the finite `0–2` domain can use the existing default `1`. Preserve valid siblings, especially a deliberate mute at `0`. If the design promises repaired uploads, repair the affected field in device progress as well as live `mix`. Keep this device repair out of the cloud-load path, where an invalid present gain must still take the failed-load outcome. The proposed moved-slider-only fix is sound for round 4. Its remaining UI limitation is concrete: `0.004` still reads `0%` while Melody has a nonzero gain. A `<1%` label would distinguish that state from mute. [Boot copy](https://github.com/pad29/music-garden/blob/05b4d51/js/boot.js#L28) · [Mixer opening and input](https://github.com/pad29/music-garden/blob/05b4d51/js/save-share.js#L285) · [Partial audio initialization](https://github.com/pad29/music-garden/blob/05b4d51/js/audio.js#L25) · [Cloud refusal before storage](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L282)
+
+5. **Medium — The proposed invariant test can pass when every save disappears.** “Each body the server accepts must pass `loadableProgress`” is true if the client emits zero PUTs, if every PUT gets rejected, or if an unrelated edit changes `0.004` to a perfectly loadable `0`. Assert expected PUT counts, server acceptance and the exact surviving values. Use the validator’s rebuilt `text` as a second device’s GET response, as the real handler stores that text. For intentional refusals, assert the prior cloud bytes, local play and the visible status. The current audio regression test also positively requires the initialization error that this design is meant to remove. [Design test](https://github.com/pad29/music-garden/blob/d6cb870/reviews/TUN-159-unrestorable-cloud-save.md#L600) · [Stored representation](https://github.com/pad29/music-garden/blob/05b4d51/backend/src/progress-api.mjs#L29) · [Current error assertion](https://github.com/pad29/music-garden/blob/05b4d51/tests/cloud-sync.test.mjs#L487)
+
+### Direction comparison
+
+| Direction | Both write paths, seeded devices and old rows | Player effect and cost |
+|---|---|---|
+| **D1 — widen load** | Covers both writers and the direct first upload for both current-server numeric mismatches. Old numeric rows load. | Low cost for gains with moved-slider-only editing. Fractional tempo plays rounded and an unrelated save overwrites it. Reject D1 as written. |
+| **D2a — withhold the PUT** | At `cloudPush`, covers scheduled and direct uploads from odd devices. Existing refused rows stay refused. Use `loadableProgress` if checking the whole row. `restoreProblem` alone assumes `packages` exists. | Preserves the cloud bytes, but one setting can hold back all new progress. Give the player a truthful device-only status and a way to resume saving. The sign-up card’s existing **Try again** repeats the same bad body until something changes. A failed GET must keep its separate, unconditional write block. [Shape prerequisite](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L40) · [Panel](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L310) · [Card retry](https://github.com/pad29/music-garden/blob/05b4d51/js/garden-card.js#L143) |
+| **D2b — round the outgoing copy** | Can make new numeric uploads loadable on every path. Existing refused rows stay refused. `cloudCopy()` is shallow. Editing `copy.settings.mix.voice` can also mutate device progress and the live mix. | Even a correctly detached copy silently gives the second device a different garden. `0.004 → 0` is a mute. Reject. [Shallow copy](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L164) · [Live mix reference](https://github.com/pad29/music-garden/blob/05b4d51/js/persistence.js#L31) |
+| **D3 — quantize the device** | Covers new uploads only if it updates uploadable `progress.settings` before the first push as well as live controls. Strict load still refuses old fractional rows before `applyProgress` runs. | Irreversibly changes playable local gains on boot. Applying the same rounding before cloud validation would reverse the ticket’s refusal decision. Defaulting a genuinely unusable device gain is justified separately. |
+| **D4 — tighten the server** | Prevents future accepted fractional writes from every client. Both writers can still send them and receive a refusal. Existing rows survive unchanged and still fail to load. | An older open page or seeded device can repeatedly fail to sync unrelated progress. A tighter PUT rule buys no recovery for existing accounts. Requires an owner-controlled backend deployment and a compatibility decision for older writers. [Backend compatibility rule](https://github.com/pad29/music-garden/blob/05b4d51/backend/src/validate.mjs#L7) · [Deployment constraint](https://github.com/pad29/music-garden/blob/05b4d51/AGENTS.md#L53) |
+
+## Missing tests
+
+1. Seed device Melody `0.004`, load a valid garden with no mix, then toggle read-aloud. Require a PUT accepted by real `checkProgress`. Feed its stored text to a fresh device and require the correct level, Melody `0.004`, and a successful load. Repeat with a package save carrying stored settings.
+2. Hold the GET, open the mixer, then release a row with Melody `0.004` and Drums `0.295`. Move only Band to `80%`. Assert all three live gains, audio-bus values within audio precision, local bytes and PUT values. Explicitly moving Melody to a whole-percent value must change it. Reset must change all three to `1`. The existing slider double calls listeners without an event, so supply the actual input target or bind the handler per slider. [Current slider double](https://github.com/pad29/music-garden/blob/05b4d51/tests/cloud-sync.test.mjs#L424)
+3. Seed `progress.settings.tempo = 96.5` before sign-up, then repeat with an explicit-null GET. Under the recommended rule, require zero PUTs, a truthful card/panel, and local progress retained. Choose `97` explicitly and require a successful save. Separately return an existing cloud row with `96.5`. Require unchanged device bytes and controls, the resting-load panel, and zero PUTs even after later local edits.
+4. Seed device Melody with `{toString: 0}`, Band `0`, and Drums `0.295`. Open the mixer and exercise a real grid action during a held GET. Release *Answer the Garden* with no mix, fire its opening timer, then play another note. Require a usable reverb path, the visible title changing from `Level 2/` to `Level 4/`, and both valid sibling gains preserved. Check a package-only upload as well as a settings upload. Repeat with the damaged gain **in the cloud response** and require refusal before storage. [Title writer](https://github.com/pad29/music-garden/blob/05b4d51/js/level-engine.js#L133) · [Opening timer case](https://github.com/pad29/music-garden/blob/d6cb870/reviews/TUN-159-unrestorable-cloud-save.md#L511)
+5. Keep positive controls for all 201 slider gains `n/100`, numeric BPM `40` and `180`, and legacy `"96"` on load. Keep an old fractional **level** as the refusal control. Run the mixer and tempo cases in a real browser before merge so native range behavior and Web Audio are exercised.
+
+## Recommended direction
+
+**Choose D1 for gains and D2a for a fractional outgoing tempo.** Accept and preserve every finite gain in `0–2`. Update only the bus the player moves. Default only unusable device gains. Keep fractional cloud tempos on TUN-106’s failed-load path, and ensure this client cannot create another such row through either a scheduled or first upload. This leaves a known cost: an existing fractional-tempo cloud row remains unavailable. The alternative that genuinely recovers it is to support fractional BPM through playback, display and persistence together. Widening the load predicate alone cannot do that.
+
+This choice needs no backend deployment or new progress field. Keep the browser code in its existing classic scripts and compare it with the real backend validator in tests. I reviewed draft `d6cb870` against code head `05b4d51` read-only. I ran no game code or tests and did not inspect production rows.
+
+</details>
+
+### My answers (design review)
+1. **High, D1 reintroduces round 2's tempo overwrite — agreed.** Volume and tempo differ in the code: the mixer keeps
+   an exact gain apart from its slider; playback takes its tempo from the stepped slider (`stepDur`). A sub-percent
+   gain is restorable as stored; a fractional tempo is not. The rule is split accordingly.
+2. **High, the first upload and the pass-through path — agreed.** Sign-up and an explicit-null load call
+   `cloudPush` directly with the stored settings; package saves send them verbatim. Any outgoing check belongs in
+   `cloudPush`, after its account and readiness checks, on the exact copy it serialises. The backend README's "the
+   game never saves one" (a tempo of 96.5) is false for this path and is corrected in the build.
+3. **Medium, rows written before TUN-83 can hold anything — agreed, as a correction of my fact.** "Only the gains
+   and the tempo" holds for rows today's `checkProgress` accepts; older rows can hold any shape, and the ticket
+   requires refusing those (a level of 0.5, `companion: {}`, `metRegions: {}`). No change to that.
+4. **Medium, an `applyMix`-only fallback leaves the mixer broken — agreed.** An unusable device gain (not a finite
+   number from 0 to 2) is cleaned at boot, before the mixer or the audio reads it, in the live mix and in the device's
+   stored settings, to the default 1; valid siblings (a deliberate mute at 0) are kept; never on the cloud-load path,
+   where an unusable gain still takes the failed-load outcome. The `<1%` label is a small UI choice, offered to the
+   owner.
+5. **Medium, the invariant test can pass when every save disappears — agreed.** The tests assert PUT counts, server
+   acceptance through the real `checkProgress`, the exact surviving values, and feed the validator's stored text to a
+   second device's load; intentional refusals assert the prior cloud bytes, local play and the visible status.
+**Recommended direction — agreed, with one addition.** Gains: D1 (accept and keep any finite gain from 0 to 2; the
+mixer updates only the bus the player moves). Tempo: keep the whole-BPM load rule and block a fractional outgoing
+tempo in `cloudPush` (D2a). **Addition:** a fractional tempo in this device's *own* save already plays at the
+slider's step, so boot can align the stored value with the dial (a device-only repair, as for an unusable gain);
+the outgoing block then stays a safety net instead of a state a player can get stuck in. Missing tests 1–5 are
+the build's test list.
+
+### Owner's decisions (D18, open) — for the build
+1. **Direction:** (a) gains D1 + tempo D2a with the boot alignment (recommended); (b) the same without the boot
+   alignment (a device holding a fractional tempo then uploads nothing until its tempo is changed, with a truthful
+   status); (c) support fractional BPM end to end (playback, display, save), the only way to recover an existing
+   fractional-tempo cloud row — larger.
+2. **Repair a device's own unusable gain or fractional tempo at boot?** Recommended: yes (the server would refuse to
+   take an unusable gain anyway; a fractional tempo already plays at the dial's step).
+3. **Existing cloud rows with a fractional tempo stay refused (a known cost).** Whether any exist is unchecked; a
+   read-only scan of the production table is the owner's to run or authorise.
+4. **A `<1%` mixer label** for a gain between 0 and 1%: optional.
+No backend change or deploy is needed for (a) or (b).
+
+**Estimate for the build:** about 3 hours — code about 45 minutes, tests about 1.5 hours (the validator round trip,
+per-slider mixer, first-upload tempo, device repair, the audio case with the visible title), a browser check of the
+mixer and tempo before merge — then 2–3 PR review rounds. This is M-sized work now (the plan and its design review
+are this section).
