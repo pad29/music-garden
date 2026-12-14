@@ -496,3 +496,41 @@ device can't use is never met during a load. **Test:** GPT's missing test — a 
 stored melody gain can't be used, the audio started during the load and failing on that gain, a cloud garden at
 level 3 with no mix: level 3 on screen, "loaded from cloud", and a later package save keeps level 3 stored and sent
 (it fails without the fix). Syntax OK; suite 1,626 pass, 0 fail, 5 skipped.
+
+## PR review round 9 (`gpt-6.2-astra`, `ask.sh`, on `05b4d51`) — changes requested (High)
+<details><summary>GPT's review, verbatim</summary>
+
+**The round‑8 runtime finding is closed on `05b4d51`.** With the GET pending and audio initialization already interrupted, a cloud row without `mix` now skips both gain readers and reaches `restoreLastPackage()` and `renderLevel()`. I found no regression introduced by moving `applyMix()` inside that branch. [js/cloud.js:221–234](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L221-L234)
+
+1. **High — A settings save can make a previously loadable cloud garden unrestorable on every device.** Start with Melody gain `0.004` in this device’s stored mix. Load a valid cloud garden with piano, tempo `96`, and no `mix`, then toggle read-aloud. `saveUserSettings()` copies the retained `0.004` into the outgoing garden. The backend accepts that gain and replaces the cloud row. On the next GET, `gainOk()` refuses the exact value this client just uploaded. The player has gone from “loaded from cloud” to a garden every device refuses. Check the outgoing settings before replacing the cloud copy. This failure depends on a damaged device value. I found no historical slider that *generated* `0.004`, but the pre-PR settings writer also copied a retained gain verbatim. [Boot reader](https://github.com/pad29/music-garden/blob/05b4d51/js/boot.js#L28) · [Settings writer](https://github.com/pad29/music-garden/blob/05b4d51/js/persistence.js#L30-L32) · [Backend acceptance](https://github.com/pad29/music-garden/blob/05b4d51/backend/src/validate.mjs#L219-L223) · [Load refusal](https://github.com/pad29/music-garden/blob/05b4d51/js/cloud.js#L49-L54) · [Historical writer](https://github.com/pad29/music-garden/blob/7dd81e1/js/persistence.js#L30-L32)
+
+2. **Medium — A restored level’s opening melody can still throw on the damaged device gain.** Start the signed-in boot GET with `THROWS` as the device’s Melody gain and audio untouched. While it is pending, enter Garden Basics from Home at device index `1`. That entry enables opening melodies. Now return a valid cloud row for *Answer the Garden* with no `mix`. The level renders and the panel reports success. Its 350 ms opening timer then calls `initAudio()`, which reads the damaged gain and throws before creating `reverb`. Later notes reuse the incomplete context and try to connect to the missing node. This audio defect predates the delta, but here the loaded stage itself triggers it. A damaged device gain must not leave audio initialization half-finished. [Package entry](https://github.com/pad29/music-garden/blob/05b4d51/js/home.js#L64-L70) · [Loaded stage](https://github.com/pad29/music-garden/blob/05b4d51/js/packages.js#L79-L85) · [Opening timer and reader](https://github.com/pad29/music-garden/blob/05b4d51/js/level-engine.js#L31-L43) · [Audio initialization](https://github.com/pad29/music-garden/blob/05b4d51/js/audio.js#L5-L35) · [Note playback](https://github.com/pad29/music-garden/blob/05b4d51/js/audio.js#L151-L152)
+
+3. **Low — The round‑9 test can pass with the device’s old level title still on screen.** It calls `initAudio()` directly and asserts `levelIdx === 3`. `setPlayScope()` assigns that index before `renderStage()` writes the title. If the cloud restore skipped `renderLevel()`, the panel, explicit package save, storage, and PUT assertions could all pass while the title still showed level 2. The requested screen assertion remains missing. [tests/cloud-sync.test.mjs:489–498](https://github.com/pad29/music-garden/blob/05b4d51/tests/cloud-sync.test.mjs#L489-L498) · [Index assignment](https://github.com/pad29/music-garden/blob/05b4d51/js/play-scope.js#L28) · [Title writer](https://github.com/pad29/music-garden/blob/05b4d51/js/level-engine.js#L133-L137)
+
+## Missing tests
+
+1. Seed device Melody at `0.004`, load a valid row with no `mix`, and toggle read-aloud. Pass every emitted PUT through the real backend validator and use the last accepted body as a fresh device’s GET response. Require the cloud garden to remain loadable.
+2. Hold the boot GET with `THROWS` and audio uninitialized. Enter device index `1` from Home, release *Answer the Garden* with no `mix`, and fire its opening timer. Require the opening and a subsequent grid note to complete with a usable audio graph.
+3. In the round‑9 test, exercise `cellClick()` while the GET is outstanding and capture its initialization error. Supply a `levelTitle` element that retains `innerHTML`. Require the title to change from `Level 2/` to `Level 4/` before the explicit package save. Keep the panel, storage, and PUT assertions.
+
+This was a read-only source and history review. I found no newly refused value generated by the historical controls. The suite results are the author’s reported run. Live sign-in remains unverified.
+
+**Verdict: Changes requested on `05b4d51`.**
+
+</details>
+
+### My answers (round 9) — not built: the ninth review was the last tonight
+1. **High, a settings save can make a loadable garden unrestorable on every device — agreed; this PR causes it.**
+   Round 4's whole-percent gain rule (D10) refuses on load a gain the client itself still saves and the server
+   accepts; a device can hold one from an old cloud row it pulled before this PR. Proposed fix: drop the
+   whole-percent refusal and keep any number from 0 to 2, so the client never refuses what it uploads. Round 4's
+   Medium (a sub-percent gain becomes 0 when another slider moves) then reopens, as its own Backlog ticket.
+   **`05b4d51` must not be merged as it is.**
+2. **Medium, a damaged device gain leaves the audio setup half-finished — real, pre-existing, device-side:**
+   proposed as a Backlog ticket (with review 8's device-gain finding).
+3. **Low, the round-9 test asserts the level index, not the title — agreed;** test-only.
+
+## Owner's decisions (continued)
+10. *Review 9 found a High: fix it now unreviewed, stop for tonight and fix with a tenth review tomorrow, or a
+    design review?* — **open.** Recommended: stop for tonight; tomorrow, the fix for 1 and 3 and a tenth review.
