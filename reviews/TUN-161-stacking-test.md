@@ -13,6 +13,11 @@ in `js/` or `index.html`.
    a test each, within the ticket's scope (tests and docs only), and run GPT's review once more: one round beyond the
    cap of four, authorized by the owner. If round 5 is not clean, stop; no sixth round without the owner. The owner
    (D7), in chat, relayed by the coordinator, 2026-12-13, about 4:45 PM Pacific.
+3. *GPT's round 5, the owner's extra round, was not clean: (A) merge `1d88bc5` as it is and file a Backlog ticket for
+   its five findings, (B) fix them and run a sixth round, or (C) refuse the markup `index.html` doesn't use rather than
+   read it, then one round?* — **(A):** merge `1d88bc5`'s code as it is, and track round 5's five findings in one
+   Backlog ticket, TUN-163. The owner (D9), at the 7:00 PM Pacific review, relayed by the coordinator, 2026-12-13,
+   about 7:18 PM Pacific.
 
 ## Plan (Claude)
 - **The z-order test** (`tests/landing-modal.test.mjs`, *the landing paints in front of every other overlay…*)
@@ -286,3 +291,57 @@ as a `<textarea>`'s text, or in a `<noscript>` (each caught: the landing falls t
 overlay, a sheet in an HTML comment, a `<textarea>`'s text (none flagged); the fixture pages; the symlink test. Each
 fix was also undone in a throwaway copy, one at a time — the template skip, url() opacity, the sign-joining rule,
 the comment markers, the real-path check, raw text beyond `<style>` — and its test failed each time.
+
+### Round 5 (`gpt-6.2-astra`, `ask.sh`, on `1d88bc5`; this round's own changes `749f974..409d905`) — changes requested; the owner's extra round
+<details><summary>GPT's review, verbatim (its links to local file paths kept as given)</summary>
+
+`1d88bc5` catches all four mutations named in TUN-161. Two variations on the round‑4 cases still let the checker accept a live Congratulations rule at 72.
+
+| Round‑4 finding | Result on `1d88bc5` |
+|---|---|
+| 1. Live CSS and inert HTML | **Partially resolved.** The `<!-- … -->` stylesheet and the plain `<template>` cases have the requested assertions. Template delimiters inside HTML comments can still make the scanner skip a live sheet. |
+| 2. CSS token boundaries | **Partially resolved.** `url(tile[.svg)` preserves the following declaration, and `+/**/1` triggers the intended diagnostic. URL recognition still depends on a 64-character lookahead. |
+| 3. Fixture setup and diagnostics | **Resolved for the requested cases.** The uppercase end tag and single-quoted style fixtures work when applied twice. The mutants are constructed before `failsWith`, and the decoded Mix case requires Mix’s inline 72 diagnostic. |
+| 4. Linked-sheet filesystem boundary | **Resolved.** The reader checks containment before filesystem access, checks the canonical destination, then reads that destination. The junction or symlink fixture requires the boundary diagnostic. |
+
+### Required changes and missing tests
+
+1. **Medium — Keep template depth tied to actual tags.** Insert the following in the head. The middle sheet is live. The `nest` regex counts the first comment’s `<template>` as an opening tag and skips across the sheet until the second template ends. Add this as a mutant that must fail on Congratulations at 72 or an explicit unsupported-template diagnostic. Either outcome fits a small parser. [Template scanner](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:280)
+
+   ```html
+   <template><!-- <template> --></template>
+   <style>#congratsoverlay { z-index:72 }</style>
+   <template><!-- </template> --></template>
+   ```
+
+2. **Medium — Remove the fixed lookahead for unquoted URLs.** Take the existing `background:url(tile[.svg); z-index:72` mutant and insert 64 spaces immediately after `url(`. That whitespace is legal. `opaqueEnd` no longer sees the first URL character, so `splitTop` counts `[` as an opening bracket and misses the semicolon before `z-index`. Add the padded case and require the Congratulations 72 diagnostic. [URL recognition](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:215)
+
+3. **Low — Make the remaining formatting controls idempotent.** Change Congratulations’ real attribute to `style="display: none"`. The intact page has the same behavior, but `withCongratsStyle("display: none")` now fails its `changed` assertion before the mutant runs. The reformatted landing fixture has the same problem when the source already uses its exact multiline spelling. Exercise both source spellings. Each intact page should pass, followed by the intended failure when Congratulations gets 72 or the landing rule is removed. [Style fixture](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:446) · [Landing fixture](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:458)
+
+4. **Low — Pin broad-selector diagnostics independently of overlay order.** Insert `<div id="welcomeoverlay" class="overlay" hidden></div>` before the first existing overlay. The intact stacking check passes. The `.overlay { z-index:72 }` mutant then correctly reports `#welcomeoverlay`, but its assertion requires `#compoverlay`. The grouped attribute test at 71 has the same dependency. Add this ordering as a control and require the offending selector and value, or use a fixture with a fixed overlay order. [Mutation expectations](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:508)
+
+5. **Low — Isolate the filesystem fixture from the page’s stylesheet spelling.** Change `href="vendor/fonts/fonts.css"` to the equivalent `href="./vendor/fonts/fonts.css"`. The real reader resolves the same file, but the junction test routes it to the temporary repository and fails with `ENOENT` before exercising the boundary. Add that equivalent href as a passing case, or exercise `readLocal` directly against the stand-in repository. [Fixture reader](C:/Users/pavel/.ao/data/worktrees/music-garden/music-garden-80/tests/landing-modal.test.mjs:551)
+
+I reviewed both requested Git ranges statically. The TUN‑139 record includes D9, D14, the round‑4 review and answers, and the corrected refusal outcome. The full PR changes neither `js/` nor `index.html`. I ran no PR code or tests and edited no files.
+
+CHANGES REQUESTED on 1d88bc5
+
+</details>
+
+**GPT's verdict on the merged code: CHANGES REQUESTED on `1d88bc5`, with 2 Medium and 3 Low findings open.** Not
+patched: under D7, a round 5 that isn't clean stops the review, with no sixth round without the owner; the owner then
+chose to merge and track them (decision 3 above, D9 = A) in Backlog ticket **TUN-163**. All five agreed as real limits
+of the reader or its fixtures; none is in `index.html` or the game, and none is a High.
+1. **Medium, template depth from `<template>` text inside an HTML comment** — agreed. `startTags`' nesting count reads
+   tags with a regex and doesn't skip comments, so a commented `<template>` opens a level. Not patched.
+2. **Medium, the 64-character lookahead for unquoted `url(`** — agreed. `opaqueEnd` looks only 64 characters ahead for
+   the first character after `url(`; longer whitespace defeats it. Not patched.
+3. **Low, two more formatting fixtures** — agreed. `withCongratsStyle("display: none")` and the reformatted landing
+   rule assert the page changed, so a page already in that spelling fails the fixture. Not patched.
+4. **Low, broad-selector mutants pinned to overlay order** — agreed. The `.overlay` and grouped-attribute mutants name
+   `#compoverlay`, the first overlay after the landing today. Not patched.
+5. **Low, the symlink test routes the page's own sheet by its exact href** — agreed. Not patched.
+
+**Missing tests:** none added; each case goes with its finding to TUN-163.
+**Checks on `1d88bc5`:** CI's syntax check and full suite green; local syntax check and full suite: 1538 tests,
+1533 pass, 0 fail, 5 skipped.
