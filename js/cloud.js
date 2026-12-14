@@ -43,13 +43,14 @@ const loadableProgress=p=> loadableShape(p) && !restoreProblem(p);
 // and one of these would throw partway through applyProgress, or half-restore, after the row is stored. Null counts as
 // absent, as the readers treat it (a null settings, like a missing one, leaves this device's settings: TUN-129).
 // Not checked, because each restores: a missing or non-list instruments (ensureInstruments rebuilds it), a damaged
-// tool (loadScopeToolbox drops it), speak and click (read with defaults), unknown keys and ids, and a level past a
-// package's end (setPlayScope clamps it, as for a local save).
+// tool (loadScopeToolbox drops it), speak and click (an odd value falls back to its default: TUN-12), unknown keys and
+// ids, and a level past a package's end (setPlayScope clamps it, as for a local save).
 // No value is converted to a string here: an object whose conversion throws is refused before any lookup reads it.
 function restoreProblem(p){
   const own=(o,k)=> Object.prototype.hasOwnProperty.call(o,k);
   const rec=x=> !!x && typeof x==="object" && !Array.isArray(x);
   const level=x=> Number.isInteger(x) && x>=0 && x<=200;   // the server's LEVEL_MAX (backend/src/validate.mjs)
+  const gainOk=x=> typeof x==="number" && x>=0 && x<=2 && Math.round(x*100)/100===x;   // n/100, as the sliders save it
   const tempoOk=x=>{ const t=typeof x==="string" && /^[0-9]{2,3}$/.test(x) ? +x : x; return Number.isInteger(t) && t>=40 && t<=180; };
   // A catalog id is a string; one the catalog only inherits ("constructor", "__proto__") passes a lookup and has none
   // of an entry's fields. An id the catalog doesn't know at all still falls back, as it always has.
@@ -65,8 +66,9 @@ function restoreProblem(p){
   if(badId(PACKAGES,p.current)) return "current";
   // A companion that isn't a record still counts as chosen (boot skips the picker), and no friend ever appears.
   if(p.companion!=null && !rec(p.companion)) return "companion";
-  // …and one with no name of its own ({}, {type:null}) is the same: a starter chosen that never shows.
-  if(rec(p.companion) && (typeof p.companion.type!=="string" || badId(COMPANIONS,p.companion.type))) return "companion.type";
+  // …and one with no name of its own ({}, {type:null}, {type:""}) is the same: a starter chosen that never shows. The
+  // game only ever saved { type } with a name from COMPANIONS (pickCompanion); a retired name still loads.
+  if(rec(p.companion) && (typeof p.companion.type!=="string" || p.companion.type==="" || badId(COMPANIONS,p.companion.type))) return "companion.type";
   // Lists of names: their readers look a name up (includes) or add one (push). An unknown name is kept as it is.
   const names=x=> Array.isArray(x) && x.every(n=> typeof n==="string");
   for(const k of ["metRegions","colors"]) if(p[k]!=null && !names(p[k])) return k;
@@ -75,13 +77,18 @@ function restoreProblem(p){
   // A settings that isn't a record would skip every check below and still be read (null, like none, is TUN-129's).
   if(p.settings!=null && !rec(p.settings)) return "settings";
   const s=rec(p.settings) ? p.settings : null;
-  if(s){ // the select and the range input convert what they are given: a string or a number, never an object
+  // Each setting the restore applies as it is must be one the game's own controls could have saved (saveUserSettings);
+  // anything else would be misapplied, then saved over the cloud copy by the next settings save. Read-aloud and the
+  // click are not checked: an odd value already falls back to its default, as TUN-12 settled.
+  if(s){ // the voice select converts what it is given: a string, never an object (an unknown name is a retired voice)
     if(s.voice!=null && typeof s.voice!=="string") return "settings.voice";
     // The tempo is the slider's: a whole number of BPM from 40 to 180 (index.html's #tempo), or older saves' string of
     // one. Anything else would play one tempo while the garden says another, or leave this device's playing.
     if(s.tempo!=null && !tempoOk(s.tempo)) return "settings.tempo";
-    // A gain is copied over its default as it is (applyMix): even a null one would silence its bus.
-    if(rec(s.mix)) for(const k of ["voice","band","drums"]) if(own(s.mix,k) && !(typeof s.mix[k]==="number" && s.mix[k]>=0 && s.mix[k]<=2)) return "settings.mix."+k; }
+    // The mixer: a record of gains, each the sliders' whole percent from 0 to 200% (onMixSlide's value/100). A gain is
+    // copied over its default as it is (applyMix), so even a null one would silence its bus.
+    if(s.mix!=null && !rec(s.mix)) return "settings.mix";
+    if(rec(s.mix)) for(const k of ["voice","band","drums"]) if(own(s.mix,k) && !gainOk(s.mix[k])) return "settings.mix."+k; }
   return ""; }
 // An account is a garden name and a passphrase, nothing else (TUN-93): no attributes, no validation data. The
 // library's signUp takes them by position: (username, password, attributes, validationData, callback).

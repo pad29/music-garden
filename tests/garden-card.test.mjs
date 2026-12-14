@@ -742,17 +742,21 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     "a companion with no type": { ...base, companion: {} },
     "a companion whose type is null": { ...base, companion: { type: null } },
     "a settings that is a list": { ...base, settings: [{ tempo: 96, voice: "piano", speak: false }] },
+    "a mix that is false": { ...base, settings: { voice: "piano", tempo: 96, mix: false } },
+    "a mix that is a list": { ...base, settings: { voice: "piano", tempo: 96, mix: [] } },
+    "a melody gain the sliders can't show": { ...base, settings: { voice: "piano", tempo: 96, mix: { voice: 0.004, band: 1, drums: 1 } } },
+    "a companion whose type is empty": { ...base, companion: { type: "" } },
     "a tool with more than 128 pitches": { ...base, packages: { intro: { level: 3, toolbox: [{ offs: [0, 1], midis: Array(129).fill(60) }] } } },
     "an own __proto__ member": '{"__proto__":{"settings":{"voice":"piano","tempo":60}},' + JSON.stringify(base).slice(1),
   };
   for (const [name, row] of Object.entries(rows)) {
     // A select that keeps its value, as the browser's does: only an option's value; anything else empties it.
-    const t = cardGame({ extra: { congratsoverlay: el(), instr: voiceSelect("marimba") } });
+    const t = cardGame({ extra: { congratsoverlay: el(), instr: voiceSelect("marimba"), speak: Object.assign(el("button"), { classList: { add() {}, remove() {}, toggle() {} } }) } });
     t.g.onSignedIn = t.realOnSignedIn;
     const w = t.g.__window, realSet = w.setTimeout, saves = [];
     w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
     t.g.progress.packages.intro = { level: 1, maxLevel: 1, completed: false }; t.g.commitProgress();
-    t.g.tempoEl.value = 123; t.g.instrEl.value = "marimba";   // a distinctive device tempo and voice
+    t.g.tempoEl.value = 123; t.g.instrEl.value = "marimba"; t.g.mix = { voice: 1, band: 1, drums: 0 };   // a distinctive device tempo, voice and mix (drums muted)
     assert.deepEqual([+t.g.tempoEl.value, t.g.instrEl.value], [123, "marimba"]);
     const stored = w.localStorage.getItem("mg_progress"), playing = JSON.stringify(t.g.progress), level = t.g.levelIdx;
     const controls = () => JSON.stringify([t.g.tempoEl.value, t.g.instrEl.value, t.g.mix, t.g.speakOn, t.g.clickMode]);
@@ -783,6 +787,9 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     t.g.progress.packages.intro.level = 2; t.g.commitProgress();
     for (const f of saves.splice(0)) await f();
     assert.equal(JSON.parse(w.localStorage.getItem("mg_progress")).packages.intro.level, 2, `${name}: the save lands on this device`);
+    // …and so does toggling read-aloud, an explicit settings save (saveUserSettings).
+    t.elements.speak.onclick(); for (const f of saves.splice(0)) await f();
+    assert.equal(JSON.parse(w.localStorage.getItem("mg_progress")).settings.mix.drums, 0, `${name}: the device's own mix is what it saves`);
     assert.equal(await t.g.cloudPush(), false);
     assert.deepEqual(t.session.requests.map(r => r.method), ["GET"], `${name}: one load, no write`);
   }

@@ -290,3 +290,32 @@ three more patches.
 4. *The famous-tune tempo loan (round 2, finding 4): a separate Backlog ticket, or fixed here?* — **open**
    (GPT accepted a separate ticket; the draft is in the session's artifacts).
 5. *What a missing or null `settings` does to this device's settings (round 1, finding 6)* — TUN-129, open there.
+
+### Option A, prepared (owner's D10 pending: built only if the answer is A)
+One rule each for the settings the restore applies as stored and for `companion`: such a setting must be one the
+game's own controls could have saved, and a companion record must name a starter. Closes round 4's three
+findings as a class. **Narrowed after the suite:** a first version also refused a read-aloud that isn't a
+boolean and a click outside `off`/`in`/`both`. That broke TUN-12's test "a reload after pulling an unknown click
+value still reads off", a settled decision (TUN-12, reviewed with GPT: an odd click restores as "off", and
+`speak` already falls back to its default). Both are restored as TUN-12 decided, and a restorable row now pins it.
+
+**Values the rule newly refuses** (each against every writer in the game's history — `git log -S` over
+`index.html` and `js/`: the four forms of the settings writer, `progress.settings={voice:instrEl.value,
+tempo:+tempoEl.value|playerTempo(), mix:mix[, speak:speakOn][, click:clickMode]}`, the mixer's
+`mix.<bus>=+slider.value/100` and Reset's 1, and `progress.companion={type}` with `type` from
+`Object.keys(COMPANIONS)` — `pickCompanion`, the only writer):
+| Field | Newly refused | Could a game writer have produced it? |
+|---|---|---|
+| `settings.mix` | present but not a record (`false`, `[]`, `"loud"`, `5`) | No: always the `mix` object |
+| `settings.mix.voice/band/drums` | a number from 0 to 2 that isn't a whole percent (`0.004`, `0.295`) | No: always slider ÷ 100 (0–200 whole) or 1 |
+| `companion.type` | `""` | No: only a key of `COMPANIONS` |
+Unchanged, and still loading: any voice string (a retired voice such as `pluck` is migrated), a tempo kept as
+a string, an odd read-aloud or click (TUN-12's fallback), a missing or null `settings` or `mix`, a retired
+companion name, unknown keys.
+**Tests:** the new refused rows through the table (exact field) and Home's real form over a device with its
+drums muted, where toggling read-aloud — a real settings save — sends nothing and saves the device's own mix;
+restorable rows for slider gains (29%, 1%, 199%), read-aloud on and off, every click value, and an odd read-aloud
+and click; the mixer round trip (load 29% melody, open the mixer, move only the band slider: 29% stays in the
+audio state, storage and the PUT). Mutation audit: 11 mutations of the final rules (two of them reintroduce the
+read-aloud and click refusals), all killed; the earlier audits re-run, every one still applicable killed.
+Syntax OK; suite 1,616 pass, 0 fail, 5 skipped.

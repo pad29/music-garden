@@ -79,6 +79,7 @@ const UNRESTORABLE = {
   "a companion that is a list": ["companion", () => ({ ...clone(CLOUD), companion: [{ type: "sprout" }] })],
   "a companion with no type": ["companion.type", () => ({ ...clone(CLOUD), companion: {} })],
   "a companion whose type is null": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: null } })],
+  "a companion whose type is empty": ["companion.type", () => ({ ...clone(CLOUD), companion: { type: "" } })],
   "a settings that is a list": ["settings", () => ({ ...clone(CLOUD), settings: [{ tempo: 96, voice: "piano", speak: false }] })],
   "a settings that is a string": ["settings", () => ({ ...clone(CLOUD), settings: "piano" })],
   "a metRegions that is an object": ["metRegions", () => ({ ...clone(CLOUD), metRegions: {} })],
@@ -101,6 +102,11 @@ const UNRESTORABLE = {
   "a mix gain of -0.5": ["settings.mix.band", () => settingsMix({ band: -0.5 })],
   "a mix gain of null": ["settings.mix.drums", () => settingsMix({ drums: null })],
   "a mix gain of Infinity": ["settings.mix.voice", () => settingsMix({ voice: Infinity })],
+  "a mix gain the sliders can't show (0.004)": ["settings.mix.voice", () => settingsMix({ voice: 0.004 })],
+  "a mix gain the sliders can't show (0.295)": ["settings.mix.band", () => settingsMix({ band: 0.295 })],
+  "a mix that is false": ["settings.mix", () => settingsWith({ mix: false })],
+  "a mix that is a list": ["settings.mix", () => settingsWith({ mix: [] })],
+  "a mix that is a string": ["settings.mix", () => settingsWith({ mix: "loud" })],
   "an own __proto__ member": ["__proto__", () => JSON.parse(JSON.stringify(clone(CLOUD)).replace(/^\{/, '{"__proto__":{"settings":{"voice":"piano"}},'))],
 };
 for (const [name, [, row]] of Object.entries(UNRESTORABLE)) FAILURES[`a 200 with ${name}`] = () => reply(200, row());
@@ -120,8 +126,11 @@ const RESTORABLE = {
   "a companion the game no longer has": { ...clone(CLOUD), companion: { type: "retired-friend" } },
   "a legacy tool with more pitches than offsets, and a damaged one": intro({ toolbox: [TOOL, { offs: [0, 2], midis: [60, 64, 67] }, { offs: "x" }] }),
   "a mix at both ends": settingsMix({ voice: 0, band: 2, drums: 1.5 }),
-  "a mix that is a string": { ...clone(CLOUD), settings: { mix: "loud" } },
-  "a legacy voice, a tempo kept as a string, odd speak and click": settingsWith({ voice: "pluck", tempo: "96", speak: "yes", click: 7 }),
+  "a legacy voice, a tempo kept as a string, read-aloud off, the click counting in": settingsWith({ voice: "pluck", tempo: "96", speak: false, click: "in" }),
+  "read-aloud on and the click on both": settingsWith({ speak: true, click: "both" }),
+  "the click off": settingsWith({ click: "off" }),
+  "an odd read-aloud and click, which fall back to their defaults (TUN-12)": settingsWith({ speak: "yes", click: "bogus" }),
+  "gains the sliders save (29%, 1%, 199%)": settingsMix({ voice: 0.29, band: 0.01, drums: 1.99 }),
   "a voice the game doesn't know": settingsWith({ voice: "constructor" }),
   "tempos at both ends, one kept as a string": settingsWith({ tempo: "180" }),
   "the slowest tempo": settingsWith({ tempo: 40 }),
@@ -407,6 +416,26 @@ test("TUN-159: the landing's sign-in to a cloud garden with a level of 0.5 keeps
     g.commitProgress(); await runSaves();
     assert.deepEqual(puts(net), []);
   }
+});
+
+test("TUN-159: a gain the sliders saved survives the mixer: load 29% melody, move only the band slider, and the melody stays 29%", async () => {
+  // The mixer's controls, as the page has them: three 0–200 range inputs whose listeners the game adds at load.
+  const slider = () => { const l = []; return { value: "100", addEventListener: (t, f) => { if (t === "input") l.push(f); }, fire() { l.forEach(f => f()); } }; };
+  const els = { mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(),
+    mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" } };
+  const { g, net, runSaves } = cloudGame({ elements: els });
+  net.answer = answers(() => reply(200, settingsMix({ voice: 0.29, band: 1, drums: 0.5 })));
+  await g.onSignedIn(false);
+  assert.equal(g.cloudSync, "ready");
+  assert.equal(g.mix.voice, 0.29);
+  els.mixer.onclick();                        // open the mixer: the sliders show the gains
+  assert.equal(+els.mixVoice.value, 29);
+  els.mixBand.value = "80"; els.mixBand.fire();   // move only the band slider
+  await runSaves();
+  assert.equal(g.mix.voice, 0.29, "the melody gain in the audio state");
+  assert.equal(g.Store.get("progress").settings.mix.voice, 0.29, "in storage");
+  const sent = JSON.parse(puts(net).at(-1).body).settings.mix;
+  assert.deepEqual([sent.voice, sent.band, sent.drums], [0.29, 0.8, 0.5], "and in the cloud save");
 });
 
 test("TUN-159: a legacy tool with more pitches than offsets loads into the bag and the store exactly; a damaged one is dropped", async () => {
