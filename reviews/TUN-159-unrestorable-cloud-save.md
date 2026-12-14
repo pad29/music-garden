@@ -321,3 +321,34 @@ and click; the mixer round trip (load 29% melody, open the mixer, move only the 
 audio state, storage and the PUT). Mutation audit: 11 mutations of the final rules (two of them reintroduce the
 read-aloud and click refusals), all killed; the earlier audits re-run, every one still applicable killed.
 Syntax OK; suite 1,616 pass, 0 fail, 5 skipped.
+
+## PR review round 5 (`gpt-6.2-astra`, `ask.sh`, on `49b065a`) — changes requested
+<details><summary>GPT's review, verbatim</summary>
+
+1. **Medium — An explicit empty voice lets this device overwrite a legacy setting.** Load an otherwise valid Intro garden with `settings.voice: ""` through Home on a device playing marimba. The backend accepts `""`, the guard accepts it, and `applyProgress` skips `setVoice` because the string is falsy. Home reports “loaded from cloud” while marimba keeps playing. Toggling read-aloud then saves marimba into the account. There is a compatibility reason to keep this row loadable. The original game assigned an imported song’s voice directly to the select, and its settings writer could save `""` after an unmatched option cleared the selection. Route an explicitly empty voice through the existing music-box fallback. [Backend acceptance](https://github.com/pad29/music-garden/blob/49b065a/backend/src/validate.mjs#L217) · [Restore reader](https://github.com/pad29/music-garden/blob/49b065a/js/cloud.js#L219) · [Voice fallback](https://github.com/pad29/music-garden/blob/49b065a/js/playback.js#L12) · [Settings writer](https://github.com/pad29/music-garden/blob/49b065a/js/persistence.js#L31) · [Historical select assignment](https://github.com/pad29/music-garden/blob/be32387/index.html#L1430) · [Historical writer](https://github.com/pad29/music-garden/blob/be32387/index.html#L1412)
+
+2. **Medium — A whitespace-only companion type still skips the starter picker.** An Intro row with `companion: {type: " "}` passes the new empty-string check. `regionFriend` finds no starter, `syncCompanion` hides the card, and the truthy companion record makes the next signed-out boot skip the picker. Refuse a type consisting entirely of whitespace at `companion.type`. The picker’s historical keys contain no blank name, and a retired ID such as `"retired-friend"` can retain its accepted behavior. [Restore guard](https://github.com/pad29/music-garden/blob/49b065a/js/cloud.js#L71) · [Companion lookup](https://github.com/pad29/music-garden/blob/49b065a/js/level-engine.js#L301) · [Card visibility](https://github.com/pad29/music-garden/blob/49b065a/js/level-engine.js#L313) · [Boot decision](https://github.com/pad29/music-garden/blob/49b065a/js/boot.js#L147)
+
+**Round 4’s three reported cases are closed.** Non-record mixers, sub-percent gains such as `0.004`, and the exact empty companion type reach the failed-load return before storage or write enablement. The 29% control exercises the real mixer handlers and checks the resulting PUT. I found no historical game control that produced a value newly refused between `a54c79b` and `49b065a`, no additional restore-time throw, and no runtime regression introduced by that delta. Findings 1 and 2 are remaining paths through the guard. This was a read-only source and history review. I did not run PR code, tests, or a live sign-in. [Mixer rules](https://github.com/pad29/music-garden/blob/49b065a/js/cloud.js#L90) · [Failed-load return](https://github.com/pad29/music-garden/blob/49b065a/js/cloud.js#L277) · [29% round-trip test](https://github.com/pad29/music-garden/blob/49b065a/tests/cloud-sync.test.mjs#L421)
+
+## Missing tests
+
+1. Start Home on marimba and submit an otherwise valid row with an explicit `settings.voice: ""`. Require a successful load with music box selected. Toggle only read-aloud and assert `musicbox` in both local storage and the PUT body.
+2. Seed and persist a device garden with Sprout chosen and drums muted. Submit `{type: ""}` and `{type: " "}` separately through Home. Require the `companion.type` diagnostic, unchanged device bytes and live starter, the full resting-load message, and only the GET after toggling read-aloud. The current Home fixture seeds a level and live controls but never gives the device a starter to preserve. [Home fixture](https://github.com/pad29/music-garden/blob/49b065a/tests/garden-card.test.mjs#L759)
+
+**Verdict: Changes requested on `49b065a`.**
+
+</details>
+
+### My answers (round 5) — not built: a sixth round is the owner's decision
+1. **Medium, an explicit empty voice — real, but proposed for TUN-129, not here.** GPT is right that the original
+   game could save `""`, so the row must stay loadable. Its fix applies a default (the music box) to a valid legacy
+   row: a change to how settings are applied, which is TUN-129's question, not a field the restore can't use.
+2. **Medium, a whitespace-only companion name — agreed:** refuse a type that is blank after trimming; no game
+   version wrote one. Missing test 2 agreed (Home's fixture should seed a device starter, so its preservation shows).
+
+## Owner's decisions (continued)
+6. *Review 5 is not clean: a sixth round, stop here, or a design review?* — **open** (D11). Options: (A) a sixth
+   round, fixing both (~30 min plus the round); (B) stop: take `49b065a`, merge `origin/main`, re-run, hand off In
+   Review, file finding 2 as a small Backlog ticket and add finding 1 to TUN-129 (recommended); (C) a design review
+   of the settings and companion contract (M).
