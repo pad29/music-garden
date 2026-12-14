@@ -483,6 +483,16 @@ Round‑7 finding 3 is closed. The test records the GET and asserts `"loading"` 
    use; proposed as a Backlog ticket.
 
 ## Owner's decisions (continued)
-9. *Review 8 is not clean: a ninth review, or hand off with the finding filed?* — **open.** Options: (A) a ninth
+9. *Review 8 is not clean: a ninth review, or hand off with the finding filed?* — **A: the one-line fix and a ninth
+   review tonight, the last** (D16): the owner, relayed by the coordinator, 2026-12-13, about 9:10 PM PT. Options as
+   asked: (A) a ninth
    review, with the one-line fix and GPT's test; (B) hand off `c3f4326` In Review and file the finding to Backlog
    (recommended); (C) wait.
+
+### Round 8 fix (D16: A)
+`applyProgress` applies the mix to the audio (`applyMix`) only inside the branch that applies a saved mix, as the
+mixer refresh already was: a garden with no mix of its own keeps this device's, already applied, and a gain this
+device can't use is never met during a load. **Test:** GPT's missing test — a held load, a device at level 1 whose
+stored melody gain can't be used, the audio started during the load and failing on that gain, a cloud garden at
+level 3 with no mix: level 3 on screen, "loaded from cloud", and a later package save keeps level 3 stored and sent
+(it fails without the fix). Syntax OK; suite 1,626 pass, 0 fail, 5 skipped.

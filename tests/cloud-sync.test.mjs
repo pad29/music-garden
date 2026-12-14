@@ -476,6 +476,28 @@ test("TUN-159: a garden with no saved mix loads over a device whose own melody g
   assert.match(panel(), /— loaded from cloud/);
 });
 
+test("TUN-159: a garden with no saved mix loads over a damaged device gain even after the audio started during the load", async () => {
+  // The device is on level 1 with a stored melody gain that can't be converted; boot copies it into the live mix.
+  const local = { ...clone(LOCAL), settings: { mix: { voice: THROWS, band: 1, drums: 1 } } };
+  const row = { ...withLevel(clone(CLOUD), 3), settings: { voice: "piano", tempo: 96 } };   // no mix of its own
+  const get = deferred();
+  const { g, net, runSaves, panel } = cloudGame({ local, bootUser: "ann", answer: answers(() => get.promise) });
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(g.cloudSync, "loading", "the load's request is out");
+  // A tap on the grid starts the audio: initAudio makes the context and its buses, then applyMix meets the damaged
+  // gain and throws (a TypeError from the game's own realm, so it is told by name).
+  let threw = null; try { g.initAudio(); } catch (e) { threw = e; }
+  assert.equal(threw && threw.name, "TypeError", "the device's own gain can't be applied");
+  assert.ok(g.actx && g.voiceBus, "but the audio context and its buses exist now");
+  get.resolve(reply(200, row)); for (let i = 0; i < 8; i++) await tick();
+  assert.equal(g.cloudSync, "ready");
+  assert.equal(g.levelIdx, 3, "the loaded level is on screen");
+  assert.match(panel(), /— loaded from cloud/);
+  g.savePackageProgress(); await runSaves();   // a later package save keeps the loaded level
+  assert.equal(lvl(g.Store.get("progress")), 3, "stored");
+  assert.equal(lvl(JSON.parse(puts(net).at(-1).body)), 3, "and sent");
+});
+
 test("TUN-159: a legacy tool with more pitches than offsets loads into the bag and the store exactly; a damaged one is dropped", async () => {
   const legacy = { offs: [0, 2], midis: [60, 64, 67] };
   const { g, net, runSaves } = cloudGame();
