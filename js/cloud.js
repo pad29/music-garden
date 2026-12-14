@@ -219,8 +219,9 @@ function applyProgress(){   // re-apply the progress object to the running game
   // An explicitly empty voice is one older games could save (a song's voice with no option emptied the select): it is
   // the music box, as setVoice falls back, never this device's voice left playing (TUN-159).
   if(progress.settings){ if(typeof progress.settings.voice==="string") setVoice(progress.settings.voice); if(progress.settings.tempo) tempoEl.value=progress.settings.tempo;
-    if(progress.settings.mix) mix=Object.assign({voice:1,band:1,drums:1}, progress.settings.mix); applyMix();
-    syncMixSliders();   // a mixer left open shows the loaded gains, so moving one slider never saves the old two (TUN-159)
+    // A mixer left open shows the loaded gains, so moving one slider never saves the old two (TUN-159). Only when a
+    // saved mix is applied: otherwise the mix is this device's, and the mixer already shows it.
+    if(progress.settings.mix){ mix=Object.assign({voice:1,band:1,drums:1}, progress.settings.mix); syncMixSliders(); } applyMix();
     speakOn=progress.settings.speak!==false; renderSpeak(); }   // read-aloud ON by default (unless turned off)
   // A profile saved before the count-in has no click: that means the default, "off", as on a fresh page —
   // never the live mode a previous profile left behind (TUN-12). renderLevel's syncMeterUI shows it in #click.

@@ -443,8 +443,20 @@ and 50% released: the open sliders and labels show 29% and 50%, and moving only 
    itself, assert the GET recorded and `cloudSync` "loading" before opening the mixer).
 
 ## Owner's decisions (continued)
-8. *Review 7 is not clean: an eighth review, revert the round-6 mixer change, or wait?* — **open** (D14 in my
-   numbering; the coordinator's may differ). Options: (A) an eighth review, with 1 and 3 fixed here and 2 left to
+8. *Review 7 is not clean: an eighth review, revert the round-6 mixer change, or wait?* — **A: fix 1 and 3 here,
+   leave 2 to TUN-158, and an eighth review tonight** (D15): the owner, relayed by the coordinator, 2026-12-13,
+   about 9:00 PM PT. Options as asked: (A) an eighth review, with 1 and 3 fixed here and 2 left to
    TUN-158 (recommended); (B) without another review, revert the round-6 mixer refresh (the code returns to the
    `2e80b36` code round 6 reviewed), keep the fixture fix, file the open-mixer issue, and hand off; (C) leave the PR
    at `bf90d32` until decided — not to be merged as it is.
+
+### Round 7 fix (D15: A)
+1. **The regression:** `applyProgress` refreshes the mixer (`syncMixSliders`) only inside the branch that applies a
+   saved mix. A garden with no saved mix leaves the mixer alone; it already shows this device's mix.
+2. **An open Home map:** left to TUN-158, by the owner's decision.
+3. **The mixer test's timing:** the test now holds the load's own GET and asserts it is out (`cloudSync`
+   "loading") before opening the mixer, then releases it.
+**Tests:** GPT's missing test 1 — a device whose stored melody gain can't be converted loads a garden with no saved
+mix: the loaded level is on screen and the panel says "loaded from cloud" (it fails with the round-6 refresh
+put back); missing test 3 as above; missing test 2 is TUN-158's.
+Syntax OK; suite 1,625 pass, 0 fail, 5 skipped.

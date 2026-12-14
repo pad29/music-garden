@@ -445,12 +445,13 @@ test("TUN-159: a mixer left open while boot's load is out shows the loaded gains
   const slider = () => { const l = []; return { value: "100", addEventListener: (t, f) => { if (t === "input") l.push(f); }, fire() { l.forEach(f => f()); } }; };
   const els = { mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(),
     mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" } };
-  const { g, net, runSaves, releaseBoot } = cloudGame({ bootUser: "ann", holdBoot: true, elements: els,
-    answer: answers(() => reply(200, settingsMix({ voice: 0.29, band: 1, drums: 0.5 }))) });
-  await tick();
-  els.mixer.onclick();   // the mixer opens on the device's gains while the load is held
+  const get = deferred();   // the load's own request, held while it is out
+  const { g, net, runSaves } = cloudGame({ bootUser: "ann", elements: els, answer: answers(() => get.promise) });
+  for (let i = 0; i < 4; i++) await tick();
+  assert.deepEqual(methods(net), ["GET"], "the load's request is out"); assert.equal(g.cloudSync, "loading");
+  els.mixer.onclick();   // the mixer opens on the device's gains while the request is out
   assert.deepEqual([+els.mixVoice.value, +els.mixBand.value, +els.mixDrums.value], [100, 100, 100]);
-  releaseBoot(); for (let i = 0; i < 6; i++) await tick();
+  get.resolve(reply(200, settingsMix({ voice: 0.29, band: 1, drums: 0.5 }))); for (let i = 0; i < 6; i++) await tick();
   assert.equal(g.cloudSync, "ready");
   assert.deepEqual([+els.mixVoice.value, +els.mixDrums.value], [29, 50], "the open mixer shows the loaded gains");
   assert.deepEqual([els.mixVoiceV.textContent, els.mixDrumsV.textContent], ["29%", "50%"], "…and its labels say so");
@@ -461,6 +462,18 @@ test("TUN-159: a mixer left open while boot's load is out shows the loaded gains
   assert.deepEqual([stored.voice, stored.band, stored.drums], [0.29, 0.8, 0.5], "stored");
   const sent = JSON.parse(puts(net).at(-1).body).settings.mix;
   assert.deepEqual([sent.voice, sent.band, sent.drums], [0.29, 0.8, 0.5], "and sent");
+});
+
+test("TUN-159: a garden with no saved mix loads over a device whose own melody gain is damaged: the mixer is left alone", async () => {
+  // The device's stored mix holds a gain that can't be converted; boot copies it into the live mix. The mixer is closed
+  // and the audio has not started, so nothing has read it yet.
+  const local = { ...clone(LOCAL), settings: { mix: { voice: THROWS, band: 1, drums: 1 } } };
+  const row = { ...withLevel(clone(CLOUD), 3), settings: { voice: "piano", tempo: 96 } };   // no mix of its own
+  const { g, panel } = cloudGame({ local, bootUser: "ann", answer: answers(() => reply(200, row)) });
+  for (let i = 0; i < 8; i++) await tick();
+  assert.equal(g.cloudSync, "ready", "the load succeeds");
+  assert.equal(g.levelIdx, 3, "and the loaded level is on screen");
+  assert.match(panel(), /— loaded from cloud/);
 });
 
 test("TUN-159: a legacy tool with more pitches than offsets loads into the bag and the store exactly; a damaged one is dropped", async () => {
