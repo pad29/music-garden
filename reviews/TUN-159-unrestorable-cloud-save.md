@@ -394,6 +394,19 @@ refused), all killed.
    covered the mute; a test-only fix.
 
 ## Owner's decisions (continued)
-7. *Review 6 is not clean: a seventh review, stop here, or a design review?* — **open** (D12). Options: (A) a
+7. *Review 6 is not clean: a seventh review, stop here, or a design review?* — **A: fix both here, then a seventh
+   review** (D13): the owner, relayed by the coordinator, 2026-12-13, about 8:35 PM PT. I had proposed a separate
+   ticket for finding 1; the owner chose to fix it here. Options as asked (D13): Options: (A) a
    seventh review, fixing both (~25 min plus the round); (B) stop: hand off In Review on `2e80b36`, file finding 1
    as a Backlog ticket, and leave finding 2 for it or add a test-only commit (recommended); (C) a design review.
+
+### Round 6 fix (D13: A)
+1. **A mixer left open during a load:** `applyProgress` now refreshes the mixer's sliders and labels after
+   applying the saved mix (`syncMixSliders`), so an open mixer shows the loaded gains and moving one slider keeps
+   the other two. (I had proposed its own ticket; the owner chose to fix it here.)
+2. **The fixture's order:** Home's refused-row test now saves the device's starter and muted drums together
+   (`saveUserSettings`) and asserts both in `mg_progress` before taking the byte snapshot.
+**Tests:** GPT's missing test 1 — boot's load held, the mixer opened at 100% on every bus, a garden with 29%, 100%
+and 50% released: the open sliders and labels show 29% and 50%, and moving only the band slider to 80% gives
+29%, 80% and 50% live, stored and sent (it fails without the fix); missing test 2 as above. Syntax OK; suite
+1,624 pass, 0 fail, 5 skipped.

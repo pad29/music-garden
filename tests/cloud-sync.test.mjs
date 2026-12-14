@@ -441,6 +441,28 @@ test("TUN-159: a gain the sliders saved survives the mixer: load 29% melody, mov
   assert.deepEqual([sent.voice, sent.band, sent.drums], [0.29, 0.8, 0.5], "and in the cloud save");
 });
 
+test("TUN-159: a mixer left open while boot's load is out shows the loaded gains, and moving one slider keeps the other two", async () => {
+  const slider = () => { const l = []; return { value: "100", addEventListener: (t, f) => { if (t === "input") l.push(f); }, fire() { l.forEach(f => f()); } }; };
+  const els = { mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(),
+    mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" } };
+  const { g, net, runSaves, releaseBoot } = cloudGame({ bootUser: "ann", holdBoot: true, elements: els,
+    answer: answers(() => reply(200, settingsMix({ voice: 0.29, band: 1, drums: 0.5 }))) });
+  await tick();
+  els.mixer.onclick();   // the mixer opens on the device's gains while the load is held
+  assert.deepEqual([+els.mixVoice.value, +els.mixBand.value, +els.mixDrums.value], [100, 100, 100]);
+  releaseBoot(); for (let i = 0; i < 6; i++) await tick();
+  assert.equal(g.cloudSync, "ready");
+  assert.deepEqual([+els.mixVoice.value, +els.mixDrums.value], [29, 50], "the open mixer shows the loaded gains");
+  assert.deepEqual([els.mixVoiceV.textContent, els.mixDrumsV.textContent], ["29%", "50%"], "…and its labels say so");
+  els.mixBand.value = "80"; els.mixBand.fire();   // move only the band slider
+  await runSaves();
+  assert.deepEqual([g.mix.voice, g.mix.band, g.mix.drums], [0.29, 0.8, 0.5], "live");
+  const stored = g.Store.get("progress").settings.mix;
+  assert.deepEqual([stored.voice, stored.band, stored.drums], [0.29, 0.8, 0.5], "stored");
+  const sent = JSON.parse(puts(net).at(-1).body).settings.mix;
+  assert.deepEqual([sent.voice, sent.band, sent.drums], [0.29, 0.8, 0.5], "and sent");
+});
+
 test("TUN-159: a legacy tool with more pitches than offsets loads into the bag and the store exactly; a damaged one is dropped", async () => {
   const legacy = { offs: [0, 2], midis: [60, 64, 67] };
   const { g, net, runSaves } = cloudGame();

@@ -757,9 +757,12 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     const w = t.g.__window, realSet = w.setTimeout, saves = [];
     w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
     t.g.progress.packages.intro = { level: 1, maxLevel: 1, completed: false };
-    t.g.progress.companion = { type: "sprout" }; t.g.commitProgress();   // the device has a starter of its own
+    t.g.progress.companion = { type: "sprout" };   // the device has a starter of its own
     t.g.tempoEl.value = 123; t.g.instrEl.value = "marimba"; t.g.mix = { voice: 1, band: 1, drums: 0 };   // a distinctive device tempo, voice and mix (drums muted)
+    t.g.saveUserSettings();   // …saved together, so the bytes compared below hold the starter AND the mute
     assert.deepEqual([+t.g.tempoEl.value, t.g.instrEl.value], [123, "marimba"]);
+    const saved = JSON.parse(w.localStorage.getItem("mg_progress"));
+    assert.equal(saved.companion.type, "sprout"); assert.equal(saved.settings.mix.drums, 0, "the mute is in the device save");
     const stored = w.localStorage.getItem("mg_progress"), playing = JSON.stringify(t.g.progress), level = t.g.levelIdx;
     const controls = () => JSON.stringify([t.g.tempoEl.value, t.g.instrEl.value, t.g.mix, t.g.speakOn, t.g.clickMode]);
     const live = controls(), congrats = t.elements.congratsoverlay.style.display;
