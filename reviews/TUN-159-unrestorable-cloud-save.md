@@ -286,9 +286,11 @@ three more patches.
    2026-12-13, about 4:40 PM PT.
 2. *Round 2 found a High: continue, stop, or restart from a design review?* — **continue** (D8), and rounds up to
    the fourth became the coordinator's call, a fifth the owner's: the owner, relayed, 2026-12-13, about 4:48 PM PT.
-3. *Round 4 is not clean: a fifth round, or stop here?* — **open.**
-4. *The famous-tune tempo loan (round 2, finding 4): a separate Backlog ticket, or fixed here?* — **open**
-   (GPT accepted a separate ticket; the draft is in the session's artifacts).
+3. *Round 4 is not clean: a fifth round, or stop here?* — **A: round 5, with one rule each for the applied
+   settings and the companion** (D10 part 1): the owner at Review 2, relayed by the coordinator, 2026-12-13, about
+   7:18 PM PT.
+4. *The famous-tune tempo loan (round 2, finding 4): a separate Backlog ticket, or fixed here?* — **A: a separate
+   Backlog ticket** (D10 part 2), same time.
 5. *What a missing or null `settings` does to this device's settings (round 1, finding 6)* — TUN-129, open there.
 
 ### Option A, prepared (owner's D10 pending: built only if the answer is A)
