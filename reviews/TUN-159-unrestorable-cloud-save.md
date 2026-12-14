@@ -366,3 +366,34 @@ starter (Sprout) and drums muted, keep that starter, and for the starter rows th
 `companion.type` (rows `{type: ""}`, `{type: " "}`). The table adds a spaces and a tab name, and an empty voice as
 restorable. Mutation audit: 3 more (the empty voice skipped again, a blank name passing, an empty voice
 refused), all killed.
+
+## PR review round 6 (`gpt-6.2-astra`, `ask.sh`, on `2e80b36`) — changes requested
+<details><summary>GPT's review, verbatim</summary>
+
+1. **Medium — An open mixer can overwrite two restored gains when the player changes only one.** On a signed-in reload, open the mixer while the progress GET is pending. Suppose the device shows Melody and Drums at 100%, and the cloud row holds 29% and 50%. `applyProgress` updates `mix` and the audio buses, but the open sliders still show 100%. Moving only Band to 80% makes `onMixSlide` read all three sliders and PUT `{voice: 1, band: 0.8, drums: 1}`. This predates the round‑6 delta and is a remaining half-restore of a valid row. Refresh the open mixer’s sliders and labels when applying the saved mix. [js/boot.js:146](https://github.com/pad29/music-garden/blob/2e80b36/js/boot.js#L146) · [js/cloud.js:222](https://github.com/pad29/music-garden/blob/2e80b36/js/cloud.js#L222) · [js/save-share.js:288–293](https://github.com/pad29/music-garden/blob/2e80b36/js/save-share.js#L288-L293)
+
+2. **Low — The refusal test persists Sprout before it mutes the drums.** The byte-for-byte comparison therefore covers a save containing Sprout, but the saved bytes never contained the mute that the test was asked to preserve. The assertion after toggling read-aloud checks a fresh settings save made from the live controls. [tests/garden-card.test.mjs:759–764](https://github.com/pad29/music-garden/blob/2e80b36/tests/garden-card.test.mjs#L759-L764) · [js/persistence.js:30–32](https://github.com/pad29/music-garden/blob/2e80b36/js/persistence.js#L30-L32)
+
+**Both round‑5 runtime findings are closed.** An explicit empty voice reaches `setVoice`, selects `musicbox`, and the Home test checks `musicbox` in both storage and the later PUT. Empty and whitespace-only companion types return `companion.type` before storage or write enablement. I found no historical picker that wrote a newly refused name, no additional restore-time throw, and no runtime regression introduced by `2d99a08`. This was a read-only source and history review. I did not execute the PR, tests, or a live sign-in. [Voice reader](https://github.com/pad29/music-garden/blob/2e80b36/js/cloud.js#L221) · [Voice fallback](https://github.com/pad29/music-garden/blob/2e80b36/js/playback.js#L12-L14) · [Home voice test](https://github.com/pad29/music-garden/blob/2e80b36/tests/garden-card.test.mjs#L804-L820) · [Companion guard](https://github.com/pad29/music-garden/blob/2e80b36/js/cloud.js#L71) · [Failed-load return](https://github.com/pad29/music-garden/blob/2e80b36/js/cloud.js#L278-L281) · [Historical picker and writer](https://github.com/pad29/music-garden/blob/be32387/index.html#L1294-L1299)
+
+## Missing tests
+
+1. Hold the signed-in boot GET, open the mixer at 100% on all buses, then release a row with gains `{voice: 0.29, band: 1, drums: 0.5}`. Without closing the mixer, assert that the Melody and Drums sliders and labels show 29% and 50%. Move only Band to 80% and require `{voice: 0.29, band: 0.8, drums: 0.5}` in live state, storage, and the PUT. The existing test opens the mixer after the pull completes. [tests/cloud-sync.test.mjs:424–443](https://github.com/pad29/music-garden/blob/2e80b36/tests/cloud-sync.test.mjs#L424-L443)
+2. For each of `{type: ""}` and `{type: " "}`, persist Sprout and the muted drums together. Assert `companion.type === "sprout"` and `settings.mix.drums === 0` in `mg_progress` **before** capturing the bytes. Keep the existing diagnostic, unchanged-byte, live-state, full-panel-message, and GET-only assertions. [tests/garden-card.test.mjs:755–800](https://github.com/pad29/music-garden/blob/2e80b36/tests/garden-card.test.mjs#L755-L800)
+
+**Verdict: Changes requested on `2e80b36`.**
+
+</details>
+
+### My answers (round 6) — not built: a seventh review is the owner's decision
+1. **Medium, a mixer left open during a signed-in reload — real, proposed as its own ticket.** GPT says it predates
+   this PR and concerns a valid garden: not a field the restore can't use, but the same class as TUN-164 (a valid
+   load leaving the previous garden's state live). The fix is small (refresh an open mixer when the saved mix is
+   applied).
+2. **Low, the refusal test saves the starter before muting the drums — agreed.** The byte-for-byte check never
+   covered the mute; a test-only fix.
+
+## Owner's decisions (continued)
+7. *Review 6 is not clean: a seventh review, stop here, or a design review?* — **open** (D12). Options: (A) a
+   seventh review, fixing both (~25 min plus the round); (B) stop: hand off In Review on `2e80b36`, file finding 1
+   as a Backlog ticket, and leave finding 2 for it or add a test-only commit (recommended); (C) a design review.
