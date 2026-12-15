@@ -24,8 +24,21 @@ function resetFromUrl(){
 resetFromUrl();
 ensureInstruments();   // derive the unlocked-instrument set for saves that predate the gradual reveal
 if(progress.settings && progress.settings.voice) setVoice(progress.settings.voice);
-if(progress.settings && progress.settings.tempo) tempoEl.value=progress.settings.tempo;
-if(progress.settings && progress.settings.mix) mix=Object.assign(mix, progress.settings.mix);
+// This device's own tempo and mix (TUN-159, D18) — never a cloud garden's, which a load checks and refuses instead.
+// The dial takes the stored tempo as it always has (it rounds to its step and keeps to its range); one whose conversion
+// throws leaves it where it is. The stored tempo then becomes the number the dial plays, so a later upload sends what
+// the player hears: 96.5 plays, and is saved, as 97. The game's own controls only ever save that number.
+if(progress.settings && progress.settings.tempo){ try{ tempoEl.value=progress.settings.tempo; }catch(e){} }
+if(ownSetting("tempo") && progress.settings.tempo!==+tempoEl.value) progress.settings.tempo=+tempoEl.value;
+// Each gain the device saved that the mixer can use — a number from 0 to 2, kept exactly (0 is a mute) — is applied;
+// any other becomes the default 1, here and in the save, so neither the mixer nor the audio meets it. A stored mix that
+// isn't a record is dropped, and only the three gains are kept: the server takes nothing else.
+if(ownSetting("mix")){ const m=progress.settings.mix;
+  if(m && typeof m==="object" && !Array.isArray(m)){ const kept={};
+    for(const k of ["voice","band","drums"]) if(Object.prototype.hasOwnProperty.call(m,k)){ const v=m[k]; kept[k]= typeof v==="number" && v>=0 && v<=2 ? v : 1; }
+    progress.settings.mix=kept; mix=Object.assign(mix, kept); }
+  else delete progress.settings.mix; }
+function ownSetting(k){ const s=progress.settings; return !!s && typeof s==="object" && Object.prototype.hasOwnProperty.call(s,k); }
 clickMode=clickModeFrom(progress.settings);   // a stored unknown value is "off", as on a cloud pull (TUN-12)
 speakOn = !(progress.settings && progress.settings.speak===false); renderSpeak();   // read-aloud ON by default (unless turned off)
 loadQuestCatalog(BUILTIN_QUEST_CATALOG_JSON, "official");   // all-or-nothing: a bad definition publishes an EMPTY registry

@@ -288,9 +288,11 @@ function mixLabels(){ document.getElementById("mixVoiceV").textContent=mixVoice.
 function syncMixSliders(){ mixVoice.value=Math.round(mix.voice*100); mixBand.value=Math.round(mix.band*100);
   mixDrums.value=Math.round(mix.drums*100); mixLabels(); }
 document.getElementById("mixer").onclick=()=>{ syncMixSliders(); mixoverlay.style.display="flex"; };
-function onMixSlide(){ mix.voice=+mixVoice.value/100; mix.band=+mixBand.value/100; mix.drums=+mixDrums.value/100;
+// Only the moved slider's gain changes (TUN-159, D18): a saved gain between the sliders' whole percents (0.004, which
+// the slider shows as 0%) plays and is kept as it is until the player moves that slider, or presses Reset.
+function onMixSlide(k,s){ mix[k]=+s.value/100;
   initAudio(); applyMix(); mixLabels(); saveUserSettings(); }
-[mixVoice,mixBand,mixDrums].forEach(s=>s.addEventListener("input",onMixSlide));
+[["voice",mixVoice],["band",mixBand],["drums",mixDrums]].forEach(([k,s])=>s.addEventListener("input",()=>onMixSlide(k,s)));
 document.getElementById("mixReset").onclick=()=>{ mix={voice:1,band:1,drums:1}; syncMixSliders(); applyMix(); saveUserSettings(); };
 document.getElementById("mixClose").onclick=()=>mixoverlay.style.display="none";
 mixoverlay.onclick=e=>{ if(e.target===mixoverlay) mixoverlay.style.display="none"; };

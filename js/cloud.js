@@ -14,6 +14,10 @@ let _cloudRun=0;   // bumped by every sign-in and sign-out: a load or push begun
 // "ready". The game cannot tell a cloud switched off at the month's budget from a busy one (backend/README.md
 // § The cost switch), so both are "the cloud is resting".
 let cloudResting=false, _callSeq=0, _seenSeq=0;
+// The last progress save was held back for its tempo (cloudPush, D18): not an outage, so cloudResting is left alone.
+// Shown only while signed in; a copy that passes the check clears it, whatever then happens, and so does a new sign-in.
+let _tempoHeld=false;
+const TEMPO_HELD=" — your garden is kept on this device for now: its tempo can't go up to the cloud as it is. Move the Tempo slider, and the game tries again.";
 // Call at the START of a cloud call; call what it returns with true/false when the call ends. A result applies
 // only in the run it began in and only if no later-started call has already reported, so a slow old success
 // cannot hide a newer failure, nor an old failure a newer success. The panel is redrawn only while it shows the
@@ -35,8 +39,62 @@ const CLOUD_RESTING={
   list:"☁️ The cloud is resting just now — your cloud songs are safe there. Try again in a moment.",
   signUp:"🌱 The garden isn't taking new accounts just now. Keep playing as a guest — your garden is saved on this device — and try again another day.",
 };
-// What a load may apply: an object with a packages object. Anything else but an explicit null is a failed load.
-const loadableProgress=p=> !!p && typeof p==="object" && !Array.isArray(p) && !!p.packages && typeof p.packages==="object" && !Array.isArray(p.packages);
+// What a load may apply: an object with a packages object, whose fields the restore can use (TUN-159). Anything else
+// but an explicit null is a failed load — refused, never repaired, so the cloud copy stays exactly as it is.
+const loadableShape=p=> !!p && typeof p==="object" && !Array.isArray(p) && !!p.packages && typeof p.packages==="object" && !Array.isArray(p.packages);
+const loadableProgress=p=> loadableShape(p) && !restoreProblem(p);
+// The first field of a pulled garden the restore can't use, or "" (TUN-159). Old rows come back as they were stored,
+// and one of these would throw partway through applyProgress, or half-restore, after the row is stored. Null counts as
+// absent, as the readers treat it (a null settings, like a missing one, leaves this device's settings: TUN-129).
+// Not checked, because each restores: a missing or non-list instruments (ensureInstruments rebuilds it), a damaged
+// tool (loadScopeToolbox drops it), speak and click (an odd value falls back to its default: TUN-12), unknown keys and
+// ids, and a level past a package's end (setPlayScope clamps it, as for a local save).
+// No value is converted to a string here: an object whose conversion throws is refused before any lookup reads it.
+function restoreProblem(p){
+  const own=(o,k)=> Object.prototype.hasOwnProperty.call(o,k);
+  const rec=x=> !!x && typeof x==="object" && !Array.isArray(x);
+  const level=x=> Number.isInteger(x) && x>=0 && x<=200;   // the server's LEVEL_MAX (backend/src/validate.mjs)
+  const gainOk=x=> typeof x==="number" && x>=0 && x<=2;   // any number the server accepts: the mixer keeps it exactly (D18)
+  const tempoOk=x=>{ const t=typeof x==="string" && /^[0-9]{2,3}$/.test(x) ? +x : x; return Number.isInteger(t) && t>=40 && t<=180; };
+  // A catalog id is a string; one the catalog only inherits ("constructor", "__proto__") passes a lookup and has none
+  // of an entry's fields. An id the catalog doesn't know at all still falls back, as it always has.
+  const badId=(cat,k)=> k!=null && (typeof k!=="string" || (cat[k]!==undefined && !own(cat,k)));
+  // An own "__proto__" member can't be restored as plain data: refused before anything is copied from the row.
+  if(own(p,"__proto__")) return "__proto__";
+  for(const id of Object.keys(p.packages)){ const pp=p.packages[id]; if(pp==null) continue;
+    if(!rec(pp)) return "packages."+id;   // pkgProg would hand it out, and a save's fields would be lost
+    for(const k of ["level","maxLevel","done"]) if(pp[k]!=null && !level(pp[k])) return "packages."+id+"."+k;
+    if(pp.completed!=null && typeof pp.completed!=="boolean") return "packages."+id+".completed";
+    // A tool loadScopeToolbox keeps reaches pairSpan, which spreads its pitches into Math.max: never an unbounded list.
+    if(Array.isArray(pp.toolbox) && pp.toolbox.some(t=> isToolShape(t) && t.midis.length>128)) return "packages."+id+".toolbox"; }
+  if(badId(PACKAGES,p.current)) return "current";
+  // A companion that isn't a record still counts as chosen (boot skips the picker), and no friend ever appears.
+  if(p.companion!=null && !rec(p.companion)) return "companion";
+  // …and one with no name of its own ({}, {type:null}, a blank one) is the same: a starter chosen that never shows. The
+  // game only ever saved { type } with a name from COMPANIONS (pickCompanion); a retired name still loads.
+  if(rec(p.companion) && (typeof p.companion.type!=="string" || p.companion.type.trim()==="" || badId(COMPANIONS,p.companion.type))) return "companion.type";
+  // Lists of names: their readers look a name up (includes) or add one (push). An unknown name is kept as it is.
+  const names=x=> Array.isArray(x) && x.every(n=> typeof n==="string");
+  for(const k of ["metRegions","colors"]) if(p[k]!=null && !names(p[k])) return k;
+  // A list skips ensureInstruments' migration, so it must be one the picker can read: names, nothing else.
+  if(Array.isArray(p.instruments) && !names(p.instruments)) return "instruments";
+  // A settings that isn't a record would skip every check below and still be read (null, like none, is TUN-129's).
+  if(p.settings!=null && !rec(p.settings)) return "settings";
+  const s=rec(p.settings) ? p.settings : null;
+  // Each setting the restore applies as it is must be one the game's own controls could have saved (saveUserSettings);
+  // anything else would be misapplied, then saved over the cloud copy by the next settings save. Read-aloud and the
+  // click are not checked: an odd value already falls back to its default, as TUN-12 settled.
+  if(s){ // the voice select converts what it is given: a string, never an object (an unknown name is a retired voice)
+    if(s.voice!=null && typeof s.voice!=="string") return "settings.voice";
+    // The tempo is the slider's: a whole number of BPM from 40 to 180 (index.html's #tempo), or older saves' string of
+    // one. Anything else would play one tempo while the garden says another, or leave this device's playing.
+    if(s.tempo!=null && !tempoOk(s.tempo)) return "settings.tempo";
+    // The mixer: a record of gains, each a number from 0 to 2, as the server accepts it. A gain between the sliders'
+    // whole percents plays and is kept as it is: the mixer changes only the slider the player moves (onMixSlide, D18).
+    // A gain is copied over its default as it is (applyMix), so even a null one would silence its bus.
+    if(s.mix!=null && !rec(s.mix)) return "settings.mix";
+    if(rec(s.mix)) for(const k of ["voice","band","drums"]) if(own(s.mix,k) && !gainOk(s.mix[k])) return "settings.mix."+k; }
+  return ""; }
 // An account is a garden name and a passphrase, nothing else (TUN-93): no attributes, no validation data. The
 // library's signUp takes them by position: (username, password, attributes, validationData, callback).
 function cogSignUp(username,password){ return new Promise((res,rej)=>{
@@ -119,13 +177,27 @@ async function cloudPush(){ if(cloudSync!=="ready") return false;   // never ove
   // Another account in this one's place, or nobody — the token, or the offline answer, may still be this run's while
   // the cache names another: nothing is sent, no outage is reported, and this run may not write again.
   if(lostId(id) || !accountIs(acct.name,acct.sub)){ loseSync(); return false; }
+  // The copy that goes up, checked as it is serialised: a tempo that isn't the dial's whole number would be refused by
+  // every load (or, as a string or null, by the server), so nothing is sent (D18). The cloud is not resting: this tab
+  // keeps writing, and the panel says the tempo holds the garden on this device until the slider sets one. Checked
+  // before the offline answer, so a corrected tempo is never blamed for an outage.
+  const copy=cloudCopy(progress);
+  if(tempoHeld(copy)){ if(!_tempoHeld){ _tempoHeld=true; if(_authShowsSignedIn) renderAuth(); } return "held"; }
+  // It passes: the tempo holds nothing back any more, and the panel says so now, before any answer — a failed or
+  // stalled save is cloudResting's to say, as TUN-87 has it, never hidden behind the held line.
+  if(_tempoHeld){ _tempoHeld=false; if(_authShowsSignedIn) renderAuth(); }
   const t=id.token; if(!t){ done(false); return false; }   // signed in, but offline: the cloud is resting
   let ok=false;
-  try{ const r=await fetch(AUTH.apiUrl+"/progress",{method:"PUT",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},body:JSON.stringify(cloudCopy(progress))});
+  try{ const r=await fetch(AUTH.apiUrl+"/progress",{method:"PUT",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},body:JSON.stringify(copy)});
     ok=r.ok; }catch(e){}
   if(acct.run!==_cloudRun) return false;
   if(!accountIs(acct.name,acct.sub)){ loseSync(); return false; }   // whatever it did, it is not this account's to report now
   done(ok); return ok; }
+// A garden whose own tempo the cloud can't take back: present (null included) and not a whole number from 40 to 180, the
+// dial's. Every load refuses a fraction; the server refuses a string or null. Only a load of an old garden can put one
+// here now — boot aligns this device's own (boot.js) — and moving the Tempo slider replaces it (saveUserSettings).
+const tempoHeld=c=>{ const s=c && c.settings; if(!s || typeof s!=="object" || !Object.prototype.hasOwnProperty.call(s,"tempo")) return false;
+  return !(Number.isInteger(s.tempo) && s.tempo>=40 && s.tempo<=180); };
 let _pushT; function scheduleCloud(){ if(!cloudOn||cloudSync!=="ready") return; _pushSeq++; clearTimeout(_pushT); _pushT=setTimeout(()=>cloudPush(),900);
   if(_authSaysSaved && _authShowsSignedIn) renderAuth(); }   // newer progress is pending: "saved to cloud" no longer holds (TUN-87)
 // ---- Cloud songs (SAVE-SHARE.md P3): store/share creations in DynamoDB via the /songs API ----
@@ -163,8 +235,16 @@ async function cloudSongDelete(id){ const done=cloudCall(); const t=await freshT
     const gone=r.ok || await songGone(r); done(gone); return gone; }catch(e){ done(false); return false; } }
 function applyProgress(){   // re-apply the progress object to the running game
   ensureInstruments();   // cloud progress may predate the gradual reveal — derive/refresh the unlocked set
-  if(progress.settings){ if(progress.settings.voice) setVoice(progress.settings.voice); if(progress.settings.tempo) tempoEl.value=progress.settings.tempo;
-    if(progress.settings.mix) mix=Object.assign({voice:1,band:1,drums:1}, progress.settings.mix); applyMix();
+  // An explicitly empty voice is one older games could save (a song's voice with no option emptied the select): it is
+  // the music box, as setVoice falls back, never this device's voice left playing (TUN-159).
+  // The loaded garden's own tempo ends a famous tune's loan from before the load (TUN-164, folded in by D19): the next
+  // settings save then keeps the garden's tempo, never the borrowed one's owner's.
+  if(progress.settings){ if(typeof progress.settings.voice==="string") setVoice(progress.settings.voice); if(progress.settings.tempo){ tempoEl.value=progress.settings.tempo; tempoOnLoan=null; }
+    // A mixer left open shows the loaded gains, so moving one slider never saves the old two (TUN-159). Only when a
+    // saved mix is applied: otherwise the mix is this device's, and the mixer already shows it.
+    // …and the audio takes the loaded gains only then too: a garden with no mix of its own keeps this device's, already
+    // applied (re-applying it could only meet a gain this device can't use, after the cloud garden is stored).
+    if(progress.settings.mix){ mix=Object.assign({voice:1,band:1,drums:1}, progress.settings.mix); syncMixSliders(); applyMix(); }
     speakOn=progress.settings.speak!==false; renderSpeak(); }   // read-aloud ON by default (unless turned off)
   // A profile saved before the count-in has no click: that means the default, "off", as on a fresh page —
   // never the live mode a previous profile left behind (TUN-12). renderLevel's syncMeterUI shows it in #click.
@@ -196,7 +276,7 @@ async function onSignedIn(uploadLocal,onlyFor,onlySub,opts={}){
 async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedIn:false, saved:false };
   // A new run, before anything is checked: whatever this tab synced before stops here — its queued save dropped,
   // its right to write gone — so a sign-in that turns out not to work never leaves an older writer behind.
-  const run=++_cloudRun; cloudSync="off"; cloudOn=false; _syncUser=_syncSub=null; cloudResting=false; clearTimeout(_pushT);
+  const run=++_cloudRun; cloudSync="off"; cloudOn=false; _syncUser=_syncSub=null; cloudResting=false; _tempoHeld=false; clearTimeout(_pushT);
   const mayDraw=()=> !_authForm || _authForm===opts.form;
   // Not signed in: a sign-in form that asked stays as it is, its words in it, to say so and try again.
   const notIn=()=>{ if(_authShowsSignedIn && mayDraw()) renderAuth(); return NO; };
@@ -221,7 +301,9 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
     // or read aloud, and this run may not write (TUN-128) — all decided before TUN-112's block below.
     if(pull.lost || !owns()){ loseSync(); return NO; }
     const cloud=pull.ok ? pull.progress : undefined;
-    if(cloud!==null && !loadableProgress(cloud)){ cloudSync="unreachable"; return finish(undefined,{ signedIn:true, saved:false }); }   // only an explicit null means "nothing saved yet"
+    if(cloud!==null && !loadableProgress(cloud)){ cloudSync="unreachable";   // only an explicit null means "nothing saved yet"
+      if(pull.ok) console.warn("Tune Garden: the cloud garden can't be restored, so it is left as it is", loadableShape(cloud) ? restoreProblem(cloud) : "its shape");
+      return finish(undefined,{ signedIn:true, saved:false }); }
     cloudSync="ready";
     // the loaded level is where play resumes: its render reads the story, once, and waits for an instrument card that
     // is up (TUN-112: a further enterPlay() read it a second time, under the first, and over the card). Not while the
@@ -237,8 +319,8 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
   if(!owns()){ loseSync(); return NO; }
   // "saved to cloud" only for the newest progress save: once a newer one is queued or begun, this success no longer says
   // the current progress is in the cloud. A failure needs no word here: cloudResting already says so, calmly.
-  const saved=ok && _pushSeq===push;
-  return finish(saved ? "saved to cloud" : undefined,{ signedIn:true, saved }); }
+  const saved=ok===true && _pushSeq===push;
+  return finish(saved ? "saved to cloud" : undefined, ok==="held" ? { signedIn:true, saved:false, held:true } : { signedIn:true, saved }); }
 const authbox=document.getElementById("authbox");
 function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authShowsSignedIn=false; _authSaysSaved=false; _authForm=null;
   if(!cognitoReady()){ const d=document.createElement("div"); d.className="hint";
@@ -249,7 +331,7 @@ function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authSho
   if(cloudOn){ _authShowsSignedIn=true; _authSaysSaved=status==="saved to cloud"; const row=document.createElement("div"); row.className="authrow";
     row.appendChild(document.createTextNode("☁️ Signed in as ")); const b=document.createElement("b"); b.textContent=gardenDisplayName(_syncUser);
     row.appendChild(b); row.appendChild(document.createTextNode(
-      cloudSync==="ready" ? (cloudResting ? CLOUD_RESTING.save : " — progress syncs across your devices.")
+      cloudSync==="ready" ? (_tempoHeld ? TEMPO_HELD : cloudResting ? CLOUD_RESTING.save : " — progress syncs across your devices.")
       : cloudSync==="unreachable" ? CLOUD_RESTING.load
       : " — loading your progress…"));
     if(status){ const s=document.createElement("span"); s.className="hint"; s.textContent=" — "+status; row.appendChild(s); }
