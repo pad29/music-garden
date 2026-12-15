@@ -14,6 +14,10 @@ let _cloudRun=0;   // bumped by every sign-in and sign-out: a load or push begun
 // "ready". The game cannot tell a cloud switched off at the month's budget from a busy one (backend/README.md
 // § The cost switch), so both are "the cloud is resting".
 let cloudResting=false, _callSeq=0, _seenSeq=0;
+// The last progress save was held back for its tempo (cloudPush, D18): not an outage, so cloudResting is left alone.
+// Shown only while signed in; a save that goes up clears it, and so does every new sign-in (signedInRun).
+let _tempoHeld=false;
+const TEMPO_HELD=" — your garden is kept on this device for now: its tempo can't go up to the cloud as it is. Move the Tempo slider, and the game tries again.";
 // Call at the START of a cloud call; call what it returns with true/false when the call ends. A result applies
 // only in the run it began in and only if no later-started call has already reported, so a slow old success
 // cannot hide a newer failure, nor an old failure a newer success. The panel is redrawn only while it shows the
@@ -50,7 +54,7 @@ function restoreProblem(p){
   const own=(o,k)=> Object.prototype.hasOwnProperty.call(o,k);
   const rec=x=> !!x && typeof x==="object" && !Array.isArray(x);
   const level=x=> Number.isInteger(x) && x>=0 && x<=200;   // the server's LEVEL_MAX (backend/src/validate.mjs)
-  const gainOk=x=> typeof x==="number" && x>=0 && x<=2 && Math.round(x*100)/100===x;   // n/100, as the sliders save it
+  const gainOk=x=> typeof x==="number" && x>=0 && x<=2;   // any number the server accepts: the mixer keeps it exactly (D18)
   const tempoOk=x=>{ const t=typeof x==="string" && /^[0-9]{2,3}$/.test(x) ? +x : x; return Number.isInteger(t) && t>=40 && t<=180; };
   // A catalog id is a string; one the catalog only inherits ("constructor", "__proto__") passes a lookup and has none
   // of an entry's fields. An id the catalog doesn't know at all still falls back, as it always has.
@@ -85,8 +89,9 @@ function restoreProblem(p){
     // The tempo is the slider's: a whole number of BPM from 40 to 180 (index.html's #tempo), or older saves' string of
     // one. Anything else would play one tempo while the garden says another, or leave this device's playing.
     if(s.tempo!=null && !tempoOk(s.tempo)) return "settings.tempo";
-    // The mixer: a record of gains, each the sliders' whole percent from 0 to 200% (onMixSlide's value/100). A gain is
-    // copied over its default as it is (applyMix), so even a null one would silence its bus.
+    // The mixer: a record of gains, each a number from 0 to 2, as the server accepts it. A gain between the sliders'
+    // whole percents plays and is kept as it is: the mixer changes only the slider the player moves (onMixSlide, D18).
+    // A gain is copied over its default as it is (applyMix), so even a null one would silence its bus.
     if(s.mix!=null && !rec(s.mix)) return "settings.mix";
     if(rec(s.mix)) for(const k of ["voice","band","drums"]) if(own(s.mix,k) && !gainOk(s.mix[k])) return "settings.mix."+k; }
   return ""; }
@@ -173,12 +178,23 @@ async function cloudPush(){ if(cloudSync!=="ready") return false;   // never ove
   // the cache names another: nothing is sent, no outage is reported, and this run may not write again.
   if(lostId(id) || !accountIs(acct.name,acct.sub)){ loseSync(); return false; }
   const t=id.token; if(!t){ done(false); return false; }   // signed in, but offline: the cloud is resting
+  // The copy that goes up, checked as it is serialised: a tempo that isn't the dial's whole number would be refused by
+  // every load (or, as a string or null, by the server), so nothing is sent (D18). The cloud is not resting: this tab
+  // keeps writing, and the panel says the tempo holds the garden on this device until the slider sets one.
+  const copy=cloudCopy(progress);
+  if(tempoHeld(copy)){ if(!_tempoHeld){ _tempoHeld=true; if(_authShowsSignedIn) renderAuth(); } return "held"; }
   let ok=false;
-  try{ const r=await fetch(AUTH.apiUrl+"/progress",{method:"PUT",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},body:JSON.stringify(cloudCopy(progress))});
+  try{ const r=await fetch(AUTH.apiUrl+"/progress",{method:"PUT",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},body:JSON.stringify(copy)});
     ok=r.ok; }catch(e){}
   if(acct.run!==_cloudRun) return false;
   if(!accountIs(acct.name,acct.sub)){ loseSync(); return false; }   // whatever it did, it is not this account's to report now
+  if(ok && _tempoHeld){ _tempoHeld=false; if(_authShowsSignedIn) renderAuth(); }   // a save went up: nothing is held now
   done(ok); return ok; }
+// A garden whose own tempo the cloud can't take back: present (null included) and not a whole number from 40 to 180, the
+// dial's. Every load refuses a fraction; the server refuses a string or null. Only a load of an old garden can put one
+// here now — boot aligns this device's own (boot.js) — and moving the Tempo slider replaces it (saveUserSettings).
+const tempoHeld=c=>{ const s=c && c.settings; if(!s || typeof s!=="object" || !Object.prototype.hasOwnProperty.call(s,"tempo")) return false;
+  return !(Number.isInteger(s.tempo) && s.tempo>=40 && s.tempo<=180); };
 let _pushT; function scheduleCloud(){ if(!cloudOn||cloudSync!=="ready") return; _pushSeq++; clearTimeout(_pushT); _pushT=setTimeout(()=>cloudPush(),900);
   if(_authSaysSaved && _authShowsSignedIn) renderAuth(); }   // newer progress is pending: "saved to cloud" no longer holds (TUN-87)
 // ---- Cloud songs (SAVE-SHARE.md P3): store/share creations in DynamoDB via the /songs API ----
@@ -255,7 +271,7 @@ async function onSignedIn(uploadLocal,onlyFor,onlySub,opts={}){
 async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedIn:false, saved:false };
   // A new run, before anything is checked: whatever this tab synced before stops here — its queued save dropped,
   // its right to write gone — so a sign-in that turns out not to work never leaves an older writer behind.
-  const run=++_cloudRun; cloudSync="off"; cloudOn=false; _syncUser=_syncSub=null; cloudResting=false; clearTimeout(_pushT);
+  const run=++_cloudRun; cloudSync="off"; cloudOn=false; _syncUser=_syncSub=null; cloudResting=false; _tempoHeld=false; clearTimeout(_pushT);
   const mayDraw=()=> !_authForm || _authForm===opts.form;
   // Not signed in: a sign-in form that asked stays as it is, its words in it, to say so and try again.
   const notIn=()=>{ if(_authShowsSignedIn && mayDraw()) renderAuth(); return NO; };
@@ -298,8 +314,8 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
   if(!owns()){ loseSync(); return NO; }
   // "saved to cloud" only for the newest progress save: once a newer one is queued or begun, this success no longer says
   // the current progress is in the cloud. A failure needs no word here: cloudResting already says so, calmly.
-  const saved=ok && _pushSeq===push;
-  return finish(saved ? "saved to cloud" : undefined,{ signedIn:true, saved }); }
+  const saved=ok===true && _pushSeq===push;
+  return finish(saved ? "saved to cloud" : undefined, ok==="held" ? { signedIn:true, saved:false, held:true } : { signedIn:true, saved }); }
 const authbox=document.getElementById("authbox");
 function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authShowsSignedIn=false; _authSaysSaved=false; _authForm=null;
   if(!cognitoReady()){ const d=document.createElement("div"); d.className="hint";
@@ -310,7 +326,7 @@ function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authSho
   if(cloudOn){ _authShowsSignedIn=true; _authSaysSaved=status==="saved to cloud"; const row=document.createElement("div"); row.className="authrow";
     row.appendChild(document.createTextNode("☁️ Signed in as ")); const b=document.createElement("b"); b.textContent=gardenDisplayName(_syncUser);
     row.appendChild(b); row.appendChild(document.createTextNode(
-      cloudSync==="ready" ? (cloudResting ? CLOUD_RESTING.save : " — progress syncs across your devices.")
+      cloudSync==="ready" ? (_tempoHeld ? TEMPO_HELD : cloudResting ? CLOUD_RESTING.save : " — progress syncs across your devices.")
       : cloudSync==="unreachable" ? CLOUD_RESTING.load
       : " — loading your progress…"));
     if(status){ const s=document.createElement("span"); s.className="hint"; s.textContent=" — "+status; row.appendChild(s); }

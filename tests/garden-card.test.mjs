@@ -744,7 +744,7 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     "a settings that is a list": { ...base, settings: [{ tempo: 96, voice: "piano", speak: false }] },
     "a mix that is false": { ...base, settings: { voice: "piano", tempo: 96, mix: false } },
     "a mix that is a list": { ...base, settings: { voice: "piano", tempo: 96, mix: [] } },
-    "a melody gain the sliders can't show": { ...base, settings: { voice: "piano", tempo: 96, mix: { voice: 0.004, band: 1, drums: 1 } } },
+    "a melody gain whose conversion throws": { ...base, settings: { voice: "piano", tempo: 96, mix: { voice: THROWS, band: 1, drums: 1 } } },   // 0.004 loads since D18
     "a companion whose type is empty": { ...base, companion: { type: "" } },
     "a companion whose type is only spaces": { ...base, companion: { type: " " } },
     "a tool with more than 128 pitches": { ...base, packages: { intro: { level: 3, toolbox: [{ offs: [0, 1], midis: Array(129).fill(60) }] } } },
@@ -1311,4 +1311,28 @@ test("TUN-128 round 4 (2): Home's form whose load lookup saw nobody, or another 
     assert.match(byClass(t.authbox, "authmsg").textContent, SOMETHING, `${what}: it says to try again`);
     assert.equal(button(t.authbox, "Sign in").disabled, false, `${what}: Sign in usable`);
   }
+});
+
+// D18 (GPT's design follow-up, finding 3): an upload held back for its tempo reaches the card, which is modal: the
+// panel and the slider are behind it, and Try again would send the same garden.
+test("D18: a sign-up whose garden's tempo can't go up says so on the card — Done has the focus, no Try again — and moving the Tempo slider sends it", async () => {
+  const t = cardGame({ signUp: async u => ({ userSub: "sub-" + u }) });
+  t.g.onSignedIn = t.realOnSignedIn;
+  const doc = t.g.__window.document, make = doc.createElement; let focused = null;
+  Object.defineProperty(doc, "createElement", { value: tag => { const e = make(tag); e.focus = () => { focused = e; }; return e; }, configurable: true });
+  t.g.progress.settings.tempo = 96.5;   // a state only an old cloud garden's load can leave now: boot aligns this device's own
+  openCard(t); keep(t); await go(t);
+  assert.deepEqual(t.session.requests.filter(r => r.method === "PUT"), [], "nothing sent");
+  assert.equal(said(t), "Your account is made, but your whole garden is kept only on this device for now: its tempo can't go up to the cloud as it is. Press Done, then move the Tempo slider, and the game will try again.");
+  assert.equal(button(t.gardencard, "Try again"), undefined, "no Try again: it would send the same garden");
+  assert.equal(button(t.gardencard, "Go to my garden"), undefined);
+  const done = button(t.gardencard, "Done"); assert.ok(done); assert.equal(focused, done, "Done has the focus");
+  done.onclick();
+  assert.match(t.authbox.textContent, /its tempo can't go up to the cloud as it is\. Move the Tempo slider/, "the panel says it too");
+  assert.equal(t.g.cloudSync, "ready"); assert.equal(t.g.cloudResting, false, "not an outage");
+  t.g.tempoEl.value = 97; t.g.tempoEl.onchange();
+  await new Promise(r => setTimeout(r, 1000));   // the cloud save's 900 ms debounce
+  const sent = t.session.requests.filter(r => r.method === "PUT");
+  assert.equal(sent.length, 1); assert.equal(JSON.parse(sent[0].body).settings.tempo, 97);
+  assert.doesNotMatch(t.authbox.textContent, /tempo can't go up/, "the held line clears once a save goes up");
 });

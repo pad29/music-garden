@@ -749,3 +749,53 @@ sound with changes
    moving the Tempo slider lets the game try again; Done gets the focus, and there is no Try again for this result
    (it would send the same body). Writes stay on, `cloudResting` is unchanged, and the panel's held line clears after
    a successful progress PUT or an account change.
+
+## Built (D18: (a), with the design follow-up's three changes)
+- **Gains** (`js/cloud.js` `restoreProblem`): `gainOk` is any number from 0 to 2, as `checkProgress` takes it — a
+  0.004 or 0.295 gain loads and is kept exactly. Round 4's whole-percent refusal is gone.
+- **Mixer** (`js/save-share.js`): each slider has its own handler and changes only its own gain (`onMixSlide(k,s)`);
+  an untouched 0.004 stays 0.004; Reset still sets all three to 1. No `<1%` label (18.4).
+- **Start-up, this device's own save only** (`js/boot.js`): the dial takes the stored tempo as before (the same
+  truthy test, now inside a `try`), and the stored tempo then becomes the dial's number whenever they differ (96.5 →
+  97, `"96"` → 96, 300 → 180, a stored 0 or an object → the dial's own 108). Each stored gain that is a number from 0
+  to 2 is kept exactly; any other becomes 1, live and in the save; only the three gains are kept, and a mix that
+  isn't a record is dropped. Never on the cloud-load path, where an unusable gain or a fractional tempo is still a
+  failed load.
+- **The outgoing block** (`js/cloud.js` `cloudPush`, `tempoHeld`): after the account and readiness checks, on the copy
+  it serialises, an own `settings.tempo` that isn't a whole number from 40 to 180 (null and strings included) sends
+  nothing and returns `"held"`. Not an outage: `cloudResting` is unchanged and writes stay on. The signed-in panel
+  says "your garden is kept on this device for now: its tempo can't go up to the cloud as it is. Move the Tempo
+  slider, and the game tries again."; a save that goes up, or a new sign-in, clears it.
+- **The sign-up card** (`js/garden-card.js`): a held upload says "Your account is made, but your whole garden is kept
+  only on this device for now: its tempo can't go up to the cloud as it is. Press Done, then move the Tempo slider,
+  and the game will try again."; Done has the focus; no Try again (it would send the same garden).
+- **Docs:** `backend/README.md` — the false "the game never saves one" is corrected, the accepted cost (18.3) and
+  the held upload are described (documentation only: no backend change or deploy); `DESIGN.md`'s mixer entry and
+  `tests/README.md`'s cloud-sync paragraph.
+
+**Tests** (GPT's five missing tests, as the follow-up revised test 3), every upload through the real
+`checkProgress` and its stored text loaded on a fresh device: (1) a device 0.004 through a settings save, and a
+loaded garden's 0.004/0.295 through a package save; (2) the held load, the open mixer, 0.004/0.295 loaded, only Band
+moved — live, audio buses, storage and PUT; Melody moved; Reset; (3) six stored tempos before boot, through sign-up
+and an explicit-null load; an artificial post-boot 96.5 held on both direct uploads, a later package save held too,
+then the slider sends it; the real legacy `"96"` and `null` cloud rows held until a settings save; an account change
+clears the held line; (4) a damaged device gain with Band 0 and Drums 0.295 — the mixer, a grid note during the held
+load, the visible title from `Level 2/` to `Level 4/`, the loaded stage's opening (`openingDue` called directly on a
+running clock) and a later note; settings and package-only uploads; non-record stored mixes dropped; the same damaged
+gain in a cloud row refused before storage; (5) all 201 slider gains, 40 and 180, legacy `"96"`, and the fractional
+level still refused. `garden-card.test.mjs`: the held card. Two rows changed: the refused 0.004/0.295 rows became a
+restorable row; the Home-form row "a melody gain the sliders can't show" became a gain whose conversion throws.
+The old round-8 test that required `initAudio` to throw on the damaged gain is replaced by (4).
+**Mutation audit (mine):** 11 mutations of the fixes, every one killed by a D18 test (two survived a first pass —
+dropping a non-record mix, and resets of the held line on sign-out that made no visible difference; the first got
+its test, the second was removed in favour of the sign-in reset, which a test now pins).
+**Browser check (AO's browser, a throwaway copy of this worktree's files in the temp directory — `js/boot.js`,
+`js/cloud.js`, `js/save-share.js` byte-compared as served — plus a page that seeded and a page that read
+`mg_progress`):** a device save with tempo 96.5 and mix `{voice: 0.004, band: {"toString":0}, drums: 0.295}` →
+the game started with no page errors, the Tempo slider at 97, Level 2 on screen, and boot's own save stored
+`tempo=97, mix={"voice":0.004,"band":1,"drums":0.295}`. **Not checked in a browser:** any click in the page — a
+grid tap (the audio start) and the mixer's sliders — because each click waited for a person's approval in
+Orchestrator and none came within 90 seconds; Web Audio's real gains; the held panel line and sign-up card (no
+account in a worker's browser, and no backend reachable from it); `file://` (not touched by this change). These go
+on the owner's playtest list.
+Suite on the build: syntax OK; 1,635 pass, 0 fail, 5 skipped.

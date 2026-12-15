@@ -118,7 +118,11 @@ whose fields the restore can't use, which also leaves the device's save byte for
 holds the odd rows that must still load, so the check can't lock a player out. Each refusal names its exact
 field, and leaves the live controls as they were. A refused row is also driven through boot's own resume and
 the landing's sign-in (no story read, no `PUT`), and `garden-card.test.mjs` drives the refused rows through
-Home's real form. A failed load must
+Home's real form. Since D18 its uploads go through the real `checkProgress` (`backend/src/validate.mjs`), and
+the stored text loads on a second device: a 0.004 gain survives settings and package saves and the mixer
+(each slider moves only its own gain); start-up aligns this device's stored tempo with the dial and repairs
+an unusable gain; and a tempo the cloud can't take back holds the upload (panel, sign-up card) until the
+slider sets one. A failed load must
 send no `PUT` — not at sign-in, not on a later save, not from `cloudPush` — and the sign-in panel must say
 the cloud couldn't be reached. Users can switch and their tokens can be held back, so a load or push that
 returns after sign-out or another player's sign-in is shown to do nothing. `scheduleCloud`'s 900 ms timer is caught and run by hand, and the panel's text is read through
