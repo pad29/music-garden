@@ -890,3 +890,63 @@ game code). Suite on the merged head: syntax OK; 1,639 pass, 0 fail, 5 skipped.
 **Model change:** review 10 ran on `gpt-6.2-astra`; from build round 2 (review 11) every GPT job runs on
 `gpt-6.3-astra`, the model `CLAUDE.md` names since #244 — on the owner's instruction (D19: "have #239 take in main so
 the remaining reviews run on 6.3").
+
+## PR review round 11 — D18 build round 2 of 3 (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `7eeb9fd`) — changes requested (High)
+<details><summary>GPT's review, verbatim</summary>
+
+## Changes required
+
+1. **High — A Jukebox tune can still overwrite the loaded garden’s tempo.** Start with a famous-reward loan from 108, load a garden at 96, play *Taps* from the Jukebox, then toggle read-aloud. The load clears the loan. The Jukebox sets the dial to 40 through `applySong()` without establishing a new loan. `playerTempo()` consequently saves 40 locally and to the cloud. The Jukebox defect predates D19, but clearing the existing loan exposes this path to it. This violates TUN-164’s explicit constraint. [Cloud restore](https://github.com/pad29/music-garden/blob/7eeb9fd/js/cloud.js#L239-L241) · [Jukebox playback](https://github.com/pad29/music-garden/blob/7eeb9fd/js/save-share.js#L205-L235) · [Song tempo assignment](https://github.com/pad29/music-garden/blob/7eeb9fd/js/save-share.js#L85-L87) · [Saved tempo](https://github.com/pad29/music-garden/blob/7eeb9fd/js/playback.js#L8-L9)
+
+2. **Medium — Undo and redo can restore a borrowed tempo without its protection.** Load 96, earn the Taps reveal, set Tempo manually to 120, undo the reveal, redo it, then toggle read-aloud. The manual edit ended the loan. Redo restores 40 without reinstating it, so the settings save records 40. This is a pre-existing violation of the constraint the current review explicitly asks to check. Ordinary undo/redo without the intervening manual change is safe. [Snapshot and restore](https://github.com/pad29/music-garden/blob/7eeb9fd/js/doc-model.js#L205-L218) · [Redo](https://github.com/pad29/music-garden/blob/7eeb9fd/js/doc-model.js#L237-L242) · [Manual tempo](https://github.com/pad29/music-garden/blob/7eeb9fd/js/playback.js#L409)
+
+3. **Medium — Home can still blame a corrected tempo.** After a legacy `"96"` upload is held, change Tempo to 97 and open Home before the debounce fires. The flag clears when the PUT starts, but the existing panel waits for the response before redrawing. A stalled request leaves the obsolete instruction visible indefinitely. Worse, an offline token refresh returns before clearing the flag, so even a completed failed retry hides the outage behind the held line. [Token failure and PUT](https://github.com/pad29/music-garden/blob/7eeb9fd/js/cloud.js#L174-L194) · [Panel precedence](https://github.com/pad29/music-garden/blob/7eeb9fd/js/cloud.js#L330-L335) · [Documented behavior](https://github.com/pad29/music-garden/blob/7eeb9fd/backend/README.md#L517-L525)
+
+4. **Low — The opening test still overstates what it proves.** It records arguments before calling `playPhrase()`. Removing the actual note-booking loop leaves its three-note assertion passing. The timer double also retains callbacks after cancellation, and the subsequent grid click has no note assertion. [Changed test](https://github.com/pad29/music-garden/blob/7eeb9fd/tests/cloud-sync.test.mjs#L506-L531) · [Actual booking](https://github.com/pad29/music-garden/blob/7eeb9fd/js/goal-helpers.js#L84-L85) · [Existing recording pattern](https://github.com/pad29/music-garden/blob/7eeb9fd/tests/opening-melody.test.mjs#L112)
+
+5. **Low — The delayed-token test can accept a stale outgoing snapshot.** It mutates `progress.settings.tempo` in place. Moving the shallow `cloudCopy(progress)` before the token await would still pass because both copies share `settings`. A real settings save replaces that object. The test therefore misses the precise ordering regression it claims to catch. [Test](https://github.com/pad29/music-garden/blob/7eeb9fd/tests/cloud-sync.test.mjs#L753-L762) · [Shallow copy](https://github.com/pad29/music-garden/blob/7eeb9fd/js/cloud.js#L169) · [Settings replacement](https://github.com/pad29/music-garden/blob/7eeb9fd/js/persistence.js#L30-L32)
+
+## Missing tests
+
+1. Exercise the 108-to-96 loan through **Home’s actual sign-in form**, including a reveal already playing. The new test calls `onSignedIn()` directly. Verify the Band and read-aloud saves, then separately verify Jukebox Taps cannot overwrite 96.
+2. After loading 96, reveal Taps, choose 120 manually, undo and redo, then toggle read-aloud. Require playback at 40 and the saved preference at 120. Repeat with a player-selected groove. Check that absent-tempo and refused loads preserve the existing loan.
+3. After correcting a held tempo, inspect the already-visible panel while the PUT remains pending. Separately fail token refresh with the account still cached. Require the appropriate status and eventual recovery.
+4. Capture cancellable opening timers and record `voice()` calls. Require three correctly timed echo notes and the subsequent grid note.
+5. Replace the entire settings object during the token wait, in both directions. Inspect the first attempted upload before draining any newly queued save.
+6. Verify `{}` and the throwing object on a native range input. The revised harness matches the [HTML range sanitization rule](https://html.spec.whatwg.org/multipage/input.html#range-state-(type=range)) for these cases, but the added test exercises only the double.
+
+**Round 10 disposition.** Findings 1 and 2 are closed for their exact reported scenarios. Finding 3 is partially closed. Findings 4 and 5 are closed. Missing tests 2 and 4 are satisfied, 1, 3 and 5 are partial, and 6 lacks native verification. I found no existing test weakened by the range change, no additional regression on refused or absent-tempo loads, and no new exploitable disclosure.
+
+Read-only source review. No files changed or PR code executed. The suite result remains the author’s 1,639 passed, 0 failed, 5 skipped.
+
+**Changes requested on `7eeb9fd`**
+
+</details>
+
+### My answers (round 11) — not built: a High stops the build rounds for the owner
+1. **High, a Jukebox tune can overwrite the loaded garden's tempo — real, and older than this PR.** `applySong` sets
+   the dial from a Jukebox tune (`FAMOUS_TEMPO`) without a loan, so on `main` today, for any player with no loan
+   (the usual case), playing *Taps* from the Jukebox and then toggling read-aloud saves 40 as their tempo — no cloud
+   load needed. The TUN-164 rule only removes a stale loan that masked it in this one scenario. The fix belongs to
+   who owns the tempo (a tune's loan versus the player's choice) across the Jukebox and song loads: outside
+   TUN-159's subject and TUN-164's stated *Done looks like* (a cloud load), but inside TUN-164's constraint.
+2. **Medium, undo/redo can restore a borrowed tempo without its loan — real, older than this PR** (a manual tempo
+   between the reveal's undo and redo). Same family as 1.
+3. **Medium, Home can still show the held line for a corrected tempo — agreed; partly mine.** The panel is not
+   redrawn when the flag clears at send time, only after the answer; and an offline token returns before the check,
+   so the held line hides the outage. Fix: run the check before the offline return, and clear the flag and redraw
+   the moment a checked copy passes.
+4. **Low, the opening test records arguments before booking — agreed;** test-only (record `voice()` calls; cancellable
+   timers; assert the later grid note).
+5. **Low, the token-wait test mutates `settings` in place — agreed;** test-only (replace the settings object).
+Missing tests 1–6 — agreed (1 and 2 depend on the answer to D20).
+
+## Owner's decisions (continued)
+13. *D20, open — build round 2 (review 11) found a High: a Jukebox tune's tempo is saved as the player's (older than
+    this PR; three rounds running have now found a High: 9, 10, 11).* Options: **(A)** fix 3–5 here, file 1–2 as one
+    Backlog ticket (a famous tune's tempo saved as the player's: Jukebox, song loads, undo/redo), and run round 3, the
+    last, quoting 1–2 as filed — GPT may still rate 1 a High, which would stop at the owner again (recommended: 1–2
+    happen on `main` without any cloud load, and this PR's own findings are small); **(B)** stop and restart from a
+    design review of who owns the tempo (a tune's loan versus the player's choice) across famous reveals, the Jukebox,
+    song loads, undo/redo and cloud loads — the 2026-11-27 rule for rounds that keep finding a High; this PR waits;
+    **(C)** fix 1–5 all here and run round 3.
