@@ -1142,6 +1142,17 @@ test("ask.sh: success prints only the answer on stdout, and the token usage on s
   assert.match(r.err, /ask\.sh: usage in=100 \(cached 40\) out=7/);
 });
 
+test("ask.sh: a call on the current model passes codex that model, once, and nothing else", { skip }, () => {
+  // PR #244 review (gpt-6.3-astra): the refusal test pins the historical gpt-6.2-astra, so an ask.sh that
+  // hard-coded a model would pass it. The current model is the one CLAUDE.md § Calling GPT names.
+  const current = readFileSync(join(root, "CLAUDE.md"), "utf8").match(/^Both routes run \*\*[^*\n]*\(`([^`]+)`\)\*\*/m)?.[1];
+  assert.ok(current, "CLAUDE.md § Calling GPT names the model");
+  const r = ask({ model: current, fresh: { answer: "ok", events: events(started) } });
+  assert.strictEqual(r.code, 0, r.err);
+  assert.strictEqual(r.calls.length, 1, r.calls.join(" | "));
+  assert.deepStrictEqual([...r.calls[0].matchAll(/(?:^| )(?:-m|--model) (\S+)/g)].map(m => m[1]), [current]);
+});
+
 test("ask.sh: an empty answer with codex exiting 0 says GPT returned no message and exits 1", { skip }, () => {
   const r = ask({ fresh: { events: events(started, { type: "turn.completed", usage: {} }) } });
   assert.strictEqual(r.code, 1);
@@ -1689,7 +1700,7 @@ test("every GPT command in the docs goes through ask.sh, read-only but for L's t
   assert.ok(model, "CLAUDE.md § Calling GPT names the model as **… (`<id>`)**");
   const files = ["CLAUDE.md", "AGENTS.md", ...readdirSync(join(root, ".claude"), { recursive: true })
     .filter(f => f.endsWith(".md")).map(f => join(".claude", f))];
-  const uses = [], wrong = [];
+  const uses = [], wrong = [], prose = [];
   for (const f of files) readFileSync(join(root, f), "utf8").split("\n").forEach((line, i) => {
     const where = `${f}:${i + 1}`;
     for (const m of line.matchAll(/ask\.sh +(?:fresh|thread) +(read-only|workspace-write) +([^\s`]+) +\S*prompt/g)) {
@@ -1700,6 +1711,12 @@ test("every GPT command in the docs goes through ask.sh, read-only but for L's t
       if (m[1] === "workspace-write" && !testPass) wrong.push(`${where} is workspace-write`);
     }
     for (const m of line.matchAll(/reviewer `codex` on `([^`]+)`/g)) uses.push({ where, id: m[1] });
+    // The model named in prose, as a present claim ("Both routes run **GPT 6.3 Astra", "Every role runs on
+    // GPT 6.3 Astra"), names the same model; dated history ("6.2 from 2026-11-20") is not a claim.
+    for (const m of line.matchAll(/\bruns? (?:on )?\**GPT (\d+(?:\.\d+)*) Astra\b/g)) {
+      uses.push({ where, id: `gpt-${m[1]}-astra` });
+      prose.push(where);
+    }
     // Every GPT call goes through ask.sh (CLAUDE.md § Calling GPT), the limit probe included: a doc
     // that runs codex itself, on any model, is wrong.
     if (/\bcodex exec\b.*?(?:-m|--model) /.test(line)) wrong.push(`${where} runs codex directly`);
@@ -1708,5 +1725,7 @@ test("every GPT command in the docs goes through ask.sh, read-only but for L's t
   // CLAUDE.md's two commands and the reviewer setting, the three briefs, gpt-design, work-ticket § 8 and
   // pr-review.md's limit probe: a pattern that stopped matching would otherwise pass with nothing checked.
   assert.ok(uses.length >= 9, "found only: " + uses.map(u => u.where).join(", "));
+  // The two prose claims: CLAUDE.md § Calling GPT and the design-reviewer brief.
+  assert.ok(prose.length >= 2, "prose claims found only at: " + prose.join(", "));
   assert.deepStrictEqual(uses.filter(u => u.id !== model).map(u => `${u.where} names ${u.id}`), []);
 });
