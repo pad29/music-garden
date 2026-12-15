@@ -885,3 +885,8 @@ Missing test 5 (a held token lookup; a new sign-in straight from a held run) —
 **Mutation audit (mine):** the earlier 11 plus the three new fixes: 14 mutations, all killed by the D18/TUN-164 tests
 (one survived a first pass — the held flag's reset at a new sign-in, made redundant for uploads by fix 2 — and is now
 pinned by the held-then-load case).
+**Merged `origin/main` `08f7f0e`** (PR #244: GPT work moves to `gpt-6.3-astra`; tooling, docs and a workflow test, no
+game code). Suite on the merged head: syntax OK; 1,639 pass, 0 fail, 5 skipped.
+**Model change:** review 10 ran on `gpt-6.2-astra`; from build round 2 (review 11) every GPT job runs on
+`gpt-6.3-astra`, the model `CLAUDE.md` names since #244 — on the owner's instruction (D19: "have #239 take in main so
+the remaining reviews run on 6.3").
