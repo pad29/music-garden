@@ -697,3 +697,55 @@ No backend change or deploy is needed for (a) or (b).
 per-slider mixer, first-upload tempo, device repair, the audio case with the visible title), a browser check of the
 mixer and tempo before merge — then 2–3 PR review rounds. This is M-sized work now (the plan and its design review
 are this section).
+
+## Owner's decisions (continued)
+11. *D18 (the five questions above)* — the owner, relayed by the coordinator, 2026-12-14: **"D18: go with your
+    picks. 18.1 (a) after the short GPT follow-up, 18.2 yes, 18.3 accept the cost, 18.4 Backlog ticket, 18.5 up to 3
+    rounds."** Taken over by AO session `music-garden-85` from `music-garden-83`.
+    - **18.1 = (a):** gains accept and keep any finite number from 0 to 2, and the mixer changes only the slider the
+      player moves; tempo keeps the whole-number rule on cloud load; an outgoing fractional tempo is blocked in
+      `cloudPush` on the exact copy it sends; start-up aligns this device's own stored fractional tempo with the
+      dial. The start-up alignment came after GPT's design review, so GPT gets one short follow-up on it first; a
+      High, or advice against it, stops the build and goes back to the owner.
+    - **18.2 = yes:** at start-up, an unusable gain in this device's own save becomes the default, valid siblings
+      kept; never on the cloud-load path, where it stays a failed load.
+    - **18.3:** existing cloud gardens with a fractional tempo stay refused — **a known, accepted cost**. No look at
+      production data; none is authorised.
+    - **18.4:** the below-1% mixer label is not part of this PR; the owner files the Backlog ticket.
+    - **18.5:** up to 3 GPT PR review rounds for the build.
+
+## Design follow-up: the start-up tempo alignment (`gpt-6.2-astra`, `ask.sh` fresh, read-only, on `575f060`) — sound with changes
+Asked (D18.1): is aligning this device's stored tempo with the dial at start-up sound, next to GPT's own missing test 3
+and its D3 remark ("Irreversibly changes playable local gains on boot")? The prompt gave the alignment rule (a stored
+tempo that isn't what the dial plays becomes the dial's number; in memory; never on the cloud-load path), the
+`cloudPush` block as a safety net with a distinct panel line, the 18.2 gain repair, and a revised test 3.
+<details><summary>GPT's follow-up, verbatim</summary>
+
+1. **Medium — The upload block is reachable.** Sign-in can load a legacy `"96"` after boot. The dial plays 96, but `progress.settings.tempo` stays a string, and the package save triggered by `applyProgress()` queues it for upload. An explicit `tempo: null` also passes the load check and fails the proposed own-key upload check. Keep the artificial post-boot `96.5` test for both direct uploads, and add a real legacy GET → blocked scheduled PUT → slider change → accepted PUT. The revised pre-boot and refused-cloud-row cases are sound. [Cloud load and apply](https://github.com/pad29/music-garden/blob/575f060/js/cloud.js#L291) · [Package save on render](https://github.com/pad29/music-garden/blob/575f060/js/level-engine.js#L108)
+
+2. **Medium — The proposed boot assignment changes playback for some damaged saves.** Stored numeric `0` currently leaves the dial at 108. Assigning it selects 40. Preserve the old truthiness check when assigning numbers and strings, then read the dial back. Skipping unsafe types also changes some previously coercible values, such as `[96]`, to 108. For `96.5` itself, I agree with alignment: it already plays at 97. The original fraction is lost **during ordinary boot**, because `renderLevel()` saves package progress. Compare failed-GET device bytes with the post-boot baseline. I found no conflict with the famous-tune loan, quest change handler, reset order, or existing tempo assertions. [Boot sequence](https://github.com/pad29/music-garden/blob/575f060/js/boot.js#L24) · [Tempo control](https://github.com/pad29/music-garden/blob/575f060/index.html#L725)
+
+3. **Medium — The blocked result must reach the sign-up card.** The modal makes the panel and slider inaccessible, and **Try again** repeats the same body. For this result, focus **Done** and tell the player to close the card and change Tempo. Say the **whole garden** is saved only on this device and changing Tempo lets the game *retry*. Keep writes enabled and `cloudResting` unchanged. Clear the warning after a successful progress PUT or an account change. [Card behavior](https://github.com/pad29/music-garden/blob/575f060/js/garden-card.js#L143)
+
+sound with changes
+
+</details>
+
+### My answers (design follow-up) — no High, no advice against: built with these changes
+1. **Medium, the upload block is reachable — agreed.** A cloud garden whose tempo is the legacy string `"96"` loads
+   (the load accepts it), plays at 96, and keeps the string, which the server's `num()` refuses; an explicit
+   `tempo: null` loads too and is refused by the server. My claim that the block is unreachable was wrong. The block
+   checks an own `settings.tempo` that isn't a whole number from 40 to 180 — null and strings included — and the
+   tests add GPT's real path: a legacy GET, a blocked scheduled PUT, a slider change, an accepted PUT. The artificial
+   post-boot 96.5 stays for the two direct uploads (sign-up, explicit-null GET).
+2. **Medium, the boot assignment changes playback for some damaged saves — agreed.** The dial is assigned exactly as
+   before — the same truthy test, so a stored `0` leaves it where it is — inside a `try`, so a conversion that throws
+   leaves the dial as it was and a coercible value like `[96]` still plays 96; then the stored tempo becomes the
+   dial's number whenever the two differ. The rounded value reaches the device's storage during ordinary boot (the
+   first `renderLevel` saves package progress), so the failed-load tests compare device bytes with the post-boot
+   baseline, as they already do.
+3. **Medium, the blocked result must reach the sign-up card — agreed.** `cloudPush` returns a distinct "held"
+   result; the sign-up card says the whole garden is kept on this device only for now, and that pressing Done and
+   moving the Tempo slider lets the game try again; Done gets the focus, and there is no Try again for this result
+   (it would send the same body). Writes stay on, `cloudResting` is unchanged, and the panel's held line clears after
+   a successful progress PUT or an account change.
