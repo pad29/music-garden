@@ -851,3 +851,10 @@ This was a read-only source review. The suite result is the author’s **1,635 p
    keeps its starting value). The test harness's range stub uses the starting value for both; the record's *Built*
    list is corrected by this note, and missing test 6 checks the two cases apart.
 Missing test 5 (a held token lookup; a new sign-in straight from a held run) — agreed, test-only.
+
+## Owner's decisions (continued)
+12. *D19, open — build round 1 (review 10) found a High that is TUN-164's stale tempo loan, now reaching gardens D18
+    made loadable.* Options: **(A)** fold TUN-164's one rule into this PR (applying a cloud tempo ends the loan; GPT's
+    missing test 1), fix 2–6 here, then build round 2 of 3 — superseding D10.2 for this PR (recommended: one line, its
+    test already specified, and D18 widens the defect's reach); **(B)** keep D10.2: fix 2–6 here, build round 2 of 3,
+    and leave the High to TUN-164; **(C)** stop and restart from a design review (the 2026-11-27 rule).
