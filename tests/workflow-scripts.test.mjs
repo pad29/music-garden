@@ -1046,7 +1046,7 @@ const started = { type: "thread.started", thread_id: "t-new" };
 // A copy of ask.sh runs from the sandbox, so its .last-* and .thread-id files never touch the
 // worktree's. The stub codex logs each call, plays back $FAKE_STATE/<fresh|resume>.events on stdout,
 // writes <kind>.answer to the -o file, and exits with <kind>.exit.
-function ask({ mode = "fresh", fresh = {}, resume, threadId } = {}) {
+function ask({ mode = "fresh", fresh = {}, resume, threadId, model = "gpt-6.3-astra" } = {}) {
   const sb = sandbox();
   try {
     writeFileSync(join(sb.dir, "bin", "codex"), `#!/usr/bin/env bash
@@ -1071,7 +1071,7 @@ exit "$(cat "$s/$kind.exit" 2>/dev/null || echo 0)"
     copyFileSync(askScript, join(gpt, "ask.sh"));
     writeFileSync(join(gpt, "prompt.txt"), "the prompt\n");
     if (threadId) writeFileSync(join(gpt, ".thread-id"), threadId);
-    const res = spawnSync(bash, runScript(join(gpt, "ask.sh"), mode, "read-only", "gpt-6.2-astra", posix(join(gpt, "prompt.txt"))),
+    const res = spawnSync(bash, runScript(join(gpt, "ask.sh"), mode, "read-only", model, posix(join(gpt, "prompt.txt"))),
       { env: sb.env, encoding: "utf8" });
     const callsFile = join(sb.state, "codex.calls"), idFile = join(gpt, ".thread-id");
     return {
@@ -1116,7 +1116,7 @@ test("ask.sh: a model refusal exits 1 with codex's error, after one call on the 
   // retry it or fall back to another model.
   const msg = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error",
     message: "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.", code: "model_not_found" } });
-  const r = ask({ fresh: { exit: 1, events: events(started, { type: "error", message: msg },
+  const r = ask({ model: "gpt-6.2-astra", fresh: { exit: 1, events: events(started, { type: "error", message: msg },
     { type: "turn.failed", error: { message: msg } }) } });
   assert.strictEqual(r.code, 1, r.err);
   assert.strictEqual(r.out, "");
@@ -1140,6 +1140,17 @@ test("ask.sh: success prints only the answer on stdout, and the token usage on s
   assert.strictEqual(r.code, 0, r.err);
   assert.strictEqual(r.out, "Approved on abc123.\nNo findings.\n");
   assert.match(r.err, /ask\.sh: usage in=100 \(cached 40\) out=7/);
+});
+
+test("ask.sh: a call on the current model passes codex that model, once, and nothing else", { skip }, () => {
+  // PR #244 review (gpt-6.3-astra): the refusal test pins the historical gpt-6.2-astra, so an ask.sh that
+  // hard-coded a model would pass it. The current model is the one CLAUDE.md § Calling GPT names.
+  const current = readFileSync(join(root, "CLAUDE.md"), "utf8").match(/^Both routes run \*\*[^*\n]*\(`([^`]+)`\)\*\*/m)?.[1];
+  assert.ok(current, "CLAUDE.md § Calling GPT names the model");
+  const r = ask({ model: current, fresh: { answer: "ok", events: events(started) } });
+  assert.strictEqual(r.code, 0, r.err);
+  assert.strictEqual(r.calls.length, 1, r.calls.join(" | "));
+  assert.deepStrictEqual([...r.calls[0].matchAll(/(?:^| )(?:-m|--model) (\S+)/g)].map(m => m[1]), [current]);
 });
 
 test("ask.sh: an empty answer with codex exiting 0 says GPT returned no message and exits 1", { skip }, () => {
@@ -1255,7 +1266,7 @@ test("ask.sh: with no codex on PATH it exits 127 and says so", { skip }, () => {
     const bare = "PATH=/usr/bin:/bin; ";
     const which = spawnSync(bash, ["-c", bare + "command -v codex || echo none"], { env: sb.env, encoding: "utf8" }).stdout.trim();
     assert.strictEqual(which, "none", "no codex on the bare PATH");
-    const r = spawnSync(bash, ["-c", bare + 'exec "$BASH" "$@"', "_", join(gpt, "ask.sh"), "fresh", "read-only", "gpt-6.2-astra",
+    const r = spawnSync(bash, ["-c", bare + 'exec "$BASH" "$@"', "_", join(gpt, "ask.sh"), "fresh", "read-only", "gpt-6.3-astra",
       posix(join(gpt, "prompt.txt"))], { env: sb.env, encoding: "utf8" });
     assert.strictEqual(r.status, 127, r.stderr);
     assert.strictEqual(r.stdout, "");
@@ -1689,7 +1700,7 @@ test("every GPT command in the docs goes through ask.sh, read-only but for L's t
   assert.ok(model, "CLAUDE.md § Calling GPT names the model as **… (`<id>`)**");
   const files = ["CLAUDE.md", "AGENTS.md", ...readdirSync(join(root, ".claude"), { recursive: true })
     .filter(f => f.endsWith(".md")).map(f => join(".claude", f))];
-  const uses = [], wrong = [];
+  const uses = [], wrong = [], prose = [];
   for (const f of files) readFileSync(join(root, f), "utf8").split("\n").forEach((line, i) => {
     const where = `${f}:${i + 1}`;
     for (const m of line.matchAll(/ask\.sh +(?:fresh|thread) +(read-only|workspace-write) +([^\s`]+) +\S*prompt/g)) {
@@ -1700,6 +1711,12 @@ test("every GPT command in the docs goes through ask.sh, read-only but for L's t
       if (m[1] === "workspace-write" && !testPass) wrong.push(`${where} is workspace-write`);
     }
     for (const m of line.matchAll(/reviewer `codex` on `([^`]+)`/g)) uses.push({ where, id: m[1] });
+    // The model named in prose, as a present claim ("Both routes run **GPT 6.3 Astra", "Every role runs on
+    // GPT 6.3 Astra"), names the same model; dated history ("6.2 from 2026-11-20") is not a claim.
+    for (const m of line.matchAll(/\bruns? (?:on )?\**GPT (\d+(?:\.\d+)*) Astra\b/g)) {
+      uses.push({ where, id: `gpt-${m[1]}-astra` });
+      prose.push(where);
+    }
     // Every GPT call goes through ask.sh (CLAUDE.md § Calling GPT), the limit probe included: a doc
     // that runs codex itself, on any model, is wrong.
     if (/\bcodex exec\b.*?(?:-m|--model) /.test(line)) wrong.push(`${where} runs codex directly`);
@@ -1708,5 +1725,7 @@ test("every GPT command in the docs goes through ask.sh, read-only but for L's t
   // CLAUDE.md's two commands and the reviewer setting, the three briefs, gpt-design, work-ticket § 8 and
   // pr-review.md's limit probe: a pattern that stopped matching would otherwise pass with nothing checked.
   assert.ok(uses.length >= 9, "found only: " + uses.map(u => u.where).join(", "));
+  // The two prose claims: CLAUDE.md § Calling GPT and the design-reviewer brief.
+  assert.ok(prose.length >= 2, "prose claims found only at: " + prose.join(", "));
   assert.deepStrictEqual(uses.filter(u => u.id !== model).map(u => `${u.where} names ${u.id}`), []);
 });
