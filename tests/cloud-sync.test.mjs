@@ -498,13 +498,14 @@ test("TUN-159: a garden with no saved mix loads over a device whose own melody g
 // the valid ones (a mute at 0, an exact 0.295), in the live mix and in the save, so neither the mixer nor the audio meets it.
 test("D18: a damaged gain in this device's own save becomes the default at boot; the mixer, a grid note, the loaded stage's opening and later notes all work", async () => {
   const local = { ...clone(LOCAL), settings: { mix: { voice: THROWS, band: 0, drums: 0.295 } } };
-  const row = { ...withLevel(clone(CLOUD), 3), settings: { voice: "piano", tempo: 96 } };   // Answer the Garden, no mix of its own
+  const row = { ...withLevel(clone(CLOUD), 4), settings: { voice: "piano", tempo: 96 } };   // Answer the Garden (index 4), no mix of its own
   const slider = () => { const l = []; return { value: "100", addEventListener: (t, f) => { if (t === "input") l.push(f); }, fire() { l.forEach(f => f()); } }; };
   let title = ""; const levelTitle = { get innerHTML() { return title; }, set innerHTML(v) { title = String(v); }, style: {} };
   const els = { levelTitle, mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(),
     mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" }, speak: { onclick: null, classList: { toggle() {} } } };
-  const get = deferred();
-  const { g, net, runSaves, panel } = cloudGame({ local, bootUser: "ann", elements: els, answer: answers(() => get.promise) });
+  const get = deferred(); const openings = [];   // the opening's 350 ms timer, caught to be fired by hand
+  const extraSetup = w => { const set = w.setTimeout; w.setTimeout = (fn, ms, ...a) => (ms === 350 ? (openings.push(fn), -350) : set(fn, ms, ...a)); };
+  const { g, net, runSaves, panel } = cloudGame({ local, bootUser: "ann", elements: els, extraSetup, answer: answers(() => get.promise) });
   for (let i = 0; i < 4; i++) await tick();
   assert.equal(g.cloudSync, "loading", "the load's request is out");
   assert.deepEqual({ ...g.mix }, { voice: 1, band: 0, drums: 0.295 }, "live: the damaged gain is the default, the others exact");
@@ -514,21 +515,26 @@ test("D18: a damaged gain in this device's own save becomes the default at boot;
   assert.deepEqual([+els.mixVoice.value, +els.mixBand.value, +els.mixDrums.value], [100, 0, 30]);
   g.cellClick(3, 2, g.cells[3][2]);   // a real grid action starts the audio
   assert.ok(g.actx && g.reverb, "the audio set-up finished: the reverb exists");
+  g.openPkg("intro", 1);   // Home: enter Garden Basics at the device's level while the load is out — openings play from now on
+  openings.length = 0;
   keepBusGains(g); g.applyMix();
   assert.equal(g.voiceBus.gain.value, 1); assert.equal(g.jamBus.gain.value, 0); assert.ok(Math.abs(g.drumBus.gain.value - 0.45 * 0.295) < 1e-6);
   get.resolve(reply(200, row)); for (let i = 0; i < 8; i++) await tick();
   assert.equal(g.cloudSync, "ready"); assert.match(panel(), /— loaded from cloud/);
-  assert.match(title, /^Level 4\//, "the visible title is the loaded stage's");
-  // The loaded stage's opening, as its timer would fire it on a running clock, then another note: both complete.
+  assert.match(title, /^Level 5\/\d+: Answer the Garden/, "the visible title is the loaded stage's");
+  // The loaded stage's opening: its own 350 ms timer, fired on a running clock, books its three echo notes; then a note.
+  assert.equal(openings.length, 1, "the loaded stage scheduled its opening");
   const clock = g.actx; g.actx = new Proxy(clock, { get: (o, k) => (k === "state" ? "running" : Reflect.get(o, k)) });
-  const st = g.curStage(); g.openingDue(st.echo || st.call || [[3, 0], [4, 1]]);
+  const booked = []; const phrase = g.playPhrase; g.playPhrase = notes => { booked.push(notes); return phrase(notes); };
+  openings[0]();
+  assert.equal(JSON.stringify(booked), "[[[9,0],[7,1],[9,2]]]", "Answer the Garden's three echo notes were booked");
   g.cellClick(4, 3, g.cells[4][3]);
   assert.deepEqual({ ...g.mix }, { voice: 1, band: 0, drums: 0.295 }, "the valid siblings are kept through the load");
   // A settings upload carries them, and the server takes it.
   els.speak.onclick(); await runSaves();
   const sent = serverKeeps(puts(net).at(-1).body);
   assert.deepEqual(sent.settings.mix, { voice: 1, band: 0, drums: 0.295 });
-  assert.equal(lvl(sent), 3, "with the loaded level");
+  assert.equal(lvl(sent), 4, "with the loaded level");
 });
 
 test("D18: a package-only upload of this device's own garden carries the repaired mix, and the server takes it (sign-up and an explicit-null load)", async () => {
@@ -575,12 +581,14 @@ test("D18: a device melody gain of 0.004 survives a settings save through the re
   b.net.answer = answers(() => reply(200, { ...withLevel(clone(CLOUD), 3), settings: { voice: "piano", tempo: 96, mix: { voice: 0.004, band: 1, drums: 0.295 } } }));
   await b.g.onSignedIn(false);
   assert.equal(b.g.cloudSync, "ready", "a garden with sub-percent gains loads (D18)");
-  b.g.savePackageProgress(); await b.runSaves();
-  assert.equal(puts(b.net).length, 1);
-  const kept2 = serverKeeps(puts(b.net)[0].body);
+  await b.runSaves(); const before = puts(b.net).length;   // the save the restore's own render queued
+  b.g.setPlayScope({ kind: "package", packageId: "intro" }, { levelIdx: 5 }); b.g.savePackageProgress(); await b.runSaves();
+  assert.equal(puts(b.net).length, before + 1, "the package save is one more PUT");
+  const kept2 = serverKeeps(puts(b.net).at(-1).body);
+  assert.equal(lvl(kept2), 5, "carrying the new level");
   assert.deepEqual([kept2.settings.mix.voice, kept2.settings.mix.drums], [0.004, 0.295]);
   const fresh2 = await freshDeviceLoads(kept2);
-  assert.deepEqual([fresh2.mix.voice, fresh2.mix.band, fresh2.mix.drums], [0.004, 1, 0.295]); assert.equal(fresh2.levelIdx, 3);
+  assert.deepEqual([fresh2.mix.voice, fresh2.mix.band, fresh2.mix.drums], [0.004, 1, 0.295]); assert.equal(fresh2.levelIdx, 5);
 });
 
 // D18 (missing test 2): each slider changes only its own gain; an untouched sub-percent gain keeps its exact value.
@@ -596,25 +604,31 @@ test("D18: with the load out, the mixer open, then 0.004 and 0.295 loaded, movin
   assert.equal(g.cloudSync, "ready");
   assert.deepEqual([+els.mixVoice.value, +els.mixBand.value, +els.mixDrums.value], [0, 100, 30], "the sliders show whole percents");
   g.initAudio(); keepBusGains(g);   // the audio already started: onMixSlide's initAudio keeps these buses
-  els.mixBand.value = "80"; els.mixBand.fire(); await runSaves();
+  await runSaves();   // the save the restore's own render queued
   const three = o => [o.voice, o.band, o.drums];
+  // One PUT per action; its whole body taken by the server; its gains restored exactly on a fresh device.
+  const action = async (name, act, want) => {
+    const n = puts(net).length; act(); await runSaves();
+    assert.equal(puts(net).length, n + 1, `${name}: one PUT`);
+    const kept = serverKeeps(puts(net).at(-1).body);
+    assert.deepEqual(three(kept.settings.mix), want, `${name}: sent, and kept by the server`);
+    assert.deepEqual(three((await freshDeviceLoads(kept)).mix), want, `${name}: a fresh device`);
+  };
+  await action("Band", () => { els.mixBand.value = "80"; els.mixBand.fire(); }, [0.004, 0.8, 0.295]);
   assert.deepEqual(three(g.mix), [0.004, 0.8, 0.295], "live");
   const near = (x, y) => Math.abs(x - y) < 1e-6;
   assert.ok(near(g.voiceBus.gain.value, 0.004) && near(g.jamBus.gain.value, 0.45 * 0.8) && near(g.drumBus.gain.value, 0.45 * 0.295), "the audio buses");
   assert.deepEqual(three(g.Store.get("progress").settings.mix), [0.004, 0.8, 0.295], "stored");
-  assert.deepEqual(three(serverKeeps(puts(net).at(-1).body).settings.mix), [0.004, 0.8, 0.295], "sent, and kept by the server");
-  els.mixVoice.value = "50"; els.mixVoice.fire(); await runSaves();   // moving Melody explicitly sets a whole percent
-  assert.deepEqual(three(g.mix), [0.5, 0.8, 0.295]);
-  assert.deepEqual(three(JSON.parse(puts(net).at(-1).body).settings.mix), [0.5, 0.8, 0.295]);
-  els.mixReset.onclick(); await runSaves();
-  assert.deepEqual(three(g.mix), [1, 1, 1], "Reset");
-  assert.deepEqual(three(JSON.parse(puts(net).at(-1).body).settings.mix), [1, 1, 1]);
+  await action("Melody", () => { els.mixVoice.value = "50"; els.mixVoice.fire(); }, [0.5, 0.8, 0.295]);   // an explicit whole percent
+  await action("Reset", () => els.mixReset.onclick(), [1, 1, 1]);
 });
 
 // D18 (missing test 3, as the design follow-up revised it): boot aligns this device's own tempo with the dial.
 test("D18: boot turns this device's stored tempo into the number the dial plays; sign-up and an explicit-null load send it, the server takes it, and a fresh device loads it", async () => {
+  // A plain object converts to text the native range input can't read: it takes its midpoint, 110. An object whose
+  // conversion throws is never taken: the dial keeps its starting 108 (GPT's review 10, finding 5).
   const CASES = [["96.5", 96.5, 97], ["the legacy string \"96\"", "96", 96], ["300", 300, 180], ["0, which the dial never took", 0, 108],
-    ["a conversion that throws", THROWS, 108], ["a list the dial reads as 96", [96], 96]];
+    ["a conversion that throws", THROWS, 108], ["a plain object", {}, 110], ["a list the dial reads as 96", [96], 96]];
   for (const [name, stored, plays] of CASES) for (const up of [true, false]) {
     const local = { ...clone(LOCAL), settings: { tempo: stored } };
     const { g, net, panel } = cloudGame({ local });
@@ -684,6 +698,81 @@ test("D18: every gain a slider can save (n/100 from 0 to 2), a numeric tempo at 
   for (let n = 0; n <= 200; n++) assert.equal(g.loadableProgress(settingsMix({ voice: n / 100, band: n / 100, drums: n / 100 })), true, `${n}%`);
   for (const tempo of [40, 180, "96"]) assert.equal(g.loadableProgress(settingsWith({ tempo })), true, String(tempo));
   assert.equal(g.loadableProgress(UNRESTORABLE["a level of 0.5"][1]()), false);
+});
+
+// TUN-164, folded in by D19 (GPT's review 10, finding 1 and missing test 1): a famous tune's loan from before the load
+// is not saved over the loaded garden's tempo by an unrelated settings save.
+test("TUN-164: a famous tune borrowed the tempo before the sign-in; the loaded garden's 96 survives a mixer move and a read-aloud toggle, here and on a fresh device", async () => {
+  for (const how of ["mixer", "read-aloud"]) {
+    const slider = () => { const l = []; return { value: "100", addEventListener: (t, f) => { if (t === "input") l.push(f); }, fire() { l.forEach(f => f()); } }; };
+    const els = { mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(),
+      mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" }, speak: { onclick: null, classList: { toggle() {} } } };
+    const { g, net, runSaves } = cloudGame({ elements: els });
+    g.tempoEl.value = 108; g.placeFamous(g.FAMOUS.taps, g.FAMOUS_TEMPO.taps);   // the guest's 108, lent to Taps
+    assert.equal(g.tempoOnLoan, 108); assert.equal(+g.tempoEl.value, g.FAMOUS_TEMPO.taps);
+    net.answer = answers(() => reply(200, settingsWith({ tempo: 96, mix: { voice: 0.004, band: 1, drums: 1 } })));
+    await g.onSignedIn(false);
+    assert.equal(g.cloudSync, "ready"); assert.equal(+g.tempoEl.value, 96, "the garden's tempo on the dial");
+    await runSaves(); const n = puts(net).length;
+    if (how === "mixer") { els.mixer.onclick(); els.mixBand.value = "70"; els.mixBand.fire(); } else els.speak.onclick();
+    await runSaves();
+    assert.equal(puts(net).length, n + 1, `${how}: one PUT`);
+    const kept = serverKeeps(puts(net).at(-1).body);
+    assert.equal(kept.settings.tempo, 96, `${how}: the cloud save keeps the garden's 96`);
+    assert.equal(g.Store.get("progress").settings.tempo, 96, `${how}: stored`);
+    const fresh = await freshDeviceLoads(kept);
+    assert.equal(+fresh.tempoEl.value, 96, `${how}: a fresh device plays 96`); assert.equal(fresh.mix.voice, 0.004);
+    if (how === "mixer") assert.equal(fresh.mix.band, 0.7, "and the edited Band gain");
+  }
+});
+
+// GPT's review 10, finding 2 and missing test 2: a corrected tempo whose save fails says the cloud is resting.
+test("D18: a held legacy tempo, corrected, whose save then fails says the cloud is resting — not to move the slider again; a later good save clears both", async () => {
+  const els = { speak: { onclick: null, classList: { toggle() {} } } };
+  let cloudBytes = JSON.stringify(settingsWith({ tempo: "96" })), down = false;
+  const { g, net, runSaves, panel } = cloudGame({ elements: els });
+  net.answer = answers(() => reply(200, JSON.parse(cloudBytes)), req => { if (down) return reply(503, { message: "Service Unavailable" });
+    serverKeeps(req.body); cloudBytes = req.body; return reply(200, { ok: true }); });
+  await g.onSignedIn(false);
+  await runSaves();   // the save the restore's own render queued: held
+  assert.equal(puts(net).length, 0); assert.match(panel(), HELD);
+  const was = cloudBytes; down = true;
+  g.tempoEl.value = 97; g.tempoEl.onchange(); await runSaves();
+  assert.equal(puts(net).length, 1, "the corrected garden was sent"); assert.equal(JSON.parse(puts(net)[0].body).settings.tempo, 97);
+  assert.doesNotMatch(panel(), HELD, "the held line no longer speaks for it");
+  assert.match(panel(), /the cloud is resting just now\. What you play is kept on this device/, "TUN-87's outage line");
+  assert.equal(cloudBytes, was, "the cloud copy is unchanged"); assert.equal(g.Store.get("progress").settings.tempo, 97, "kept on this device");
+  down = false; els.speak.onclick(); await runSaves();
+  assert.equal(puts(net).length, 2); assert.doesNotMatch(panel(), HELD); assert.doesNotMatch(panel(), /resting/);
+  assert.match(panel(), /progress syncs across your devices/);
+});
+
+// GPT's review 10, missing test 5: the check reads the garden as it is when the token comes back, and a new sign-in
+// straight from a held run starts afresh.
+test("D18: a push waiting for its token checks the garden as it is when the token comes back; a new sign-in from a held run shows its own outcome", async () => {
+  for (const [from, to, sent] of [[96.5, 97, true], [97, 96.5, false]]) {
+    const { g, net, runSaves, panel, holdTokens } = cloudGame();
+    net.answer = answers(() => reply(200, null)); g.progress.settings.tempo = 97;
+    await g.onSignedIn(false); const n = puts(net).length;
+    g.progress.settings.tempo = from; g.commitProgress();
+    const release = holdTokens("ann"); const pushing = runSaves(); await tick();
+    g.progress.settings.tempo = to;   // the settings change while the lookup waits
+    release(); await pushing; for (let i = 0; i < 4; i++) await tick();
+    if (sent) { assert.equal(puts(net).length, n + 1, `${from}→${to}: sent`); assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 97); }
+    else { assert.equal(puts(net).length, n, `${from}→${to}: held`); assert.match(panel(), HELD); }
+  }
+  // Held, then a new sign-in with no sign-out between: its failed save says the cloud is resting.
+  const { g, net, panel } = cloudGame(); g.progress.settings.tempo = 96.5;
+  net.answer = answers(() => reply(200, null)); await g.onSignedIn(true); assert.match(panel(), HELD);
+  g.progress.settings.tempo = 97; net.answer = answers(() => reply(200, null), () => reply(500, { error: "server error" }));
+  await g.onSignedIn(true);
+  assert.doesNotMatch(panel(), HELD); assert.match(panel(), /the cloud is resting just now/);
+  // Held, then a new sign-in that loads a good garden and sends nothing: the panel speaks for the new sign-in.
+  const h = cloudGame(); h.g.progress.settings.tempo = 96.5;
+  h.net.answer = answers(() => reply(200, null)); await h.g.onSignedIn(true); assert.match(h.panel(), HELD);
+  h.net.answer = answers(() => reply(200, clone(CLOUD)), () => assert.fail("no PUT: the load sends nothing"));
+  await h.g.onSignedIn(false);
+  assert.doesNotMatch(h.panel(), HELD); assert.match(h.panel(), /progress syncs across your devices\. — loaded from cloud/);
 });
 
 test("TUN-159: a legacy tool with more pitches than offsets loads into the bag and the store exactly; a damaged one is dropped", async () => {

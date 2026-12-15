@@ -521,7 +521,10 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   number from 40 to 180 sends nothing. That isn't an outage: the panel says "your garden is kept on this
   device for now: its tempo can't go up to the cloud as it is. Move the Tempo slider, and the game tries
   again.", writes stay on, and the sign-up card says the same with Done instead of Try again. A save that
-  goes up, or a new sign-in, clears it.
+  is sent clears it whatever the answer — a sent save that fails says the cloud is resting, as above — and so
+  does a new sign-in.
+- A loaded garden's own tempo ends a famous tune's borrowed tempo from before the load (TUN-164, built with
+  TUN-159 on the owner's D19), so the next settings save keeps the garden's tempo.
 - Sharing a big song: "☁️ The cloud is resting just now — try sharing this song again later." A
   `413` or `409` from `POST /songs` is the cloud answering, so it has its own line instead and counts as
   an answer under the rule above — it never sets the panel to resting, and clears it like any success

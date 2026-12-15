@@ -858,3 +858,30 @@ Missing test 5 (a held token lookup; a new sign-in straight from a held run) —
     missing test 1), fix 2–6 here, then build round 2 of 3 — superseding D10.2 for this PR (recommended: one line, its
     test already specified, and D18 widens the defect's reach); **(B)** keep D10.2: fix 2–6 here, build round 2 of 3,
     and leave the High to TUN-164; **(C)** stop and restart from a design review (the 2026-11-27 rule).
+    **Answered — A** (D19): the owner, relayed by the coordinator, Monday 2026-12-14, about 5:56 PM PT: **"D19: go
+    with A — fold the TUN-164 fix into #239, fix 2–5, run round 2. I'll merge #244 now; have #239 take in main so the
+    remaining reviews run on 6.3."** This supersedes D10 part 2 for this PR only.
+
+### Round 10 fix (D19: A)
+1. **TUN-164's rule** (`js/cloud.js` `applyProgress`): applying a loaded garden's tempo ends a famous tune's loan
+   (`tempoOnLoan=null`), so the next settings save keeps the garden's tempo. Missing test 1: a guest at 108 lends it
+   to Taps, signs in to a garden at 96 with Melody 0.004, then moves only Band (and, separately, toggles read-aloud):
+   one PUT, taken by the server, 96 on a fresh device with Melody 0.004 and the edited Band.
+2. **The held line no longer hides the outage line** (`cloudPush`): the held flag clears as soon as a checked body is
+   sent, whatever the answer, and the panel is redrawn. Missing test 2: legacy `"96"`, the restore's own save held,
+   Tempo moved to 97, a 503 — the resting line, the cloud copy unchanged, 97 kept on this device; a later good save
+   clears both.
+3. **Test-only:** the opening test now enters Garden Basics from Home during the held load, loads *Answer the Garden*
+   (index 4, `Level 5/`: rounds 8–9's "level 3 → `Level 4/`" was *Finish the Path*, which has no opening), fires the
+   stage's own captured 350 ms timer, and asserts its three echo notes were booked.
+4. **Test-only:** the package-save and mixer tests drain the restore's own queued save first; one PUT per action
+   (package save to a new level; Band, Melody, Reset), each whole body through `checkProgress`, each restored on a
+   fresh device.
+5. **Record and harness:** a stored `{}` plays 110 in a browser (the range input's midpoint), and an object whose
+   conversion throws leaves 108; the harness's Tempo range now sanitizes as a native one does, and the boot test
+   checks both. Missing test 5: a push waiting for its token checks the garden as it is when the token returns (held
+   → sent, sent → held); a new sign-in straight from a held run shows its own failed save as resting, and its own
+   good load as loaded.
+**Mutation audit (mine):** the earlier 11 plus the three new fixes: 14 mutations, all killed by the D18/TUN-164 tests
+(one survived a first pass — the held flag's reset at a new sign-in, made redundant for uploads by fix 2 — and is now
+pinned by the held-then-load case).
