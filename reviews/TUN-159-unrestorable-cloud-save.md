@@ -950,3 +950,28 @@ Missing tests 1–6 — agreed (1 and 2 depend on the answer to D20).
     design review of who owns the tempo (a tune's loan versus the player's choice) across famous reveals, the Jukebox,
     song loads, undo/redo and cloud loads — the 2026-11-27 rule for rounds that keep finding a High; this PR waits;
     **(C)** fix 1–5 all here and run round 3.
+    **Answered — A** (D20): the owner, relayed by the coordinator, Monday 2026-12-14: **"D20 = A. Fix 3–5 in #239, file
+    1–2 as one Backlog ticket that starts from a tempo-ownership design review, and run round 3 on gpt-6.3-astra. I
+    tried the Taps in production and the tempo does come back as 40 on reload."**
+
+### Round 11 fix (D20: A)
+Findings 1 and 2 are filed as **TUN-166** (Backlog, `needs-owner`, M: "Stop a Jukebox tune's or a famous reveal's
+tempo being saved as the player's own"), which starts from a GPT design review of who owns the tempo, by the owner's
+D20; the Jukebox, `applySong` and undo/redo are untouched here.
+3. **The held line no longer outlives a corrected tempo** (`cloudPush`): the tempo check runs before the offline
+   answer, and once a checked copy passes, the held flag clears and the panel is redrawn at once — before any answer.
+   Missing test 3: with the save still out, the held line is gone; offline (the account still cached), the panel says
+   the cloud is resting; both recover on a good save.
+4. **Test-only:** the opening test records the booked `voice()` calls (three, at the echo's pitches, one column
+   apart) with cancellable timer doubles, and a later grid note sounds (missing test 4).
+5. **Test-only:** the token-wait test replaces the whole settings object, both ways, as a settings save does (missing
+   test 5); a copy taken before the wait now fails it (checked by mutation).
+Missing test 1, this PR's half: TUN-164 through Home's real sign-in form, with *Taps* playing on a borrowed 108 when
+the garden at 96 loads; a Band move and a read-aloud toggle each send one PUT the server takes, keeping 96. (The
+Jukebox half, and missing test 2, belong to TUN-166.) Missing test 6: in a real browser (AO's, a throwaway copy of
+this worktree's files, `js/boot.js` byte-compared as served), a stored `{}` started the game with the slider and the
+stored tempo at 110, and an object whose conversion throws at 108, with no page errors.
+**Mutation audit (mine):** 15 mutations, all killed by the D18/TUN-164 tests — the 11 from the build, TUN-164's rule,
+and four for finding 3 and the token-wait order (no redraw on clearing; no clearing; the offline answer before the
+check; the copy taken before the token wait).
+Suite on the fix: syntax OK; 1,641 pass, 0 fail, 5 skipped. `origin/main` unchanged (`08f7f0e`).

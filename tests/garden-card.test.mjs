@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { loadGame, FakeIdToken, cachedIdToken, signedInSession } from "./harness.mjs";
+import { checkProgress } from "../backend/src/validate.mjs";
 
 // An element that keeps what is set on it, its children, and its place in the tree.
 function el(tag = "div") {
@@ -1335,4 +1336,45 @@ test("D18: a sign-up whose garden's tempo can't go up says so on the card — Do
   const sent = t.session.requests.filter(r => r.method === "PUT");
   assert.equal(sent.length, 1); assert.equal(JSON.parse(sent[0].body).settings.tempo, 97);
   assert.doesNotMatch(t.authbox.textContent, /tempo can't go up/, "the held line clears once a save goes up");
+});
+
+// TUN-164, folded into TUN-159 by D19 (GPT's review 11, missing test 1 — this PR's half; the Jukebox half is TUN-166):
+// through Home's real sign-in form, with a famous tune's reveal playing on a borrowed tempo when the garden loads.
+test("TUN-164: Home's sign-in loads a garden at 96 while Taps plays on a borrowed 108; a Band move and a read-aloud toggle keep 96", async () => {
+  const range = () => Object.assign(el("input"), { value: "100" });
+  const extra = { speak: Object.assign(el("button"), { classList: { add() {}, remove() {}, toggle() {} } }),
+    mixer: el(), mixoverlay: el(), mixVoice: range(), mixBand: range(), mixDrums: range(), mixVoiceV: el(), mixBandV: el(), mixDrumsV: el() };
+  const t = cardGame({ extra });
+  t.g.onSignedIn = t.realOnSignedIn;
+  // The famous tune grows and draws the field: its cells and drum pads need more than this file's elements keep. Each
+  // new element is this file's, with a harmless answer for anything it lacks (a class list, a dataset, a measurement).
+  const doc = t.g.__window.document, rect = () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 });
+  Object.defineProperty(doc, "createElement", { configurable: true, value: tag => { const e = Object.assign(el(tag), { dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, getBoundingClientRect: rect, querySelector: () => null, querySelectorAll: () => [] });
+    return e; } });
+  const garden = { v: 1, current: "intro", updatedAt: 2, packages: { intro: { level: 3, maxLevel: 3 } },
+    settings: { voice: "piano", tempo: 96, mix: { voice: 0.004, band: 1, drums: 1 } } };
+  t.session.api = method => ({ ok: true, status: 200, json: async () => (method === "GET" ? JSON.parse(JSON.stringify(garden)) : { ok: true }) });
+  const w = t.g.__window, realSet = w.setTimeout, saves = [];
+  w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
+  const runSaves = async () => { for (const f of saves.splice(0)) await f(); };
+  t.g.tempoEl.value = 108; t.g.playFamous("taps");   // the reveal plays: Taps borrows the slider
+  assert.equal(t.g.tempoOnLoan, 108); assert.equal(+t.g.tempoEl.value, t.g.FAMOUS_TEMPO.taps);
+  t.g.showSignInForm();   // Home's sign-in form, filled and pressed
+  const [user, pass] = inputs(t.authbox); user.value = "brave-otter-42"; pass.value = "acorn map tulip wren";
+  await button(t.authbox, "Sign in").onclick();
+  assert.equal(t.g.cloudSync, "ready"); assert.equal(+t.g.tempoEl.value, 96, "the garden's tempo on the dial");
+  await runSaves();
+  const sent = () => t.session.requests.filter(r => r.method === "PUT");
+  const kept = body => { const r = checkProgress(JSON.parse(body)); assert.ok(r.ok, "the server takes it"); return JSON.parse(r.text); };
+  const n = sent().length;
+  extra.mixer.onclick(); extra.mixBand.value = "70"; extra.mixBand.listeners.input.forEach(f => f()); await runSaves();
+  assert.equal(sent().length, n + 1, "the Band move: one PUT");
+  let k = kept(sent().at(-1).body);
+  assert.equal(k.settings.tempo, 96, "it keeps the garden's 96"); assert.deepEqual([k.settings.mix.voice, k.settings.mix.band], [0.004, 0.7]);
+  extra.speak.onclick(); await runSaves();
+  assert.equal(sent().length, n + 2, "the read-aloud toggle: one PUT");
+  k = kept(sent().at(-1).body); assert.equal(k.settings.tempo, 96);
+  assert.equal(t.g.progress.settings.tempo, 96, "and the device's save");
+  t.g.clearFamousTimers(); t.g.stopPlay && t.g.stopPlay();   // the reveal's own timers end with the test
 });

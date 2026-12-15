@@ -503,8 +503,11 @@ test("D18: a damaged gain in this device's own save becomes the default at boot;
   let title = ""; const levelTitle = { get innerHTML() { return title; }, set innerHTML(v) { title = String(v); }, style: {} };
   const els = { levelTitle, mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(),
     mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" }, speak: { onclick: null, classList: { toggle() {} } } };
-  const get = deferred(); const openings = [];   // the opening's 350 ms timer, caught to be fired by hand
-  const extraSetup = w => { const set = w.setTimeout; w.setTimeout = (fn, ms, ...a) => (ms === 350 ? (openings.push(fn), -350) : set(fn, ms, ...a)); };
+  // The openings' 350 ms timers, caught to be fired by hand — and cancellable, as the real ones are.
+  const get = deferred(); const openings = new Map(); let nextId = 0;
+  const extraSetup = w => { const set = w.setTimeout, clear = w.clearTimeout;
+    w.setTimeout = (fn, ms, ...a) => (ms === 350 ? (openings.set(--nextId, fn), nextId) : set(fn, ms, ...a));
+    w.clearTimeout = id => (openings.has(id) ? openings.delete(id) : clear(id)); };
   const { g, net, runSaves, panel } = cloudGame({ local, bootUser: "ann", elements: els, extraSetup, answer: answers(() => get.promise) });
   for (let i = 0; i < 4; i++) await tick();
   assert.equal(g.cloudSync, "loading", "the load's request is out");
@@ -516,19 +519,23 @@ test("D18: a damaged gain in this device's own save becomes the default at boot;
   g.cellClick(3, 2, g.cells[3][2]);   // a real grid action starts the audio
   assert.ok(g.actx && g.reverb, "the audio set-up finished: the reverb exists");
   g.openPkg("intro", 1);   // Home: enter Garden Basics at the device's level while the load is out — openings play from now on
-  openings.length = 0;
+  openings.clear();
   keepBusGains(g); g.applyMix();
   assert.equal(g.voiceBus.gain.value, 1); assert.equal(g.jamBus.gain.value, 0); assert.ok(Math.abs(g.drumBus.gain.value - 0.45 * 0.295) < 1e-6);
   get.resolve(reply(200, row)); for (let i = 0; i < 8; i++) await tick();
   assert.equal(g.cloudSync, "ready"); assert.match(panel(), /— loaded from cloud/);
   assert.match(title, /^Level 5\/\d+: Answer the Garden/, "the visible title is the loaded stage's");
   // The loaded stage's opening: its own 350 ms timer, fired on a running clock, books its three echo notes; then a note.
-  assert.equal(openings.length, 1, "the loaded stage scheduled its opening");
+  assert.equal(openings.size, 1, "the loaded stage scheduled its opening, and it is the only one still live");
   const clock = g.actx; g.actx = new Proxy(clock, { get: (o, k) => (k === "state" ? "running" : Reflect.get(o, k)) });
-  const booked = []; const phrase = g.playPhrase; g.playPhrase = notes => { booked.push(notes); return phrase(notes); };
-  openings[0]();
-  assert.equal(JSON.stringify(booked), "[[[9,0],[7,1],[9,2]]]", "Answer the Garden's three echo notes were booked");
-  g.cellClick(4, 3, g.cells[4][3]);
+  const voices = []; const voice = g.voice; g.voice = (...a) => { voices.push(a); return voice(...a); };   // the notes as booked
+  [...openings.values()][0]();
+  assert.equal(voices.length, 3, "Answer the Garden's three echo notes were booked as voices");
+  assert.deepEqual(voices.map(v => v[1]), [9, 7, 9].map(r => g.midiToFreq(g.MIDI[r])), "at the echo's pitches");
+  const sd = g.stepDur() / 1000;
+  assert.ok(Math.abs(voices[1][2] - voices[0][2] - sd) < 1e-6 && Math.abs(voices[2][2] - voices[1][2] - sd) < 1e-6, "one column apart");
+  const heard = voices.length; g.cellClick(4, 3, g.cells[4][3]);
+  assert.ok(voices.length > heard, "and a later grid note sounds");
   assert.deepEqual({ ...g.mix }, { voice: 1, band: 0, drums: 0.295 }, "the valid siblings are kept through the load");
   // A settings upload carries them, and the server takes it.
   els.speak.onclick(); await runSaves();
@@ -747,6 +754,30 @@ test("D18: a held legacy tempo, corrected, whose save then fails says the cloud 
   assert.match(panel(), /progress syncs across your devices/);
 });
 
+// GPT's review 11, finding 3 and missing test 3: once a corrected tempo passes, the panel stops blaming it at once —
+// while its save is still out, and when the token can't be refreshed (offline, the account still cached).
+test("D18: a corrected tempo clears the held line before the save's answer comes, and offline it says the cloud is resting; both recover", async () => {
+  for (const way of ["a save still out", "offline"]) {
+    const put = deferred();
+    const { g, net, runSaves, panel, offline } = cloudGame();
+    net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })), () => put.promise);
+    await g.onSignedIn(false); await runSaves();
+    assert.match(panel(), HELD, `${way}: held`);
+    if (way === "offline") offline("ann");
+    g.tempoEl.value = 97; g.tempoEl.onchange();
+    const saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
+    assert.doesNotMatch(panel(), HELD, `${way}: the held line is gone at once`);
+    if (way === "offline") {
+      await saving; assert.equal(puts(net).length, 0, "nothing could be sent");
+      assert.match(panel(), /the cloud is resting just now\. What you play is kept on this device/, "the outage is told");
+      offline("ann", false); put.resolve(reply(200, { ok: true }));
+      g.commitProgress(); await runSaves();
+    } else { assert.equal(puts(net).length, 1, "the save is out"); put.resolve(reply(200, { ok: true })); await saving; }
+    assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 97);
+    assert.match(panel(), /progress syncs across your devices/, `${way}: recovered`);
+  }
+});
+
 // GPT's review 10, missing test 5: the check reads the garden as it is when the token comes back, and a new sign-in
 // straight from a held run starts afresh.
 test("D18: a push waiting for its token checks the garden as it is when the token comes back; a new sign-in from a held run shows its own outcome", async () => {
@@ -754,9 +785,9 @@ test("D18: a push waiting for its token checks the garden as it is when the toke
     const { g, net, runSaves, panel, holdTokens } = cloudGame();
     net.answer = answers(() => reply(200, null)); g.progress.settings.tempo = 97;
     await g.onSignedIn(false); const n = puts(net).length;
-    g.progress.settings.tempo = from; g.commitProgress();
+    g.progress.settings = { ...g.progress.settings, tempo: from }; g.commitProgress();
     const release = holdTokens("ann"); const pushing = runSaves(); await tick();
-    g.progress.settings.tempo = to;   // the settings change while the lookup waits
+    g.progress.settings = { ...g.progress.settings, tempo: to };   // a new settings object while the lookup waits, as a settings save makes
     release(); await pushing; for (let i = 0; i < 4; i++) await tick();
     if (sent) { assert.equal(puts(net).length, n + 1, `${from}→${to}: sent`); assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 97); }
     else { assert.equal(puts(net).length, n, `${from}→${to}: held`); assert.match(panel(), HELD); }

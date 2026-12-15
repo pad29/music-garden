@@ -122,7 +122,8 @@ Home's real form. Since D18 its uploads go through the real `checkProgress` (`ba
 the stored text loads on a second device: a 0.004 gain survives settings and package saves and the mixer
 (each slider moves only its own gain); start-up aligns this device's stored tempo with the dial and repairs
 an unusable gain; and a tempo the cloud can't take back holds the upload (panel, sign-up card) until the
-slider sets one, a sent save that fails then saying the cloud is resting. TUN-164: a famous tune's borrowed
+slider sets one, the line going as soon as a corrected garden passes (a failed, stalled or offline save then
+says the cloud is resting). TUN-164: a famous tune's borrowed
 tempo from before a load is never saved over the loaded garden's. The harness's Tempo range sanitizes as a
 native one does (text it can't read becomes the midpoint, 110). A failed load must
 send no `PUT` — not at sign-in, not on a later save, not from `cloudPush` — and the sign-in panel must say

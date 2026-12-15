@@ -15,7 +15,7 @@ let _cloudRun=0;   // bumped by every sign-in and sign-out: a load or push begun
 // § The cost switch), so both are "the cloud is resting".
 let cloudResting=false, _callSeq=0, _seenSeq=0;
 // The last progress save was held back for its tempo (cloudPush, D18): not an outage, so cloudResting is left alone.
-// Shown only while signed in; a save that is sent clears it, whatever the answer, and so does every new sign-in.
+// Shown only while signed in; a copy that passes the check clears it, whatever then happens, and so does a new sign-in.
 let _tempoHeld=false;
 const TEMPO_HELD=" — your garden is kept on this device for now: its tempo can't go up to the cloud as it is. Move the Tempo slider, and the game tries again.";
 // Call at the START of a cloud call; call what it returns with true/false when the call ends. A result applies
@@ -177,21 +177,22 @@ async function cloudPush(){ if(cloudSync!=="ready") return false;   // never ove
   // Another account in this one's place, or nobody — the token, or the offline answer, may still be this run's while
   // the cache names another: nothing is sent, no outage is reported, and this run may not write again.
   if(lostId(id) || !accountIs(acct.name,acct.sub)){ loseSync(); return false; }
-  const t=id.token; if(!t){ done(false); return false; }   // signed in, but offline: the cloud is resting
   // The copy that goes up, checked as it is serialised: a tempo that isn't the dial's whole number would be refused by
   // every load (or, as a string or null, by the server), so nothing is sent (D18). The cloud is not resting: this tab
-  // keeps writing, and the panel says the tempo holds the garden on this device until the slider sets one.
+  // keeps writing, and the panel says the tempo holds the garden on this device until the slider sets one. Checked
+  // before the offline answer, so a corrected tempo is never blamed for an outage.
   const copy=cloudCopy(progress);
   if(tempoHeld(copy)){ if(!_tempoHeld){ _tempoHeld=true; if(_authShowsSignedIn) renderAuth(); } return "held"; }
-  // This copy goes up: the tempo holds nothing back any more, whatever the answer — a failed save is cloudResting's to
-  // say, as TUN-87 has it, never hidden behind the held line.
-  const wasHeld=_tempoHeld; _tempoHeld=false;
+  // It passes: the tempo holds nothing back any more, and the panel says so now, before any answer — a failed or
+  // stalled save is cloudResting's to say, as TUN-87 has it, never hidden behind the held line.
+  if(_tempoHeld){ _tempoHeld=false; if(_authShowsSignedIn) renderAuth(); }
+  const t=id.token; if(!t){ done(false); return false; }   // signed in, but offline: the cloud is resting
   let ok=false;
   try{ const r=await fetch(AUTH.apiUrl+"/progress",{method:"PUT",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},body:JSON.stringify(copy)});
     ok=r.ok; }catch(e){}
   if(acct.run!==_cloudRun) return false;
   if(!accountIs(acct.name,acct.sub)){ loseSync(); return false; }   // whatever it did, it is not this account's to report now
-  done(ok); if(wasHeld && _authShowsSignedIn) renderAuth(); return ok; }
+  done(ok); return ok; }
 // A garden whose own tempo the cloud can't take back: present (null included) and not a whole number from 40 to 180, the
 // dial's. Every load refuses a fraction; the server refuses a string or null. Only a load of an old garden can put one
 // here now — boot aligns this device's own (boot.js) — and moving the Tempo slider replaces it (saveUserSettings).
