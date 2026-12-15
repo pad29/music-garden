@@ -975,3 +975,48 @@ stored tempo at 110, and an object whose conversion throws at 108, with no page 
 and four for finding 3 and the token-wait order (no redraw on clearing; no clearing; the offline answer before the
 check; the copy taken before the token wait).
 Suite on the fix: syntax OK; 1,641 pass, 0 fail, 5 skipped. `origin/main` unchanged (`08f7f0e`).
+
+## PR review round 12 — D18 build round 3 of 3, the last (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `a495f32`) — changes requested (High)
+<details><summary>GPT's review, verbatim</summary>
+
+## Changes required
+
+1. **High — A corrected save can be sent after the redraw revokes its permission to write.** Load legacy `"96"`, let the upload be held, then correct it to 97. If the initial account check succeeds but the new `renderAuth()` sees another account or a sign-out, it calls `dropSync()`. `cloudPush()` proceeds to PUT with the old token anyway. Its next run check happens after the request. This violates TUN-128’s write boundary. Recheck the run and readiness after the redraw, before sending. [cloudPush](https://github.com/pad29/music-garden/blob/a495f32/js/cloud.js#L174-L195) · [Redraw](https://github.com/pad29/music-garden/blob/a495f32/js/cloud.js#L325-L330) · [Revocation](https://github.com/pad29/music-garden/blob/a495f32/js/cloud.js#L144-L147)
+
+2. **Medium — Home can still blame a corrected tempo during a stalled token lookup.** After correcting a held `"96"` to 97, open Home while the retry awaits `freshId()`. The saved settings already contain 97, but `_tempoHeld` remains true throughout the debounce and potentially indefinitely during token refresh. The new test stalls the PUT only. Review 11’s finding 3 is closed for its two reported outcomes, but this earlier wait still exposes the misleading instruction. [Settings save](https://github.com/pad29/music-garden/blob/a495f32/js/persistence.js#L30-L32) · [Token wait and clearing](https://github.com/pad29/music-garden/blob/a495f32/js/cloud.js#L174-L189) · [Panel](https://github.com/pad29/music-garden/blob/a495f32/js/cloud.js#L331-L335)
+
+3. **Low — The test documentation incorrectly promises a resting message during a stalled PUT.** Starting from a successful GET, the corrected upload clears `_tempoHeld` while `cloudResting` remains false. The panel says “progress syncs across your devices” until a failure actually arrives. The new test checks only that the held line disappears during this interval. Correct the documentation and assert the intended pending status. [Documentation](https://github.com/pad29/music-garden/blob/a495f32/tests/README.md#L124-L126) · [Status calculation](https://github.com/pad29/music-garden/blob/a495f32/js/cloud.js#L30-L32) · [Test](https://github.com/pad29/music-garden/blob/a495f32/tests/cloud-sync.test.mjs#L757-L778)
+
+4. **Low — The Home-form test overstates its persistence checks.** Its assertion labelled “the device’s save” reads `g.progress`, not `mg_progress`. The read-aloud check also passes if that action merely resends Band’s unchanged settings. Check the stored settings and the changed `speak` value in the second accepted body. [Home-form test](https://github.com/pad29/music-garden/blob/a495f32/tests/garden-card.test.mjs#L1371-L1378) · [Read-aloud handler](https://github.com/pad29/music-garden/blob/a495f32/js/play-scope.js#L156-L158)
+
+## Missing tests
+
+1. Correct a held tempo and make the real clearing redraw the first account check to observe another user, then nobody. Require sync off, zero PUTs, and no further writes when the original account returns without a fresh load.
+2. Correct a held tempo, suspend the retry’s token lookup, and reopen Home. Require the obsolete slider instruction to disappear before releasing the lookup. Exercise successful and offline completion.
+3. Fail token refresh **while the legacy tempo is still invalid**, with the account cached. Require `"held"`, zero PUTs, unchanged `cloudResting`, writes enabled, and the held message. The current offline test corrects the tempo first.
+4. Assert the precise panel status while the corrected PUT is pending, then after failure and recovery.
+5. Through Home’s form, inspect `mg_progress` after each settings action and verify the read-aloud toggle changes `speak` in both storage and the accepted PUT while preserving 96 BPM and the edited gains.
+
+Review 11’s findings 4 and 5 are closed. Missing tests 4 and 5 are satisfied, and I accept the recorded native-browser verification for test 6. The in-scope half of test 1 reaches Home’s real form. I found no caller mistaking `"held"` for success or an outage, and no new exploitable disclosure in the changed documentation or tests. TUN-166 remains deferred under D20.
+
+Read-only source review. No files changed or PR code executed. The suite result remains the author’s 1,641 passed, 0 failed, 5 skipped.
+
+**Changes requested on `a495f32`**
+
+</details>
+
+### My answers (round 12) — not built: the third build round was the last (D18.5)
+1. **High, a corrected save can be sent after the redraw revokes its right to write — agreed; new, and caused by my
+   round-11 fix (`a495f32`).** The early `renderAuth()` that clears the held line can find the account gone or
+   replaced and call `dropSync()`, and `cloudPush` then sends with the old token; its next run check comes after the
+   request. A TUN-128 write-boundary regression. Fix (not built): re-check the run and readiness after that redraw,
+   before sending — or clear the flag without redrawing there. Missing test 1.
+2. **Medium, the held line stays during the debounce and a stalled token lookup — agreed; it extends review 11's
+   finding 3 to an earlier window** (the flag clears only once the push runs its check, after `freshId()`). Fix (not
+   built): clear the flag when a settings save writes a whole tempo, or check the stored settings when the panel draws.
+   Missing tests 2 and 3.
+3. **Low, `tests/README.md` promises a resting line while a PUT is pending — agreed:** while it is pending the panel
+   says "progress syncs across your devices" until a failure arrives. Doc and test (missing test 4).
+4. **Low, the Home-form test reads `g.progress`, not `mg_progress`, and doesn't check `speak` changed — agreed;**
+   test-only (missing test 5).
+None of the four repeats TUN-166's findings (GPT: "TUN-166 remains deferred under D20").
