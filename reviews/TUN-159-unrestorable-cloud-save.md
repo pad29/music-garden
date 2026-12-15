@@ -799,3 +799,55 @@ Orchestrator and none came within 90 seconds; Web Audio's real gains; the held p
 account in a worker's browser, and no backend reachable from it); `file://` (not touched by this change). These go
 on the owner's playtest list.
 Suite on the build: syntax OK; 1,635 pass, 0 fail, 5 skipped.
+
+## PR review round 10 — D18 build round 1 of 3 (`gpt-6.2-astra`, `ask.sh` fresh, read-only, on `2aa5d74`) — changes requested (High)
+<details><summary>GPT's review, verbatim</summary>
+
+## Changes required
+
+1. **High — An unrelated mixer edit can overwrite the cloud garden’s saved tempo.** Start as a guest at 108 BPM, play a famous-tune reward, then sign in through Home to a garden saved at 96 BPM with Melody `0.004`. The restore sets the dial to 96 but leaves the guest’s `tempoOnLoan` at 108. Moving only Band calls `saveUserSettings()`, which reads 108 from `playerTempo()`. The PUT passes the new guard and the real validator. The next device plays at 108. The stale loan predates D18, but this exact garden was refused on `05b4d51` and now loads and can be overwritten. Applying an explicit cloud tempo must also supersede the previous garden’s loan. [Loan capture](https://github.com/pad29/music-garden/blob/2aa5d74/js/famous.js#L264) · [Cloud restore](https://github.com/pad29/music-garden/blob/2aa5d74/js/cloud.js#L237) · [Tempo used for saving](https://github.com/pad29/music-garden/blob/2aa5d74/js/playback.js#L9) · [Mixer save](https://github.com/pad29/music-garden/blob/2aa5d74/js/save-share.js#L293)
+
+2. **Medium — A failed retry leaves Home blaming a tempo the player already corrected.** Load legacy `"96"`, let the scheduled save be held, move Tempo to 97, then have the PUT return `503`. The request contains a valid 97 and `cloudResting` becomes true. `_tempoHeld` also remains true, and the panel gives it precedence. The player is told to move Tempo again while the cloud is unavailable. This regresses TUN-87’s outage message. The retry outcome must be visible even if the held flag is retained until a successful PUT. [PUT completion](https://github.com/pad29/music-garden/blob/2aa5d74/js/cloud.js#L189-L193) · [Panel precedence](https://github.com/pad29/music-garden/blob/2aa5d74/js/cloud.js#L329) · [Documented outage behavior](https://github.com/pad29/music-garden/blob/2aa5d74/backend/README.md#L495-L502)
+
+3. **Low — The opening-melody test passes if the loaded stage never schedules or plays its opening.** The test taps the grid but never enters the package from Home, so boot’s `openingQuiet` rule still silences the opening. It then calls `openingDue()` itself, supplies fallback notes if the stage has none, and makes no assertion that a note was booked. The new visible-title assertion closes round 9’s Low. The requested opening-timer regression remains untested. [Test](https://github.com/pad29/music-garden/blob/2aa5d74/tests/cloud-sync.test.mjs#L515-L525) · [Entry and timer rules](https://github.com/pad29/music-garden/blob/2aa5d74/js/level-engine.js#L31-L48) · [Home package entry](https://github.com/pad29/music-garden/blob/2aa5d74/js/home.js#L64-L70)
+
+4. **Low — The documented validator round trip covers only some D18 uploads.** The mixer test validates Band’s PUT, then checks only three JSON fields for Melody and Reset. An invalid field elsewhere in either body would pass. The package-save test also starts with a PUT already queued by the cloud restore’s `renderLevel()`. Removing its explicit `savePackageProgress()` call still leaves one PUT carrying the expected level and gains. The tests establish the basic `0.004` round trip, but overstate which actions and bodies they verify. [Mixer assertions](https://github.com/pad29/music-garden/blob/2aa5d74/tests/cloud-sync.test.mjs#L604-L611) · [Package-save assertion](https://github.com/pad29/music-garden/blob/2aa5d74/tests/cloud-sync.test.mjs#L573-L583) · [Save queued during render](https://github.com/pad29/music-garden/blob/2aa5d74/js/level-engine.js#L108) · [Test documentation](https://github.com/pad29/music-garden/blob/2aa5d74/tests/README.md#L121-L125)
+
+5. **Low — The build record gives the wrong boot BPM for a plain object.** A stored `{}` converts to `"[object Object]"` without throwing. The native range input sanitizes that invalid text to its midpoint, **110** for this dial. The documented 108 applies to the tested object whose conversion *throws*, leaving the initial value intact. Boot itself correctly reads back the dial. The record and test double conflate those cases. [Build record](https://github.com/pad29/music-garden/blob/2aa5d74/reviews/TUN-159-unrestorable-cloud-save.md#L760) · [Range markup](https://github.com/pad29/music-garden/blob/2aa5d74/index.html#L725) · [Test double](https://github.com/pad29/music-garden/blob/2aa5d74/tests/harness.mjs#L113-L119) · [HTML range sanitization](https://html.spec.whatwg.org/multipage/input.html#range-state-(type=range))
+
+## Missing tests
+
+1. Establish the 108 BPM guest loan through a famous tune, sign in through Home to the 96 BPM garden, and move only Band. Require a new PUT accepted by `checkProgress`, then load its stored text on a fresh device and assert 96 BPM, Melody `0.004`, and the edited Band gain.
+2. Load legacy `"96"` and drain the save queued by the restore itself. Require zero PUTs and the held line. Move Tempo to 97, return `503`, and assert the resting panel, retained local progress, and unchanged cloud bytes. Let a later save succeed and assert that both warnings clear.
+3. During a pending boot GET, enter Garden Basics from Home at device index 1. Release *Answer the Garden*, fire the **captured 350 ms callback**, and assert that its three echo notes were booked. Keep the title transition, usable reverb, and subsequent grid-note assertions.
+4. Drain the restore’s pending save before the package action, advance to a distinguishable level, and require one additional PUT containing that level. For Band, Melody, and Reset, require one PUT per action, validate each complete body, and restore its exact gains on a fresh device.
+5. Hold a push’s token lookup while the settings change. Release it and assert that the body checked and sent reflects the settings at release. Also start a new sign-in directly from a held run without calling `doSignOut()` first. The existing sign-out/sign-in sequence cannot distinguish clearing the line at sign-out from clearing it in `signedInRun()`. [Existing lifetime test](https://github.com/pad29/music-garden/blob/2aa5d74/tests/cloud-sync.test.mjs#L671-L678)
+6. Check a plain `{}` and the throwing object separately against a native Tempo input. Require the dial and stored values to agree at 110 and 108 respectively.
+
+The round-9 gain lockout and device-side audio initialization defect are closed in the code. The first-upload guard checks the outgoing copy after account verification, and I found no caller treating `"held"` as a successful PUT. The card focuses Done, failed cloud loads still disable writes, and the boot repairs follow `?reset` and stay off the cloud-load path. I found no additional quest tempo-commit regression or new exploitable disclosure in the reviewed docs and tests.
+
+This was a read-only source review. The suite result is the author’s **1,635 passed, 0 failed, 5 skipped**. Native mixer interaction, audible playback, and the signed-in UI remain unverified in a browser.
+
+**Changes requested on `2aa5d74`**
+
+</details>
+
+### My answers (round 10) — not built: a High stops the build rounds for the owner
+1. **High, an unrelated mixer edit can save a famous tune's borrowed tempo over the loaded garden's — real; it is
+   TUN-164's defect, which the owner ruled a separate ticket (D10, part 2, 2026-12-13).** It is not caused by D18:
+   on `main` and on `05b4d51` the same happens to any valid garden with a saved tempo (a 29% melody, say) after a
+   famous tune borrowed the slider. GPT's point is that D18 makes more gardens loadable (one with a 0.004 gain), so
+   the defect now reaches gardens that `05b4d51` refused. The fix is TUN-164's one rule — applying a cloud tempo
+   ends the loan (`tempoOnLoan=null` where `applyProgress` sets the dial) — with GPT's missing test 1. **Whether to
+   fold TUN-164 in here, or keep D10.2 and merge with it open, is the owner's decision.**
+2. **Medium, a failed retry after the held tempo was corrected keeps the held line over the outage line — agreed.**
+   Fix: clear the held flag as soon as a body passes the check and is sent, whatever the answer; the outcome is then
+   `cloudResting`'s, as TUN-87 says. Missing test 2.
+3. **Low, the opening test calls `openingDue` itself — agreed;** test-only (missing test 3: Home entry, the captured
+   350 ms callback, three echo notes booked). I listed it as a departure in *Built*.
+4. **Low, the validator round trip covers only some uploads — agreed;** test-only (missing test 4).
+5. **Low, the record's 108 for a plain object — agreed:** in a browser `{}` converts to `"[object Object]"`, which
+   the range input sanitises to its midpoint 110; 108 holds only for the object whose conversion throws (the dial
+   keeps its starting value). The test harness's range stub uses the starting value for both; the record's *Built*
+   list is corrected by this note, and missing test 6 checks the two cases apart.
+Missing test 5 (a held token lookup; a new sign-in straight from a held run) — agreed, test-only.
