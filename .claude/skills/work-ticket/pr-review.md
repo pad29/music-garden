@@ -91,7 +91,7 @@ shows the limit (it is a GPT job: take the GPT lock):
 
 ```bash
 printf 'Reply with one word: ok\n' > .claude/gpt/prompt.txt
-.claude/gpt/ask.sh fresh read-only gpt-6.2-astra .claude/gpt/prompt.txt
+.claude/gpt/ask.sh fresh read-only gpt-6.3-astra .claude/gpt/prompt.txt
 ```
 
 When the limit is spent it exits 69, with the reset time when codex gave one (above). At the limit, either
