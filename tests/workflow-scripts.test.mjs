@@ -1046,7 +1046,7 @@ const started = { type: "thread.started", thread_id: "t-new" };
 // A copy of ask.sh runs from the sandbox, so its .last-* and .thread-id files never touch the
 // worktree's. The stub codex logs each call, plays back $FAKE_STATE/<fresh|resume>.events on stdout,
 // writes <kind>.answer to the -o file, and exits with <kind>.exit.
-function ask({ mode = "fresh", fresh = {}, resume, threadId } = {}) {
+function ask({ mode = "fresh", fresh = {}, resume, threadId, model = "gpt-6.3-astra" } = {}) {
   const sb = sandbox();
   try {
     writeFileSync(join(sb.dir, "bin", "codex"), `#!/usr/bin/env bash
@@ -1071,7 +1071,7 @@ exit "$(cat "$s/$kind.exit" 2>/dev/null || echo 0)"
     copyFileSync(askScript, join(gpt, "ask.sh"));
     writeFileSync(join(gpt, "prompt.txt"), "the prompt\n");
     if (threadId) writeFileSync(join(gpt, ".thread-id"), threadId);
-    const res = spawnSync(bash, runScript(join(gpt, "ask.sh"), mode, "read-only", "gpt-6.2-astra", posix(join(gpt, "prompt.txt"))),
+    const res = spawnSync(bash, runScript(join(gpt, "ask.sh"), mode, "read-only", model, posix(join(gpt, "prompt.txt"))),
       { env: sb.env, encoding: "utf8" });
     const callsFile = join(sb.state, "codex.calls"), idFile = join(gpt, ".thread-id");
     return {
@@ -1116,7 +1116,7 @@ test("ask.sh: a model refusal exits 1 with codex's error, after one call on the 
   // retry it or fall back to another model.
   const msg = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error",
     message: "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.", code: "model_not_found" } });
-  const r = ask({ fresh: { exit: 1, events: events(started, { type: "error", message: msg },
+  const r = ask({ model: "gpt-6.2-astra", fresh: { exit: 1, events: events(started, { type: "error", message: msg },
     { type: "turn.failed", error: { message: msg } }) } });
   assert.strictEqual(r.code, 1, r.err);
   assert.strictEqual(r.out, "");
@@ -1255,7 +1255,7 @@ test("ask.sh: with no codex on PATH it exits 127 and says so", { skip }, () => {
     const bare = "PATH=/usr/bin:/bin; ";
     const which = spawnSync(bash, ["-c", bare + "command -v codex || echo none"], { env: sb.env, encoding: "utf8" }).stdout.trim();
     assert.strictEqual(which, "none", "no codex on the bare PATH");
-    const r = spawnSync(bash, ["-c", bare + 'exec "$BASH" "$@"', "_", join(gpt, "ask.sh"), "fresh", "read-only", "gpt-6.2-astra",
+    const r = spawnSync(bash, ["-c", bare + 'exec "$BASH" "$@"', "_", join(gpt, "ask.sh"), "fresh", "read-only", "gpt-6.3-astra",
       posix(join(gpt, "prompt.txt"))], { env: sb.env, encoding: "utf8" });
     assert.strictEqual(r.status, 127, r.stderr);
     assert.strictEqual(r.stdout, "");

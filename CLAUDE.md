@@ -66,7 +66,8 @@ When the owner says any of these, route to GPT and do **not** do the work yourse
 
 ## Calling GPT
 
-Both routes run **GPT 6.2 Astra (`gpt-6.2-astra`)** at effort high (owner, 2026-11-20):
+GPT work runs on **GPT 6.3 Astra (`gpt-6.3-astra`)** at effort high (owner, 2026-12-14; 6.2 from
+2026-11-20); AO's reviewer keeps the model its own setting names (§ AO, *Model settings*):
 
 - **`.claude/gpt/ask.sh`**, which you call **yourself** — never through a Claude subagent (AO workers may
   not use them, and a subagent spends Claude credits relaying). Claude credits are the scarcer budget
@@ -83,8 +84,8 @@ Both routes run **GPT 6.2 Astra (`gpt-6.2-astra`)** at effort high (owner, 2026-
 for, how to report back. Where their invocation disagrees with this section, this wins.
 
 ```bash
-.claude/gpt/ask.sh fresh read-only       gpt-6.2-astra .claude/gpt/prompt.txt   # design, design review, PR review
-.claude/gpt/ask.sh fresh workspace-write gpt-6.2-astra .claude/gpt/prompt.txt   # L's test pass (may write tests/)
+.claude/gpt/ask.sh fresh read-only       gpt-6.3-astra .claude/gpt/prompt.txt   # design, design review, PR review
+.claude/gpt/ask.sh fresh workspace-write gpt-6.3-astra .claude/gpt/prompt.txt   # L's test pass (may write tests/)
 ```
 
 - Run it in the background; a call takes minutes.
