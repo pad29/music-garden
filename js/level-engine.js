@@ -6,10 +6,10 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // silenced. A redraw of that same stage (a sign-in's cloud load landing on the level the player is on, early or
 // late) keeps it as it is; drawing another stage frees it. 🔊 Listen and the ▶ Play button spend it — heard, so a
 // sign-in onto the same stage does not give it back (TUN-132) — and a scripted start() (a reveal, Jam) does not.
-// Listen's primary pointerdown cancels what is pending. A Space press on Listen only DEFERS the booking (TUN-132):
-// a phrase due while the key is down is kept aside (openingReady); the click spends it, and a press that goes nowhere
-// (focus moved away, or a release with no click) gives what was kept aside the 350 ms pause (nothing else: a timer
-// still pending keeps its time, and a wait keeps its half-second).
+// A press on Listen — Space (TUN-132) or a primary pointer (TUN-155) — only DEFERS the booking: a phrase due while it is
+// down is kept aside (openingReady); the click spends it, and a press that goes nowhere (a key press: focus moved away,
+// or a release with no click; a pointer: 350 ms after its release, see openingPointerUp) lets what was kept aside
+// play (nothing else: a timer still pending keeps its time, and a wait keeps its half-second).
 // The page's OWN draws never play it: the boot's, and a signed-in reload's cloud load, wherever it lands. Until the
 // player navigates — a package or the Studio from Home, Next, a quest — or signs in themselves (authBusy: the
 // sign-in form's load, which also gives a stage the reload silenced its entry back), every entry is silent, and
@@ -25,10 +25,11 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // (Notes already booked on a running clock are left to finish.)
 let openingTimer=null, openingNotes=null, openingWaits=null, openingUntil=0, openingHooked=null,
   openingStage=null, openingSilenced=false, openingQuiet=true, openingKeyDown=0, openingKeyPresses=0, openingReady=null;   // openingKeyDown: the Space press now down (its number), or 0
-function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // Listen's press; leaving
+const openingPointers=new Map();   // the pointer presses that may still bring a click: pointerId → its press (TUN-155)
+function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // heard; leaving; ▶ Play pressed over a Space press
 function spendOpening(){ openingKeyDown=0; cancelOpening(); openingSilenced=false; }   // heard: Listen's click (which ends a Space press too: Enter's, mid-Space, leaves Space no click), ▶ Play
 function leaveOpening(){ cancelOpening(); openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
-function playerEnters(){ openingQuiet=false; leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
+function playerEnters(){ openingQuiet=false; openingPointers.clear(); leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
 function openingSoon(notes){ clearTimeout(openingTimer); openingNotes=notes;
   openingTimer=setTimeout(()=>{ openingTimer=null; openingNotes=null; openingDue(notes); }, 350); }
 function openingFor(st,notes){
@@ -45,14 +46,15 @@ function openingDue(notes){ initAudio();
   openingWaits=notes; openingUntil = actx.state==="suspended" ? performance.now()+500 : Infinity;
   if(openingHooked!==actx){ openingHooked=actx; actx.addEventListener("statechange",clockStarted); }
   if(actx.state==="suspended") actx.resume(); }   // the page has had a click (a navigation, a sign-in): this starts it
-function bookOpening(notes){ if(openingKeyDown){ openingReady=notes; return; } playPhrase(notes); }   // Space down on Listen: kept aside
+function bookOpening(notes){ if(openingKeyDown || openingPointers.size){ openingReady=notes; return; } playPhrase(notes); }   // a press on Listen is down: kept aside
 function clockStarted(){ if(!openingWaits) return;
   if(performance.now()>openingUntil){ openingWaits=null; return; }   // too late: it would come with an unrelated tap — dropped, Home or not
   if(actx.state==="interrupted"){ openingUntil=Infinity; return; }   // the system took the clock inside the wait: it waits for the system
   if(actx.state!=="running") return;
   if(homeUp()){ openingUntil=Infinity; return; }   // started behind Home in time: held until Home is left
   const n=openingWaits; openingWaits=null; bookOpening(n); }
-function releaseOpening(){ if(performance.now()>openingUntil) openingWaits=null;   // every way off Home — but a wait that ran out stays dropped
+function releaseOpening(){ openingPointers.clear();   // Home covered Listen: a press from before it brings no click
+  if(performance.now()>openingUntil) openingWaits=null;   // every way off Home — but a wait that ran out stays dropped
   const n=openingWaits || openingNotes || openingReady; if(!n) return;   // the pause starts now — for one a Space press kept aside, too
   openingWaits=openingReady=null; openingSoon(n); }
 function openingKeyPress(){ openingKeyDown=++openingKeyPresses; }   // Space down on Listen: its click comes on release, if at all
@@ -60,6 +62,14 @@ function openingKeyUp(){ const p=openingKeyDown; setTimeout(()=>openingKeyGone(p
 function openingKeyGone(p=openingKeyDown){ if(p!==openingKeyDown) return;   // a later press is down: not this one's to end
   openingKeyDown=0; const n=openingReady; openingReady=null; if(n) openingSoon(n); }   // no click came: what was kept aside plays after the
   // 350 ms pause, as from Home (▶ Play pressed meanwhile cancels it from its pointerdown, in js/playback.js)
+// A pointer press on Listen (TUN-155). Its release lands on whatever is under the pointer, so js/playback.js hears it on
+// the window, by pointerId: another finger's ends nothing. A release on Listen brings a click; one off it, or a cancelled
+// press, brings none. A touch's click may come later than the next task, so the press ends 350 ms after the release.
+function openingPointerDown(id){ openingPointers.set(id,{}); }
+function openingPointerUp(id){ const press=openingPointers.get(id); if(!press) return;
+  setTimeout(()=>{ if(openingPointers.get(id)!==press) return;   // this pointer has pressed again since, or the player has moved on
+    openingPointers.delete(id); const n=openingReady; openingReady=null; if(n) openingDue(n); },350); }   // kept aside still: no click came to spend it (another press still down keeps it aside again)
+function openingPointersLost(){ for(const id of openingPointers.keys()) openingPointerUp(id); }   // the window was left: the release may never be heard
 function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/modes/grids/flags so a level or step starts clean
   pendingReveal=null; revealRestore=null; revealHarm=revealSync=false;   // drop any reveal in flight
   clearContourGhost(); hideChoices(); setBeatGuide(false); setPhraseGuide(false); setDensityMeter(false); setColorReveal(null); setMood(null); setMotifGuide(false); setFeelRow(false); setWobbleMeter(false);   // drop any contour/pulse/phrase/density/color-reveal/mood/motif/feel/wobble UI

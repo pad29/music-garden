@@ -74,7 +74,7 @@ const progressOn = (pkg, level, extra = {}) => ({ v: 1, name: "Ann", current: pk
 const button = () => { const ls = {};
   return { onclick: null, style: {}, textContent: "", classList: { toggle() {}, add() {}, remove() {} },
     addEventListener(type, fn) { (ls[type] ||= []).push(fn); },
-    fire(type, props = {}) { for (const fn of ls[type] || []) fn({ type, button: 0, ...props }); } }; };
+    fire(type, props = {}) { for (const fn of ls[type] || []) fn({ type, button: 0, pointerId: 1, ...props }); } }; };
 
 /**
  * A page load. `progress` is the save on this device (none: a fresh visitor). `session` stands in a signed-in
@@ -1037,7 +1037,7 @@ test("TUN-132 L1: an interruption inside the wait, recovered while Space is down
   }
 });
 
-test("TUN-132 L1: Space down, then a primary pointer press on Listen (it cancels), then blur: the blur does not bring back what the press cancelled", async () => {
+test("TUN-132 L1: Space down, then a primary pointer press on Listen (held down), then blur: the blur plays nothing while the pointer is still down", async () => {
   const { timers, notes, listen, played, g } = pageLoad({ progress: progressOn("intro", 0) });
   await played();
   g.openPkg(QA, CALM_BOLD);
@@ -1405,3 +1405,189 @@ test("TUN-132 round 4: Space held, an early right-press on ▶ Play blurs Listen
   timers.advance(50); win("pointerup", { target: play, button: 2 }); await realTurn(); timers.fire(); await settle();
   onceRunning(g, notes, g.curCall());
 });
+
+// ---- TUN-155: a pointer press on Listen defers the opening, as Space does; one that brings no click lets it play ----
+
+for (const [mode, pendingResume] of RESUME_MODES) {
+  const check = (name, run) => test(`TUN-155 ${name} [${mode}]`, run);
+  /** 6/9 (or `lvl` of `pkg`) entered from Home on a running clock. `at(ms)` moves to that time after the entry; `up()`
+   *  releases the pointer (off Listen, or anywhere: the window hears it), a real task included. */
+  const entered = async (pkg = QA, lvl = CALM_BOLD) => {
+    const t = pageLoad({ progress: progressOn("intro", 0), pendingResume });
+    await t.played();
+    t.g.openPkg(pkg, lvl);
+    return withClock(t); };
+  const withClock = t => { let now = 0;
+    t.at = async ms => { t.timers.advance(ms - now); now = ms; await settle(); };
+    t.up = async (props = {}, type = "pointerup") => { t.win(type, props); await realTurn(); };
+    t.silent = why => assert.deepEqual(t.notes, [], why);
+    return t; };
+
+  check("pressed on Listen inside the 350 ms, dragged off, released elsewhere (no click): the call once", async () => {
+    const t = await entered();
+    await t.at(300); t.listen.fire("pointerdown");
+    await t.at(600); t.silent("the pointer is still down: kept aside");
+    await t.up(); await t.at(949); t.silent("a touch's click could still come");
+    await t.at(950); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.at(3000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("dragged off and released long before the deadline: the call at its own 350 ms", async () => {
+    const t = await entered(ECHO_PKG, ECHO_LVL);
+    await t.at(0); t.listen.fire("pointerdown"); await t.up();
+    await t.at(349); t.silent("not yet due");
+    await t.at(350); await t.at(3000); onceRunning(t.g, t.notes, t.g.curStage().echo);
+  });
+
+  check("a completed press, inside the 350 ms or across it, its click with the release or late (touch): Listen's copy only", async () => {
+    for (const [down, release, click] of [[100, 150, 150], [340, 370, 370], [340, 345, 360], [100, 900, 900], [340, 400, 700]]) {
+      const t = await entered(), what = `down ${down}, up ${release}, click ${click}`;
+      await t.at(down); t.listen.fire("pointerdown");
+      await t.at(release); if (click > release) await t.up(); else t.win("pointerup");
+      await t.at(click); t.silent(`${what}: nothing before the click`);
+      t.listen.onclick(); onceRunning(t.g, t.notes, t.g.curCall());
+      await realTurn(); await t.at(3000); onceRunning(t.g, t.notes, t.g.curCall());
+      t.notes.length = 0; t.g.openPkg(ECHO_PKG, ECHO_LVL); await t.at(3350);
+      onceRunning(t.g, t.notes, t.g.curStage().echo);   // and nothing is left held for the next entry
+    }
+  });
+
+  check("a right press on Listen, still down at the deadline: no Listen, the call at its own 350 ms", async () => {
+    const t = await entered();
+    await t.at(100); t.listen.fire("pointerdown", { button: 2 });
+    await t.at(350); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.up({ button: 2 }); await t.at(3000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a primary Listen press spanning a cloud move: the destination's echo at the release only (GPT, TUN-132's test pass); dragged off: once, after it", async () => {
+    for (const ends of ["click", "dragged off"]) {
+      const t = withClock(pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, pendingResume }));
+      await settle(); t.tap(); await settle(); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD);
+      await t.at(300); t.listen.fire("pointerdown");
+      t.cloud.resolve(progressOn(ECHO_PKG, ECHO_LVL, { updatedAt: 2 })); await settle();
+      assert.equal(t.g.levelIdx, ECHO_LVL);
+      assert.equal(t.listen.style.display, "", "the same Listen button is still there");
+      await t.at(700); t.silent("nothing at the destination's deadline");
+      if (ends === "click") { t.win("pointerup"); t.listen.onclick(); } else await t.up();
+      await t.at(3000); onceRunning(t.g, t.notes, t.g.curStage().echo);
+    }
+  });
+
+  check("▶ Play pressed while Space holds Listen, a cloud move during the press (GPT, TUN-132 round 4): the new stage's call once — the field's on a click, its own if dragged off", async () => {
+    for (const ends of ["click", "dragged off"]) {
+      const t = withClock(pageLoad({ progress: progressOn(ECHO_PKG, ECHO_LVL), session: true, pendingResume }));
+      try {
+        await settle(); t.tap(); await settle(); t.home.onclick(); t.g.openPkg(ECHO_PKG, ECHO_LVL);
+        const phrases = []; const real = t.g.playPhrase; t.g.playPhrase = n => { phrases.push(n); real(n); };
+        await t.at(100); t.listen.fire("keydown", { key: " " });
+        await t.at(200); t.play.fire("pointerdown"); t.listen.fire("blur");
+        await t.at(250); t.cloud.resolve(progressOn(QA, CALM_BOLD, { updatedAt: 2 })); await settle();
+        assert.equal(t.g.levelIdx, CALM_BOLD);
+        await t.at(650); assert.deepEqual(phrases, [], "nothing at the new stage's deadline: Play is still down");
+        if (ends === "click") {
+          t.win("pointerup"); t.play.onclick(); await t.at(3000);
+          assert.deepEqual(phrases, [], "no automatic copy"); assert.equal(t.g.playing, true);
+          t.page.contexts[0].currentTime = 30; t.g.pump(); t.g.stop();
+        } else { await t.up(); await t.at(3000); assert.equal(phrases.length, 1); }
+        onceRunning(t.g, t.notes, t.g.curCall());
+      } finally { if (t.g.playing) t.g.stop(); }
+    }
+  });
+
+  check("▶ Play pressed while Space holds Listen, dragged off and released on the same stage: the opening is lost (the owner, TUN-132 D12)", async () => {
+    const t = await entered();
+    await t.at(340); t.listen.fire("keydown", { key: " " });
+    await t.at(400); t.play.fire("pointerdown"); t.listen.fire("blur");
+    await t.at(500); await t.up(); await t.at(3000); t.silent("lost");
+  });
+
+  check("two pointers on Listen, one clicks, and a cloud move comes while the other is still down: its click is the new echo's only copy", async () => {
+    const t = withClock(pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, pendingResume }));
+    await settle(); t.tap(); await settle(); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD);
+    await t.at(300); t.listen.fire("pointerdown"); t.listen.fire("pointerdown", { pointerId: 7 });
+    await t.at(320); t.win("pointerup", { pointerId: 7 }); t.listen.onclick(); onceRunning(t.g, t.notes, t.g.curCall());
+    t.notes.length = 0; t.cloud.resolve(progressOn(ECHO_PKG, ECHO_LVL, { updatedAt: 2 })); await settle();
+    await t.at(1500); t.silent("the first pointer is still down");
+    t.win("pointerup"); t.listen.onclick(); await t.at(3000); onceRunning(t.g, t.notes, t.g.curStage().echo);
+  });
+
+  check("another pointer's release or cancel ends nothing: the press still holds, and its click is the only copy", async () => {
+    for (const type of ["pointerup", "pointercancel"]) {
+      const t = await entered();
+      await t.at(300); t.listen.fire("pointerdown");
+      await t.at(320); await t.up({ pointerId: 7 }, type);
+      await t.at(900); t.silent(`the other pointer's ${type}`);
+      t.win("pointerup"); t.listen.onclick(); await t.at(3000);
+      onceRunning(t.g, t.notes, t.g.curCall());
+    }
+  });
+
+  check("two pointers on Listen, one dragged off: the other's click is the only copy", async () => {
+    const t = await entered();
+    await t.at(300); t.listen.fire("pointerdown"); t.listen.fire("pointerdown", { pointerId: 7 });
+    await t.at(330); await t.up({ pointerId: 7 });
+    await t.at(900); t.silent("the first is still down");
+    t.win("pointerup"); t.listen.onclick(); await t.at(3000);
+    onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("dragged off, then the same pointer presses Listen again within 350 ms: the first press's end leaves the second alone", async () => {
+    const t = await entered();
+    await t.at(300); t.listen.fire("pointerdown"); await t.at(400); await t.up();
+    await t.at(600); t.listen.fire("pointerdown");
+    await t.at(1000); t.silent("the second press is down");
+    t.win("pointerup"); t.listen.onclick(); await t.at(3000);
+    onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("the browser cancels the press (it takes the touch for a scroll): the call once", async () => {
+    const t = await entered();
+    await t.at(300); t.listen.fire("pointerdown"); await t.at(400); await t.up({}, "pointercancel");
+    await t.at(3000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("dragged off, then ▶ Play within the 350 ms after the release: the field's call only", async () => {
+    const t = await entered();
+    try {
+      const phrases = []; const real = t.g.playPhrase; t.g.playPhrase = n => { phrases.push(n); real(n); };
+      await t.at(300); t.listen.fire("pointerdown"); await t.at(400); await t.up();
+      await t.at(500); t.play.onclick(); await t.at(3000);
+      assert.deepEqual(phrases, []); assert.equal(t.g.playing, true);
+    } finally { if (t.g.playing) t.g.stop(); }
+  });
+
+  check("a release lost outside the page: the window's blur ends the press; so do Home and the player's own navigation", async () => {
+    let t = await entered();
+    await t.at(300); t.listen.fire("pointerdown"); await t.at(400); await t.up({}, "blur");
+    await t.at(3000); onceRunning(t.g, t.notes, t.g.curCall());
+
+    t = await entered();                                  // no blur either: Home opened and closed (by keyboard)
+    await t.at(300); t.listen.fire("pointerdown"); await t.at(400); t.home.onclick();
+    await t.at(1000); t.silent("behind Home"); t.homeclose.onclick();
+    await t.at(1349); t.silent("Close's pause"); await t.at(1350); onceRunning(t.g, t.notes, t.g.curCall());
+
+    t = await entered();                                  // …or on to the next step with Next, Home never up
+    finishStep(t.g, t.next, t.notes, t.play); t.listen.fire("pointerdown"); await t.at(1000);
+    t.next.onclick(); await t.at(1349); t.silent("Next's own pause");
+    await t.at(1350); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("dragged off as 🏠 Home comes up inside the 350 ms after the release: nothing on the map, the call once after Close", async () => {
+    const t = await entered();
+    await t.at(300); t.listen.fire("pointerdown"); await t.at(400); await t.up();
+    await t.at(500); t.home.onclick(); await t.at(2000); t.silent("on the map");
+    t.homeclose.onclick(); await t.at(2349); t.silent("Close's pause");
+    await t.at(2350); await t.at(5000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a press on Listen over a suspended wait, dragged off: a clock that starts in time gives the call once; one that does not, nothing", async () => {
+    for (const starts of [500, 900]) {                    // the wait runs 350 → 850 ms
+      const t = withClock(await suspendedNav(pendingResume));
+      await t.at(400); t.silent("the clock is not running"); t.listen.fire("pointerdown");
+      await t.at(starts); t.clockStarts(); await settle();
+      await t.at(1000); t.silent("the press is still down"); await t.up();
+      await t.at(3000);
+      if (starts === 500) onceRunning(t.g, t.notes, t.g.curCall()); else t.silent("the half-second had run out");
+    }
+  });
+}

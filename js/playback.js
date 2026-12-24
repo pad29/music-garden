@@ -372,17 +372,21 @@ drumBtn.onclick=()=>{ drumsOn=!drumsOn; drumBtn.classList.toggle("on",drumsOn);
   setStatus(drumsOn?"🥁 Beat lane on — tap the pads to add a beat under your melody.":"Beat lane off 🌱."); };
 const listenBtn=document.getElementById("listen");
 listenBtn.onclick=()=>{ spendOpening(); playPhrase(curStage().call ? curCall() : echoTarget()); };   // heard every press — and the opening melody not yet heard is this one (TUN-125)
-listenBtn.addEventListener("pointerdown",e=>{ if(e.button===0) cancelOpening(); });   // …from the press itself (a primary press; a right-click is no Listen): one that spans the opening's deadline must not get both
+// …and a primary press (a right-click is no Listen) that spans the opening's deadline must not give both: while it is down,
+// an opening due is kept aside; the click spends it, and a press that brings none (dragged off) lets it play (TUN-155).
+listenBtn.addEventListener("pointerdown",e=>{ if(e.button===0) openingPointerDown(e.pointerId); });
+addEventListener("pointerup",e=>openingPointerUp(e.pointerId),true); addEventListener("pointercancel",e=>openingPointerUp(e.pointerId),true);
+addEventListener("blur",openingPointersLost);   // the window's own
 // Space clicks only on release, and only if focus stays (TUN-132): while it is down, an opening due is kept aside; the
 // click spends it, and a press that goes nowhere — focus moved, or a release that brought no click — books it then.
 // (Enter's click comes on keydown itself.)
 listenBtn.addEventListener("keydown",e=>{ if(e.key===" ") openingKeyPress(); });
 listenBtn.addEventListener("keyup",e=>{ if(e.key===" ") openingKeyUp(); });
 listenBtn.addEventListener("blur",()=>openingKeyGone());
-// ▶ pressed while Space holds Listen (its mousedown takes the focus): cancelled from the press, as Listen's own pointerdown
-// does, so its click plays the field, call and all, and nothing else (PR review rounds 1–3). Dragged off, it is lost, as
-// on main, where the Space keydown cancels it (the abandoned-pointer family: TUN-155).
-playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown && !playing) cancelOpening(); });   // ■ Stop starts nothing: no cancel (round 4)
+// ▶ pressed while Space holds Listen (its mousedown takes the focus): cancelled from the press, so its click plays the
+// field, call and all, and nothing else (TUN-132, PR review rounds 1–3). Dragged off, it is lost (the owner, TUN-132 D12).
+// What a cloud load's new stage brings while the press is down is kept aside for the click, as on Listen (TUN-155).
+playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown && !playing){ cancelOpening(); openingPointerDown(e.pointerId); } });   // ■ Stop starts nothing: no cancel (round 4)
 function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice too
   tempoEl.value=GROOVES[grooveIdx].bpm;
   Transport.retime(); }
