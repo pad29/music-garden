@@ -185,7 +185,9 @@ async function cloudPush(){ if(cloudSync!=="ready") return false;   // never ove
   if(tempoHeld(copy)){ if(!_tempoHeld){ _tempoHeld=true; if(_authShowsSignedIn) renderAuth(); } return "held"; }
   // It passes: the tempo holds nothing back any more, and the panel says so now, before any answer — a failed or
   // stalled save is cloudResting's to say, as TUN-87 has it, never hidden behind the held line.
-  if(_tempoHeld){ _tempoHeld=false; if(_authShowsSignedIn) renderAuth(); }
+  // That redraw checks the account too, and ends the run when it finds it gone or replaced: then nothing is sent (TUN-128).
+  if(_tempoHeld){ _tempoHeld=false; if(_authShowsSignedIn) renderAuth();
+    if(acct.run!==_cloudRun || cloudSync!=="ready") return false; }
   const t=id.token; if(!t){ done(false); return false; }   // signed in, but offline: the cloud is resting
   let ok=false;
   try{ const r=await fetch(AUTH.apiUrl+"/progress",{method:"PUT",headers:{Authorization:"Bearer "+t,"content-type":"application/json"},body:JSON.stringify(copy)});

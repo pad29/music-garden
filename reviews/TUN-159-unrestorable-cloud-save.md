@@ -1020,3 +1020,36 @@ Read-only source review. No files changed or PR code executed. The suite result 
 4. **Low, the Home-form test reads `g.progress`, not `mg_progress`, and doesn't check `speak` changed — agreed;**
    test-only (missing test 5).
 None of the four repeats TUN-166's findings (GPT: "TUN-166 remains deferred under D20").
+
+## Owner's decisions (continued)
+14. *D21, asked after build round 3 (review 12), the last under D18.5, found a High — the fourth round running with one
+    (9, 10, 11, 12).* Options: **(A)** one more capped pass: fix the High the way GPT names, fix the two Lows, move the
+    Medium to a Backlog ticket, run one more GPT round, and if that round finds a High, #239 stops and restarts from a
+    design review; **(B)** stop now and restart from a design review; **(C)** merge as is.
+    **Answered — A** (D21): the owner, relayed by the coordinator, 2026-12-24: **"D21: A. Go with one more capped pass
+    on #239."** Taken over by AO session `music-garden-87` from `music-garden-85`. **Stop rule:** round 13 is the last
+    whatever it says; nothing is built after it. The next owner question is D22.
+
+### Round 12 fix (D21: A)
+**Merged `origin/main` `c76a4bd`** (#246: the worker and orchestrator models; docs and a workflow test, no game code).
+1. **High, fixed** (`cloudPush`): after the redraw that clears the held line, the run and readiness are checked again,
+   and a run the redraw ended sends nothing. GPT's re-check, not the alternative (clear the flag without redrawing):
+   without that redraw the held line would stay up while a save is out, which is review 11's finding 3. Missing test 1:
+   the real clearing redraw is the first to see another player, then nobody — sync off, no PUT, no outage reported, and
+   nothing goes up when the account returns until a fresh load.
+2. **Medium, not fixed here — deferred by D21 to TUN-167** (Backlog, S: "Stop Home asking for a new tempo once the
+   player has already moved the Tempo slider"), which starts from a small design of when the held line shows and clears.
+   Missing test 2 is in the ticket. **Missing test 3 is added here instead:** it passes with no source change (offline
+   with the tempo still unusable: `"held"`, no PUT, `cloudResting` as it was, writes on, the held line).
+3. **Low, fixed:** `tests/README.md` now says the panel says progress syncs while the corrected save is out, and that
+   only a failed or offline save says the cloud is resting. Missing test 4: the exact status while the PUT is pending,
+   after a 503, and after recovery.
+4. **Low, fixed, test-only:** the Home-form test reads `mg_progress` itself after each action and compares its settings
+   with the accepted PUT's; the read-aloud toggle must turn `speak` from true to false in both, keeping 96 BPM and the
+   edited gains (missing test 5).
+**Mutation audit (mine):** 18 mutations of the fix, the held upload and the paths the new tests read (each in its own
+copy, run against the D18, TUN-164 and TUN-128 tests): 16 killed. The two survivors each keep only half of the
+re-check (the run, or readiness) and are equivalent: `dropSync` always changes both. Dropping the re-check, or putting it
+before the redraw, is killed by missing test 1's test alone; answering "held" as a good call by missing test 3's alone.
+Suite on the fix, `origin/main` merged: syntax OK; 1,644 pass, 0 fail, 5 skipped. No browser check: the change is
+reached only while signed in, and a worker's browser has no account.

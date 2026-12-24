@@ -756,11 +756,14 @@ test("D18: a held legacy tempo, corrected, whose save then fails says the cloud 
 
 // GPT's review 11, finding 3 and missing test 3: once a corrected tempo passes, the panel stops blaming it at once —
 // while its save is still out, and when the token can't be refreshed (offline, the account still cached).
-test("D18: a corrected tempo clears the held line before the save's answer comes, and offline it says the cloud is resting; both recover", async () => {
-  for (const way of ["a save still out", "offline"]) {
-    const put = deferred();
+// While the save is out no failure is known, so the panel says progress syncs; a failure, once it comes, says resting
+// (review 12, finding 3 and missing test 4).
+test("D18: a corrected tempo clears the held line before the save's answer comes: the panel says progress syncs until a failure arrives, and offline that the cloud is resting; all recover", async () => {
+  const RESTING = /the cloud is resting just now\. What you play is kept on this device/, SYNCS = /Signed in as ann — progress syncs across your devices\./;
+  for (const way of ["a save still out", "a save still out, then refused", "offline"]) {
+    const put = deferred(); let later = () => put.promise;
     const { g, net, runSaves, panel, offline } = cloudGame();
-    net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })), () => put.promise);
+    net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })), () => later());
     await g.onSignedIn(false); await runSaves();
     assert.match(panel(), HELD, `${way}: held`);
     if (way === "offline") offline("ann");
@@ -769,12 +772,57 @@ test("D18: a corrected tempo clears the held line before the save's answer comes
     assert.doesNotMatch(panel(), HELD, `${way}: the held line is gone at once`);
     if (way === "offline") {
       await saving; assert.equal(puts(net).length, 0, "nothing could be sent");
-      assert.match(panel(), /the cloud is resting just now\. What you play is kept on this device/, "the outage is told");
+      assert.match(panel(), RESTING, "the outage is told");
       offline("ann", false); put.resolve(reply(200, { ok: true }));
       g.commitProgress(); await runSaves();
-    } else { assert.equal(puts(net).length, 1, "the save is out"); put.resolve(reply(200, { ok: true })); await saving; }
+    } else {
+      assert.equal(puts(net).length, 1, "the save is out");
+      assert.match(panel(), SYNCS, `${way}: no failure is known yet`);
+      const refused = way !== "a save still out";
+      put.resolve(refused ? reply(503, { message: "Service Unavailable" }) : reply(200, { ok: true })); await saving;
+      if (refused) { assert.match(panel(), RESTING, "the failure is told once it comes"); assert.doesNotMatch(panel(), HELD);
+        later = () => reply(200, { ok: true }); g.commitProgress(); await runSaves(); }
+    }
     assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 97);
-    assert.match(panel(), /progress syncs across your devices/, `${way}: recovered`);
+    assert.match(panel(), SYNCS, `${way}: recovered`);
+  }
+});
+
+// GPT's review 12, finding 1 and missing test 1: the redraw that clears the held line checks the account too. When it is
+// the first to find another player, or nobody, it ends the run, and the corrected garden isn't sent with the old token.
+test("D18: the redraw that clears the held line finds another account, or nobody: sync goes off, nothing is sent, and the account's return writes nothing before a fresh load", async () => {
+  for (const who of ["bea", null]) {
+    const { g, net, runSaves, panel, signIn } = cloudGame();
+    net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })));
+    await g.onSignedIn(false); await runSaves();
+    assert.match(panel(), HELD); assert.equal(puts(net).length, 0);
+    g.tempoEl.value = 97; g.tempoEl.onchange();
+    const real = g.renderAuth; let redraws = 0;
+    g.renderAuth = status => { if (!redraws++) {   // the push's own check has passed; another tab acts just before the real redraw's
+        assert.deepEqual([g._tempoHeld, g.cloudSync, g.accountIs("ann", "sub-ann")], [false, "ready", true], "the clearing redraw, still ann's run");
+        signIn(who); }
+      return real(status); };
+    await runSaves(); g.renderAuth = real;
+    assert.equal(redraws, 1, `${who}: the redraw ran`);
+    assert.equal(g.cloudSync, "off", `${who}: sync is off`); assert.equal(puts(net).length, 0, `${who}: nothing sent`);
+    assert.match(panel(), /Playing as a guest/); assert.equal(g.cloudResting, false, "no outage is reported");
+    signIn("ann"); g.commitProgress(); await runSaves(); await g.cloudPush();
+    assert.equal(puts(net).length, 0, `${who}: ann is back, but nothing goes up before a fresh load`);
+    assert.equal(g.Store.get("progress").settings.tempo, 97, "the corrected garden is kept on this device");
+  }
+});
+
+// GPT's review 12, missing test 3: offline with the tempo still unusable, the tempo is what holds the garden back.
+test("D18: a push that can't refresh its token while the tempo is still unusable is held, not an outage: nothing sent, cloudResting as it was, writes on", async () => {
+  for (const resting of [false, true]) {
+    const { g, net, runSaves, panel, offline } = cloudGame();
+    net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })));
+    await g.onSignedIn(false); g.cloudResting = resting; offline("ann");
+    assert.equal(await g.cloudPush(), "held");
+    assert.equal(puts(net).length, 0, "nothing sent"); assert.equal(g.cloudResting, resting, "cloudResting is unchanged");
+    assert.equal(g.cloudSync, "ready", "writes stay on"); assert.match(panel(), HELD);
+    offline("ann", false); g.tempoEl.value = 97; g.tempoEl.onchange(); await runSaves();
+    assert.equal(puts(net).length, 1, "and a corrected tempo goes up"); assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97);
   }
 });
 

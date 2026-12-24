@@ -1367,14 +1367,17 @@ test("TUN-164: Home's sign-in loads a garden at 96 while Taps plays on a borrowe
   await runSaves();
   const sent = () => t.session.requests.filter(r => r.method === "PUT");
   const kept = body => { const r = checkProgress(JSON.parse(body)); assert.ok(r.ok, "the server takes it"); return JSON.parse(r.text); };
+  const stored = () => JSON.parse(w.localStorage.getItem("mg_progress")).settings;   // the device's save itself (review 12, finding 4)
   const n = sent().length;
   extra.mixer.onclick(); extra.mixBand.value = "70"; extra.mixBand.listeners.input.forEach(f => f()); await runSaves();
   assert.equal(sent().length, n + 1, "the Band move: one PUT");
   let k = kept(sent().at(-1).body);
-  assert.equal(k.settings.tempo, 96, "it keeps the garden's 96"); assert.deepEqual([k.settings.mix.voice, k.settings.mix.band], [0.004, 0.7]);
+  assert.equal(k.settings.tempo, 96, "it keeps the garden's 96"); assert.deepEqual(k.settings.mix, { voice: 0.004, band: 0.7, drums: 1 });
+  assert.equal(k.settings.speak, true, "read-aloud is still on"); assert.deepEqual(stored(), k.settings, "the device's save holds the same settings");
   extra.speak.onclick(); await runSaves();
   assert.equal(sent().length, n + 2, "the read-aloud toggle: one PUT");
-  k = kept(sent().at(-1).body); assert.equal(k.settings.tempo, 96);
-  assert.equal(t.g.progress.settings.tempo, 96, "and the device's save");
+  k = kept(sent().at(-1).body); assert.equal(k.settings.tempo, 96, "it keeps the garden's 96 too");
+  assert.equal(k.settings.speak, false, "it carries the toggle"); assert.deepEqual(k.settings.mix, { voice: 0.004, band: 0.7, drums: 1 }, "and the edited gains");
+  assert.deepEqual(stored(), k.settings, "the device's save holds the same settings");
   t.g.clearFamousTimers(); t.g.stopPlay && t.g.stopPlay();   // the reveal's own timers end with the test
 });
