@@ -14,7 +14,7 @@ let _cloudRun=0;   // bumped by every sign-in and sign-out: a load or push begun
 // "ready". The game cannot tell a cloud switched off at the month's budget from a busy one (backend/README.md
 // § The cost switch), so both are "the cloud is resting".
 let cloudResting=false, _callSeq=0, _seenSeq=0;
-// The held line's one rule (TUN-167): it shows exactly when this tab may write the cloud copy and the garden's tempo, as
+// The held line's one rule (TUN-167): the signed-in row shows it exactly when this tab may write the cloud copy and the garden's tempo, as
 // it is now, is one the cloud can't take back (tempoHeld, D18). renderAuth works that out each time it draws, so no upload
 // or sign-in lookup still out can keep it up. This flag says only what the panel, as last drawn, shows: a panel on screen
 // is redrawn when that stops being true. It is not an outage, so cloudResting is left alone.

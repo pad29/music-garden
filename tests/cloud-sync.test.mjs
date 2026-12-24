@@ -867,13 +867,16 @@ test("TUN-167: a held tempo is corrected and the retry's sign-in lookup stalls: 
 });
 
 test("TUN-167: the slider moved while Home is open redraws the panel at once; a save that leaves the tempo unusable keeps the line; a sign-in form is never drawn over", async () => {
-  const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, authbox } = cloudGame({ elements: { homeoverlay } });
+  const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, queuedSaves, authbox } = cloudGame({ elements: { homeoverlay } });
   net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })), () => reply(200, { ok: true }));
   await g.onSignedIn(false); await runSaves(); g.openHome();
   const row = authbox.kids[0]; g.commitProgress();
   assert.match(panel(), HELD, "a package save changes no tempo"); assert.ok(authbox.kids[0] === row, "and leaves the panel as drawn");
+  await runSaves(); assert.equal(puts(net).length, 0, "held"); assert.equal(queuedSaves(), 0);
   g.tempoEl.value = 97; g.tempoEl.onchange();
   assert.doesNotMatch(panel(), HELD, "gone with the save, before its timer"); assert.match(panel(), SYNCS);
+  assert.equal(queuedSaves(), 1, "the redraw keeps the one save queued"); await runSaves();
+  assert.equal(puts(net).length, 1, "and it goes up"); assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97);
   // A sign-in form in the panel stays, whatever is saved.
   g.progress.settings = { ...g.progress.settings, tempo: "96" }; g.renderAuth(); assert.match(panel(), HELD);
   g.showSignInForm(); const form = authbox.kids[0];
@@ -883,11 +886,12 @@ test("TUN-167: the slider moved while Home is open redraws the panel at once; a 
 
 test("TUN-167: that redraw is the first to find another account, or nobody: sync goes off, the save just queued is dropped, and nothing is sent", async () => {
   for (const who of ["bea", null]) {
-    const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, signIn } = cloudGame({ elements: { homeoverlay } });
+    const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, queuedSaves, signIn } = cloudGame({ elements: { homeoverlay } });
     net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })));
     await g.onSignedIn(false); await runSaves(); g.openHome(); assert.match(panel(), HELD);
     signIn(who); g.tempoEl.value = 97; g.tempoEl.onchange();
     assert.equal(g.cloudSync, "off", `${who}: sync is off`); assert.match(panel(), /Playing as a guest/);
+    assert.equal(queuedSaves(), 0, `${who}: the save just queued is dropped`);
     signIn("ann"); await runSaves(); g.commitProgress(); await runSaves();
     assert.equal(puts(net).length, 0, `${who}: nothing sent`); assert.equal(g.Store.get("progress").settings.tempo, 97, "kept on this device");
   }

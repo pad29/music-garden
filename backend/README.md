@@ -521,8 +521,9 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   number from 40 to 180 sends nothing. That isn't an outage: the panel says "your garden is kept on this
   device for now: its tempo can't go up to the cloud as it is. Move the Tempo slider, and the game tries
   again.", writes stay on, and the sign-up card says the same with Done instead of Try again. The panel's
-  line has one rule (TUN-167): it shows exactly when this tab may write the cloud copy and the garden's
-  tempo, as it is now, is one the cloud can't take back. `renderAuth` works that out each time it draws, and
+  line has one rule (TUN-167): the signed-in row shows it exactly when this tab may write the cloud copy and
+  the garden's tempo, as it is now, is one the cloud can't take back (a sign-in form has no such row, and
+  stays up until its sign-in's outcome is known). `renderAuth` works that out each time it draws, and
   the save that corrects the tempo redraws an open Home, so nothing the upload still waits for — its short
   delay, a sign-in lookup that stalls — keeps the line up. The upload's check runs before the offline answer;
   a save that then fails or can't be sent says the cloud is resting, as above.
