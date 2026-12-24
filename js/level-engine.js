@@ -8,8 +8,9 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // sign-in onto the same stage does not give it back (TUN-132) — and a scripted start() (a reveal, Jam) does not.
 // A press on Listen — Space (TUN-132) or a primary pointer (TUN-155) — only DEFERS the booking: a phrase due while it is
 // down is kept aside (openingReady); the click spends it, and a press that goes nowhere (a key press: focus moved away,
-// or a release with no click; a pointer: 350 ms after its release, see openingPointerUp) lets what was kept aside
-// play (nothing else: a timer still pending keeps its time, and a wait keeps its half-second).
+// or a release with no click; a pointer: 350 ms after its release, see openingPointerEnds) lets what was kept aside
+// play (nothing else: a timer still pending keeps its time, though a pointer released less than 350 ms before keeps its
+// phrase aside until then, and a wait keeps its half-second).
 // The page's OWN draws never play it: the boot's, and a signed-in reload's cloud load, wherever it lands. Until the
 // player navigates — a package or the Studio from Home, Next, a quest — or signs in themselves (authBusy: the
 // sign-in form's load, which also gives a stage the reload silenced its entry back), every entry is silent, and
@@ -29,7 +30,7 @@ const openingPointers=new Map();   // the pointer presses that may still bring a
 function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // heard; leaving; ▶ Play pressed over a Space press
 function spendOpening(){ openingKeyDown=0; cancelOpening(); openingSilenced=false; }   // heard: Listen's click (which ends a Space press too: Enter's, mid-Space, leaves Space no click), ▶ Play
 function leaveOpening(){ cancelOpening(); openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
-function playerEnters(){ openingQuiet=false; openingPointers.clear(); leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
+function playerEnters(){ openingQuiet=false; openingPointersDoubt(); leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
 function openingSoon(notes){ clearTimeout(openingTimer); openingNotes=notes;
   openingTimer=setTimeout(()=>{ openingTimer=null; openingNotes=null; openingDue(notes); }, 350); }
 function openingFor(st,notes){
@@ -53,23 +54,29 @@ function clockStarted(){ if(!openingWaits) return;
   if(actx.state!=="running") return;
   if(homeUp()){ openingUntil=Infinity; return; }   // started behind Home in time: held until Home is left
   const n=openingWaits; openingWaits=null; bookOpening(n); }
-function releaseOpening(){ openingPointers.clear();   // Home covered Listen: a press from before it brings no click
+function releaseOpening(){ openingPointersDoubt();   // Home covered Listen: is a press from before it still down?
   if(performance.now()>openingUntil) openingWaits=null;   // every way off Home — but a wait that ran out stays dropped
   const n=openingWaits || openingNotes || openingReady; if(!n) return;   // the pause starts now — for one a Space press kept aside, too
   openingWaits=openingReady=null; openingSoon(n); }
 function openingKeyPress(){ openingKeyDown=++openingKeyPresses; }   // Space down on Listen: its click comes on release, if at all
 function openingKeyUp(){ const p=openingKeyDown; setTimeout(()=>openingKeyGone(p)); }   // one task on: after the release's click, if one came
-function openingKeyGone(p=openingKeyDown){ if(p!==openingKeyDown) return;   // a later press is down: not this one's to end
+function openingKeyGone(p=openingKeyDown){ if(!p || p!==openingKeyDown) return;   // no Space press (what is kept aside is a pointer's, TUN-155), or a later one is down: not this one's to end
   openingKeyDown=0; const n=openingReady; openingReady=null; if(n) openingSoon(n); }   // no click came: what was kept aside plays after the
   // 350 ms pause, as from Home (▶ Play pressed meanwhile cancels it from its pointerdown, in js/playback.js)
 // A pointer press on Listen (TUN-155). Its release lands on whatever is under the pointer, so js/playback.js hears it on
 // the window, by pointerId: another finger's ends nothing. A release on Listen brings a click; one off it, or a cancelled
 // press, brings none. A touch's click may come later than the next task, so the press ends 350 ms after the release.
-function openingPointerDown(id){ openingPointers.set(id,{}); }
-function openingPointerUp(id){ const press=openingPointers.get(id); if(!press) return;
-  setTimeout(()=>{ if(openingPointers.get(id)!==press) return;   // this pointer has pressed again since, or the player has moved on
-    openingPointers.delete(id); const n=openingReady; openingReady=null; if(n) openingDue(n); },350); }   // kept aside still: no click came to spend it (another press still down keeps it aside again)
-function openingPointersLost(){ for(const id of openingPointers.keys()) openingPointerUp(id); }   // the window was left: the release may never be heard
+// A release can also go unheard (the window was left). So the window's blur, leaving Home and the player's own navigation
+// put a press in DOUBT: it ends 350 ms later as well, unless its pointer is seen moving with the button still down.
+function openingPointerDown(id){ const was=openingPointers.get(id); if(was) clearTimeout(was.timer);
+  openingPointers.set(id,{timer:null,up:false}); }
+function openingPointerEnds(id,up){ const p=openingPointers.get(id); if(!p || p.up) return;   // up: released for certain, not in doubt
+  p.up=up; clearTimeout(p.timer);
+  p.timer=setTimeout(()=>{ openingPointers.delete(id);
+    const n=openingReady; openingReady=null; if(n) openingDue(n); },350); }   // kept aside still: no click came to spend it (another press still down keeps it aside again)
+function openingPointersDoubt(){ for(const id of openingPointers.keys()) openingPointerEnds(id,false); }
+function openingPointerMoves(id,down){ const p=openingPointers.get(id); if(!p || p.up) return;
+  if(down) clearTimeout(p.timer); else openingPointerEnds(id,true); }   // still down: no longer in doubt; no button down: its release went unheard
 function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/modes/grids/flags so a level or step starts clean
   pendingReveal=null; revealRestore=null; revealHarm=revealSync=false;   // drop any reveal in flight
   clearContourGhost(); hideChoices(); setBeatGuide(false); setPhraseGuide(false); setDensityMeter(false); setColorReveal(null); setMood(null); setMotifGuide(false); setFeelRow(false); setWobbleMeter(false);   // drop any contour/pulse/phrase/density/color-reveal/mood/motif/feel/wobble UI

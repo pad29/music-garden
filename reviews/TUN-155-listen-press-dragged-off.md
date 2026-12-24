@@ -68,3 +68,115 @@ call twice, on `main` too. Filed as TUN-169.
 - **D24, 2026-12-24 (relayed by the coordinator):** further GPT PR review rounds after fixes may be run or skipped
   without asking, up to four rounds for this ticket, the first included. Stop and report if round 4 is not clean, if a
   new High or Blocker appears in round 2 or later, or to change the approach.
+
+## PR review — round 1 (gpt-6.3-astra, through `ask.sh`), on b9ba243
+
+<details><summary>GPT's review, verbatim</summary>
+
+## 1. Required changes before merge
+
+**1. Medium — closing Home can release a Listen press that is still down.**  
+[`js/level-engine.js:56`](https://github.com/pad29/music-garden/blob/b9ba243/js/level-engine.js#L56) unconditionally clears `openingPointers`. Covering Listen with an overlay does not establish that the pointer was released.
+
+On Question & Answer 6/9, with the clock running:
+
+- 200 ms — press Listen and keep the mouse down.
+- 400 ms — move focus away and open Home using the keyboard.
+- 1,000 ms — close Home using the keyboard, still holding the mouse.
+- 1,350 ms — the automatic call books four notes.
+- 1,400 ms — release over Listen, delivering its click. Four more notes book.
+
+**PR: 8 notes. Main: 4.** I reproduced the booking counts under both resume modes. The same cleanup assumption exists in `playerEnters()` for Next, where both revisions double the destination call.
+
+Preserve the distinction between a lost release and a pointer that remains physically down. The existing lost-release tests must continue to pass.
+
+**2. Medium — window blur can prematurely end a completed Listen press.**  
+[`js/level-engine.js:68–71`](https://github.com/pad29/music-garden/blob/b9ba243/js/level-engine.js#L68-L71) schedules unconditional release cleanup on window blur. Returning with the button still down cannot revoke that cleanup.
+
+- 200 ms — press Listen.
+- 300 ms — the window loses focus, without `pointerup` or `pointercancel`.
+- 400 ms — return and deliver a matching `pointermove` with `buttons: 1`.
+- 650 ms — the blur cleanup books the opening despite the continuing press.
+- 700 ms — release on Listen and click.
+
+**PR: 8 notes. Main: 4.** Both resume modes. The matching pointer movement supplies positive evidence that the press survived. The implementation ignores it.
+
+These first two findings concern event sequences reproduced in the harness. I did not independently establish which native browsers preserve the click across each focus transition. The [Pointer Events targeting rules](https://www.w3.org/TR/pointerevents3/#event-dispatch) do not make an intervening overlay equivalent to cancellation.
+
+**3. Medium — the cloud-move tests accept an automatic copy in place of Listen’s click.**  
+[`tests/opening-melody.test.mjs:1462–1473`](https://github.com/pad29/music-garden/blob/b9ba243/tests/opening-melody.test.mjs#L1462-L1473) and [1504–1512](https://github.com/pad29/music-garden/blob/b9ba243/tests/opening-melody.test.mjs#L1504-L1512) check silence before release, then count notes at 3,000 ms.
+
+I disabled Listen’s click for pointer-held echo stages **in memory**. All four targeted cloud-move tests still passed. The automatic opening supplied the missing copy 350 ms later.
+
+For the single-pointer sequence, main books three notes at the destination deadline and another three on click. The actual PR correctly books zero and then three. The mutant books zero at both points and three later. The tests must distinguish those outcomes.
+
+**4. Low — an unrelated focus change postpones a dragged-off opening.**  
+[`openingKeyGone()`](https://github.com/pad29/music-garden/blob/b9ba243/js/level-engine.js#L62-L64) consumes `openingReady` even when `openingKeyDown` is zero. That variable now also holds pointer-deferred phrases.
+
+Press Listen at 300 ms, drag off and release at 400 ms, then Tab away at 700 ms. No Space press occurs.
+
+**PR: zero notes at 750 ms, four at 1,050 ms. Main: zero throughout.** Without Tab, the PR books four at 750 ms as documented. An unrelated blur should leave the pointer’s release deadline alone.
+
+## 2. Missing tests
+
+Run each timing case under both `RESUME_MODES`.
+
+| Priority | Concrete case |
+|---|---|
+| Required | Home opens and closes while Listen remains physically held, followed by a matching release and click. Assert zero before the click and four immediately afterward. |
+| Required | Window blur, refocus, matching movement with `buttons: 1`, then release and click after the blur cleanup deadline. Retain the existing genuinely lost-release control. |
+| Required | In both Listen cloud-move tests, assert the destination echo **immediately after `onclick()`**, then again after all timers drain. |
+| Required | Drag off at 400 ms, Tab away at 700 ms without Space, assert silence at 749 ms and one call at 750 ms. |
+| Required | Replace or supplement the early-release test at [1435–1440](https://github.com/pad29/music-garden/blob/b9ba243/tests/opening-melody.test.mjs#L1435-L1440) with down at 100 ms and up at 150 ms. Assert the exact intended booking time before advancing to 3,000 ms. |
+| Optional | Start Jam at 50 ms, hold Space on Listen at 100 ms, press Stop at 200 ms, cloud-move to Q&A 6/9 at 250 ms, release at 650 ms. The redraw turns Stop into Play. I measured eight notes on both revisions. This is a pre-existing adjacent case worth filing separately. |
+| Optional | In the dragged-off-then-Play test, advance the audio clock and pump through the four call notes, as the cloud-move Play test already does. |
+
+## 3. Documentation accuracy
+
+- **README.md:150 and DESIGN.md:197** say a pending opening keeps its original time. A press at 100 ms released at 150 ms actually moves audible booking from 350 to **500 ms**, even though it ended before the original deadline. The timer fires on schedule, but the pointer grace period still withholds the phrase. Both documents should explain that distinction.
+- Both documents describe playback 350 ms after release. Finding 4 contradicts that timing.
+- The early-release test’s title claims playback at the original 350 ms deadline. Its down and up both occur at zero, making the two deadlines coincide, and its assertion occurs only at 3,000 ms.
+- The review record’s initial statement that a click ends every press is explicitly corrected in its build section. I consider that adequately documented.
+
+## Verification
+
+- Confirmed HEAD `b9ba243ddf5421c604ab70dcf4967a847e9cd977` against main `8dfa185`.
+- **32/32 TUN-155 tests passed.**
+- Compared additional event sequences against both revisions in memory under both resume modes.
+- Confirmed the four targeted tests survive the missing-click mutation.
+- `git diff --check` passed. No files changed.
+
+I did not run the full suite, independently reproduce the reported browser gestures, or verify CI, audible playback, Safari, Firefox or a physical phone.
+
+Changes requested at b9ba243
+
+</details>
+
+### My answers — all four agreed; fixed in the commit after b9ba243
+
+1. **Medium — closing Home can release a press still down. Agreed; fixed where there is anything to see.** Leaving
+   Home and `playerEnters()` no longer end a press. They put it **in doubt** (`openingPointersDoubt`): it ends 350 ms
+   later unless its pointer is seen moving with the button down (`openingPointerMoves`). Next, which doubles on `main`
+   too, is covered with it. **The limit, plainly:** GPT's sequence with *no pointer movement at all* after Close still
+   gives two copies. Up to the click it is event for event the sequence of the TUN-132 M1 test (a press dragged off
+   whose release is never delivered, then Close), which expects the call after Close. Nothing tells the two apart, and
+   guessing "still down" would silence every later entry after a release that really was lost.
+2. **Medium — window blur can end a press that survives it. Agreed; fixed** by the same rule: a move with the button
+   down takes the press out of doubt. A pointer that moves with no button down ends its press, so a lost release
+   heals at the first mouse movement as well.
+3. **Medium — the cloud-move tests accept an automatic copy in place of the click's. Agreed; fixed.** They now count
+   right after the click, and again at the end. GPT's mutant (Listen's click silent on a pointer-held echo) fails them.
+4. **Low — an unrelated blur postpones a dragged-off opening. Agreed; fixed:** `openingKeyGone` does nothing when no
+   Space press is down. It is one guard in the keyboard path; a Space press behaves as before.
+
+**Missing tests:** all five required ones are added, under both resume behaviours; Home and blur with the movement that
+tells a held press from a lost one. The early release now pins 100 → 150 ms to 500 ms exactly. Of the two optional ones,
+the Play test now pumps the field's four notes, and the ■ Stop case (on `main` too) went to TUN-169.
+
+**Docs:** agreed; `DESIGN.md` and `README.md` now say "at its own time, or 350 ms after the release if that is later".
+
+**Verification:** `tests/opening-melody.test.mjs` with `tests/load-gate.test.mjs`: 154 of 154. 25 mutations, GPT's among
+them, all caught.
+The real-Chrome check was repeated on this code, on `http://` and `file://`, with two more gestures: dragged off at
+once, and Listen held with the mouse while Home opens and closes, then released on it. One melody in all ten; in the
+Home case nothing before the release.

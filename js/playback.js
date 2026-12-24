@@ -375,8 +375,9 @@ listenBtn.onclick=()=>{ spendOpening(); playPhrase(curStage().call ? curCall() :
 // …and a primary press (a right-click is no Listen) that spans the opening's deadline must not give both: while it is down,
 // an opening due is kept aside; the click spends it, and a press that brings none (dragged off) lets it play (TUN-155).
 listenBtn.addEventListener("pointerdown",e=>{ if(e.button===0) openingPointerDown(e.pointerId); });
-addEventListener("pointerup",e=>openingPointerUp(e.pointerId),true); addEventListener("pointercancel",e=>openingPointerUp(e.pointerId),true);
-addEventListener("blur",openingPointersLost);   // the window's own
+addEventListener("pointerup",e=>openingPointerEnds(e.pointerId,true),true); addEventListener("pointercancel",e=>openingPointerEnds(e.pointerId,true),true);
+addEventListener("pointermove",e=>openingPointerMoves(e.pointerId,!!(e.buttons&1)),true);
+addEventListener("blur",openingPointersDoubt);   // the window's own: a release elsewhere may never be heard
 // Space clicks only on release, and only if focus stays (TUN-132): while it is down, an opening due is kept aside; the
 // click spends it, and a press that goes nowhere — focus moved, or a release that brought no click — books it then.
 // (Enter's click comes on keydown itself.)
