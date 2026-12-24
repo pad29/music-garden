@@ -362,7 +362,7 @@ function stop(){ cancelCompletionSession("stop"); playing=false; Transport.end()
   document.querySelectorAll(".col-playing").forEach(e=>e.classList.remove("col-playing"));
   if(revealRestore) revealRestore();                  // a reveal just finished (or was interrupted) — restore state
 }
-playBtn.onclick=()=>{ if(playing) stop(); else { spendOpening(); start({countIn:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125)
+playBtn.onclick=e=>{ if(e) openingPressClicks(e.pointerId); if(playing) stop(); else { spendOpening(); start({countIn:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125)
 document.getElementById("undoBtn").onclick=undoEdit;
 document.getElementById("redoBtn").onclick=redoEdit;
 loopBtn.onclick=()=>{ looping=!looping; loopBtn.classList.toggle("on",looping); };
@@ -371,7 +371,7 @@ drumBtn.onclick=()=>{ drumsOn=!drumsOn; drumBtn.classList.toggle("on",drumsOn);
   if(drumsOn) syncCursor();          // the lane was display:none, so its pads had no geometry — re-measure the cursor rail now that they do
   setStatus(drumsOn?"🥁 Beat lane on — tap the pads to add a beat under your melody.":"Beat lane off 🌱."); };
 const listenBtn=document.getElementById("listen");
-listenBtn.onclick=e=>{ if(e && openingPressHeard(e.pointerId)) return;   // the late end of a press given up on, its opening heard since: one press, one copy (TUN-155)
+listenBtn.onclick=e=>{ if(e && openingPressClicks(e.pointerId)) return;   // the late end of a press given up on, its opening heard since: one press, one copy (TUN-155)
   spendOpening(); playPhrase(curStage().call ? curCall() : echoTarget()); };   // heard every press — and the opening melody not yet heard is this one (TUN-125)
 // …and a primary press (a right-click is no Listen) that spans the opening's deadline must not give both: while it is down,
 // an opening due is kept aside; the click spends it, and a press that brings none (dragged off) lets it play (TUN-155).
@@ -388,8 +388,8 @@ listenBtn.addEventListener("keyup",e=>{ if(e.key===" ") openingKeyUp(); });
 listenBtn.addEventListener("blur",()=>openingKeyGone());
 // ▶ pressed while Space holds Listen (its mousedown takes the focus): cancelled from the press, so its click plays the
 // field, call and all, and nothing else (TUN-132, PR review rounds 1–3). Dragged off, it is lost (the owner, TUN-132 D12).
-// What a cloud load's new stage brings while the press is down is kept aside for the click, as on Listen (TUN-155).
-playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown && !playing){ cancelOpening(); openingPointerDown(e.pointerId); } });   // ■ Stop starts nothing: no cancel (round 4)
+// So is what a cloud load's new stage brings while the press may still click (TUN-155).
+playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown && !playing){ cancelOpening(); openingPointerDown(e.pointerId,true); } });   // ■ Stop starts nothing: no cancel (round 4)
 function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice too
   tempoEl.value=GROOVES[grooveIdx].bpm;
   Transport.retime(); }

@@ -60,8 +60,9 @@ call twice, on `main` too. Filed as TUN-169.
 
 - After a dragged-off press the melody waits 350 ms from the release, so it can start later than its usual moment.
   The alternative, playing it at once on release, risks two copies when a touch's click arrives late.
-- The third case (▶ Play over a Space press, across a cloud move) is fixed with the same deferral. D12's rule for the
-  same stage is unchanged and now has a test with a real release.
+- The third case (▶ Play over a Space press, across a cloud move): since round 3, the new stage's melody is *lost* if it
+  comes due while Play may still click, dragged off or not, as D12 has it for the stage the press began on. Listen
+  plays it. The alternative, keeping it for a drag-off, is what gave two copies when Play's click came late.
 
 ## Owner's decisions
 
@@ -307,3 +308,147 @@ losing the focus".
 caught; four that first survived led to two lines being removed and two tests added. Real Chrome, `http://` and
 `file://`: one melody in each of eleven gestures, among them a mouse held on Listen without moving after the window
 lost the focus (a dispatched `blur`), then released on it.
+
+## PR review — round 3 (gpt-6.3-astra, through `ask.sh`), on 2d37a66 — a re-review
+
+Run, not skipped (D24): round 2 required changes. No new High or Blocker, so the work went on.
+
+<details><summary>GPT's review, verbatim</summary>
+
+## Round 3 verdict
+
+**Changes requested.** Both round 2 reproductions are fixed on browsers whose clicks carry `pointerId`. I found one new regression and one remaining double-booking case.
+
+I reviewed `0c74e09..2d37a66` and compared the relevant event sequences against `origin/main` (`8dfa185`), round 2 and HEAD in memory.
+
+## 1. Round 2 findings
+
+| Finding | Verdict | Evidence |
+|---|---|---|
+| Stationary completed Listen press doubles | **Resolved with the stated browser limitation** | Home and window-blur reproductions both book four notes instead of eight. A fresh press still replays. Without a click `pointerId`, HEAD still books eight. |
+| Unrelated drag revives a lost press | **Resolved** | The new same-ID background press preserves the cleanup deadline. Four notes book at 1,350 ms, with no additional copy after release. |
+
+Both results held under both resume modes.
+
+## 2. Required changes before merge
+
+### 1. Medium — A previous entry can swallow the current entry's Listen click
+
+[`js/level-engine.js:52,89`](js/level-engine.js#L52) and [`js/playback.js:374`](js/playback.js#L374).
+
+`openingGivenUp` remembers the stage object. Re-entering the same level through Continue creates a fresh entry but reuses that object.
+
+Reproduced on Question & Answer 6/9 with a running clock.
+
+| Time | Event |
+|---|---|
+| 200 ms | Press Listen and keep the mouse down. |
+| 400 ms | Open Home by keyboard. |
+| 1,000 ms | Close Home by keyboard. |
+| 1,350 ms | HEAD books the original entry's opening. |
+| 1,500 ms | Open Home again. |
+| 3,000 ms | Use another pointer to Continue the same level. |
+| 3,100 ms | Release the original mouse over Listen, delivering its matching click. |
+
+Counting only the **new entry**:
+
+| Revision | At click | At 3,350 ms |
+|---|---:|---:|
+| Main | 4 | 4 |
+| Round 2 | 4 | 4 |
+| HEAD | **0** | 4 |
+
+The automatic opening masks the missing click. Reopen Home at 3,200 ms and HEAD remains silent through 5,000 ms, while main and round 2 have already played the click's four notes.
+
+**Introduced by this delta? Yes.** A player can reach it on a touchscreen laptop using the mouse and touch together.
+
+The late-click guard needs to distinguish entries of the same stage while preserving suppression across redraws of the same entry.
+
+### 2. Medium — The late-completion fix misses Play pressed over Space during a cloud move
+
+[`js/level-engine.js:80`](js/level-engine.js#L80) and [`js/playback.js:365,374,392`](js/playback.js#L365).
+
+The new bookkeeping remembers both kinds of pointer press. Only Listen's click consults it.
+
+Reproduced starting on Garden Basics 5/13, with the signed-in cloud load outstanding.
+
+| Time | Event |
+|---|---|
+| 100 ms | Hold Space on Listen. |
+| 200 ms | Press Play, moving focus off Listen. |
+| 250 ms | Cloud progress lands on Question & Answer 6/9. |
+| 400 ms | Release Play. |
+| 750 ms | The release timeout books the automatic call. |
+| 800 ms | The delayed matching Play click starts the field. |
+
+After pumping the transport, **main, round 2 and HEAD each book eight notes**, two complete calls. Moving the click to 700 ms gives HEAD four.
+
+I also reproduced eight notes with a stationary Play press, window blur at 300 ms and release/click at 700 ms.
+
+**Introduced by this delta? No.** The new late-click handling leaves this explicitly included cloud-move case unresolved. A player can reach it through the same delayed-touch or focus-loss conditions that the delta addresses for Listen. This is the Space-held Play case, outside the exclusions for TUN-169.
+
+Preserve Play's actual transport action while preventing the duplicate call, or obtain an explicit decision accepting this exception.
+
+## 3. Missing tests
+
+Run each under both `RESUME_MODES`.
+
+| Priority | Concrete case |
+|---|---|
+| **Required** | Finding 1. Re-enter the same stage through Continue after a held press's opening has played. Assert four new notes immediately on the matching click and exactly four after the deadline. |
+| **Required** | Finding 2. Play over Space, cloud move, release at 400 ms and matching click at 800 ms. Assert that the transport starts and the pumped field plus automatic melody total one call. |
+| **Required** | The same Play/cloud sequence with window blur at 300 ms, stationary hold and matching release/click at 700 ms. |
+| Optional | A same-stage redraw after the opening has played, followed by the original late click. It must remain suppressed. |
+| Optional | Repeated completed touch presses with distinct IDs. Verify that completed presses do not accumulate indefinitely. |
+
+On the last point, I simulated 100 ordinary completed presses with distinct IDs. After entering another level and hearing its opening, `openingPressHeard()` returned true for **all 100 historical IDs**. The new map retains completed clicks and revisits them on every automatic opening. This is a new, low-severity lifecycle issue.
+
+## 4. Documentation accuracy
+
+- **DESIGN.md:197** correctly describes the missing-`pointerId` limitation and now accurately identifies window focus loss. Its Play/cloud guarantee remains too broad given finding 2.
+- **README.md:150** describes suppression by the click's `pointerId`, but does not explicitly state that browsers without it still double, despite the review record saying both documents explain that limitation.
+- Both entries imply that suppression belongs to the current entry. Finding 1 demonstrates that the implementation can carry it across a fresh entry.
+
+## Verification
+
+- Confirmed the requested HEAD.
+- **164/164 opening-melody tests passed.**
+- Independently reproduced both round 2 fixes and both remaining findings under both resume modes.
+- `git diff --check 0c74e09 HEAD` passed. No files changed.
+- I did not run the full suite, repeat the reported mutation audit, verify CI or independently establish native-browser delivery of the additional event sequences. The reproduction counts are harness booking counts.
+
+Changes requested at 2d37a66301121da3a5ab88b87948287ee39e8c31
+
+</details>
+
+### My answers — all agreed; fixed in the commit after 2d37a66
+
+1. **Medium, introduced by round 2's fix — a previous entry can swallow the current entry's click. Agreed; fixed.** The
+   mark no longer names a stage. It says "this entry's opening has played", and every new entry resets it
+   (`leaveOpening`). A redraw of the same stage is no new entry, so it keeps the mark (GPT's optional test, added).
+2. **Medium — ▶ Play over Space during a cloud move still doubles when the click is late or the press in doubt. Agreed;
+   fixed by GPT's first route, not by asking for an exception.** Play's click cannot be made silent, since the field holds
+   the call. So this press keeps nothing aside: an opening that comes due while Play may still click is lost, which
+   is the owner's own rule for this gesture (TUN-132 D12), now applied to the new stage too. **This changes what round 1
+   built:** a drag-off after a cloud move gave the new melody once, and now gives none. The ticket asks only that the
+   call is not doubled. A melody that comes due after the press is over plays as usual, and the player's own
+   navigation ends such a press.
+3. **Low — ended presses pile up in the map. Agreed; fixed.** A click forgets a press given up on, and any new press
+   forgets every released one.
+
+**Missing tests:** the three required and the two optional ones are added, under both resume behaviours, with two more: what a
+Play press does *not* cost, and a suspended wait that outlives it.
+
+**Docs:** agreed; both files now say "this entry's", `README.md` names the browser limit, and the Play sentence says
+what is lost.
+
+**Beyond GPT's list.** Three rounds each found another order of the same few events, so I stopped adding cases by hand
+and fuzzed them: random gestures (a press on Listen, or on Play over Space; blur, Home, a cloud move, re-entry, a
+move with the button down; then a click, a late click, a drag-off, a cancel or a lost release), checking that no entry
+is heard twice for one press, that a click is never silent in an unheard entry, and that a Listen press never leaves
+the last entry silent. 15,414 gestures on this code: none broke a rule. The same script on 2d37a66 finds both of round
+3's Mediums (165 of 5,571). It models Chrome's events in the harness, runs one resume behaviour and a running clock,
+and is not committed.
+
+**Verification:** 182 of 182 in `tests/opening-melody.test.mjs` with `tests/load-gate.test.mjs`. 45 mutations, all caught.
+Real Chrome, `http://` and `file://`: one melody in each of eleven gestures.

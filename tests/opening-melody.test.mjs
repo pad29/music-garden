@@ -1485,7 +1485,7 @@ for (const [mode, pendingResume] of RESUME_MODES) {
     }
   });
 
-  check("▶ Play pressed while Space holds Listen, a cloud move during the press (GPT, TUN-132 round 4): the new stage's call once — the field's on a click, its own if dragged off", async () => {
+  check("▶ Play pressed while Space holds Listen, a cloud move during the press (GPT, TUN-132 round 4): the new stage's call once, the field's, on a click; lost if dragged off, as on one stage (D12)", async () => {
     for (const ends of ["click", "dragged off"]) {
       const t = withClock(pageLoad({ progress: progressOn(ECHO_PKG, ECHO_LVL), session: true, pendingResume }));
       try {
@@ -1500,8 +1500,8 @@ for (const [mode, pendingResume] of RESUME_MODES) {
           t.win("pointerup"); t.play.onclick(); await t.at(3000);
           assert.deepEqual(phrases, [], "no automatic copy"); assert.equal(t.g.playing, true);
           t.page.contexts[0].currentTime = 30; t.g.pump(); t.g.stop();
-        } else { await t.up(); await t.at(3000); assert.equal(phrases.length, 1); }
-        onceRunning(t.g, t.notes, t.g.curCall());
+          onceRunning(t.g, t.notes, t.g.curCall());
+        } else { await t.up(); await t.at(3000); t.silent("lost"); }
       } finally { if (t.g.playing) t.g.stop(); }
     }
   });
@@ -1621,6 +1621,74 @@ for (const [mode, pendingResume] of RESUME_MODES) {
     t.cloud.resolve(progressOn(ECHO_PKG, ECHO_LVL, { updatedAt: 2 })); await settle();
     await t.at(700); t.win("pointerup"); t.listen.onclick({ pointerId: 1 }); onceRunning(t.g, t.notes, t.g.curStage().echo);
     await t.at(3000); onceRunning(t.g, t.notes, t.g.curStage().echo);
+  });
+
+  check("a held press given up on, its opening heard, then the same level entered again (GPT, round 3): the click that ends it is the new entry's one copy", async () => {
+    const t = await entered();
+    await t.at(200); t.win("pointerdown"); t.listen.fire("pointerdown");
+    await t.at(400); t.home.onclick(); await t.at(1000); t.homeclose.onclick();
+    await t.at(1350); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.at(1500); t.home.onclick(); await t.at(3000); t.notes.length = 0;
+    t.win("pointerdown", { pointerId: 7 }); t.win("pointerup", { pointerId: 7 }); t.g.openPkg(QA, CALM_BOLD);   // Continue, by another pointer
+    await t.at(3100); t.win("pointerup"); t.listen.onclick({ pointerId: 1 }); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.at(6000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("…and a redraw of the same stage in between (a cloud load landing on it) is no new entry: the click adds no copy", async () => {
+    const t = withClock(pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, pendingResume }));
+    await settle(); t.tap(); await settle(); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD);
+    await t.at(200); t.win("pointerdown"); t.listen.fire("pointerdown"); t.win("blur");
+    await t.at(600); onceRunning(t.g, t.notes, t.g.curCall());
+    t.cloud.resolve(progressOn(QA, CALM_BOLD, { updatedAt: 2 })); await settle(); assert.equal(t.g.levelIdx, CALM_BOLD);
+    await t.at(700); t.win("pointerup"); t.listen.onclick({ pointerId: 1 }); await t.at(3000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("▶ Play pressed over a Space press, a cloud move, and Play's click late or its press in doubt (GPT, round 3): the field's call only", async () => {
+    for (const [what, blur, move, up, click] of [["a late click", 0, 250, 400, 800], ["the window's blur, a motionless hold", 300, 250, 700, 700], ["…the cloud move after it", 300, 500, 1000, 1000]]) {
+      const t = withClock(pageLoad({ progress: progressOn(ECHO_PKG, ECHO_LVL), session: true, pendingResume }));
+      try {
+        await settle(); t.tap(); await settle(); t.home.onclick(); t.g.openPkg(ECHO_PKG, ECHO_LVL);
+        await t.at(100); t.listen.fire("keydown", { key: " " });
+        await t.at(200); t.win("pointerdown"); t.play.fire("pointerdown"); t.listen.fire("blur");
+        const steps = [[move, async () => { t.cloud.resolve(progressOn(QA, CALM_BOLD, { updatedAt: 2 })); await settle(); }], [up, async () => t.win("pointerup")]];
+        if (blur) steps.push([blur, async () => t.win("blur")]);
+        for (const [ms, act] of steps.sort((a, b) => a[0] - b[0])) { await t.at(ms); await act(); }
+        await t.at(click); t.silent(`${what}: nothing before the click`);
+        t.play.onclick({ pointerId: 1 }); assert.equal(t.g.playing, true, "▶ starts the field");
+        await t.at(3000); t.page.contexts[0].currentTime = 30; t.g.pump(); t.g.stop();
+        onceRunning(t.g, t.notes, t.g.curCall());
+      } finally { if (t.g.playing) t.g.stop(); }
+    }
+  });
+
+  check("▶ Play pressed over a Space press while a suspended wait is live, dragged off, and the clock starts after the press is over: still lost (D12)", async () => {
+    const t = withClock(await suspendedNav(pendingResume));
+    await t.at(360); t.listen.fire("keydown", { key: " " });
+    await t.at(370); t.win("pointerdown"); t.play.fire("pointerdown"); t.listen.fire("blur"); await t.at(380); await t.up();
+    await t.at(800); t.clockStarts(); await settle(); await t.at(3000); t.silent("lost with the press");
+  });
+
+  check("a ▶ Play press over a Space press costs only what comes due while it may click: a cloud move after its release, or after its late click, plays its melody once", async () => {
+    for (const ends of ["dragged off", "clicked in doubt", "release unheard, the mouse seen moving"]) {
+      const t = withClock(pageLoad({ progress: progressOn(ECHO_PKG, ECHO_LVL), session: true, pendingResume }));
+      await settle(); t.tap(); await settle(); t.home.onclick(); t.g.openPkg(ECHO_PKG, ECHO_LVL);
+      await t.at(100); t.listen.fire("keydown", { key: " " });
+      await t.at(200); t.win("pointerdown"); t.play.fire("pointerdown"); t.listen.fire("blur");
+      if (ends !== "dragged off") t.win("blur");
+      await t.at(700); if (ends[0] === "r") t.win("pointermove", { buttons: 0 }); else t.win("pointerup");
+      if (ends[0] === "c") { t.play.onclick({ pointerId: 1 }); t.play.onclick({ pointerId: -1 }); }   // ▶, then ■
+      await t.at(1100); t.notes.length = 0; t.cloud.resolve(progressOn(QA, CALM_BOLD, { updatedAt: 2 })); await settle();
+      await t.at(1449); t.silent("not yet"); await t.at(1450); onceRunning(t.g, t.notes, t.g.curCall());
+    }
+  });
+
+  check("ended presses are not kept: a new press, by any pointer, forgets those released", async () => {
+    const t = await entered();
+    for (let id = 10; id < 60; id++) { t.win("pointerdown", { pointerId: id }); t.listen.fire("pointerdown", { pointerId: id }); t.win("pointerup", { pointerId: id });
+      if (id % 2) t.listen.onclick({ pointerId: id }); await t.at((id - 9) * 400); }
+    assert.ok(t.g.openingPointers.size + t.g.openingGivenUp.size <= 1, "one at most, the last");
+    t.g.openPkg(ECHO_PKG, ECHO_LVL); t.notes.length = 0; await t.at(60000);
+    onceRunning(t.g, t.notes, t.g.curStage().echo);
   });
 
   check("a Listen release nobody heard, Next by keyboard, then a new drag elsewhere (GPT, round 2): the new step's call at its own time", async () => {

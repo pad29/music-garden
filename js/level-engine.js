@@ -26,12 +26,14 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // (Notes already booked on a running clock are left to finish.)
 let openingTimer=null, openingNotes=null, openingWaits=null, openingUntil=0, openingHooked=null,
   openingStage=null, openingSilenced=false, openingQuiet=true, openingKeyDown=0, openingKeyPresses=0, openingReady=null;   // openingKeyDown: the Space press now down (its number), or 0
-const openingPointers=new Map(),   // the pointer presses that may still bring a click: pointerId → its press (TUN-155)
-  openingGivenUp=new Map();   // presses that ended with no click: pointerId → the stage whose opening has played since, or null
+const openingPointers=new Map();   // the pointer presses that may still bring a click: pointerId → its press (TUN-155)
+const openingGivenUp=new Map();   // presses that ended with no click, which may still come late: pointerId → press (heard: this entry's opening has played since)
 function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // heard; leaving; ▶ Play pressed over a Space press
 function spendOpening(){ openingKeyDown=0; cancelOpening(); openingSilenced=false; }   // heard: Listen's click (which ends a Space press too: Enter's, mid-Space, leaves Space no click), ▶ Play
-function leaveOpening(){ cancelOpening(); openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
-function playerEnters(){ openingQuiet=false; openingPointersDoubt(); leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
+function leaveOpening(){ cancelOpening(); for(const p of openingGivenUp.values()) p.heard=false; openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
+function playerEnters(){ openingQuiet=false; openingPointersDoubt();
+  for(const m of [openingPointers,openingGivenUp]) for(const [id,p] of m) if(p.play){ clearTimeout(p.timer); m.delete(id); }   // a ▶ press does not follow the player
+  leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
 function openingSoon(notes){ clearTimeout(openingTimer); openingNotes=notes;
   openingTimer=setTimeout(()=>{ openingTimer=null; openingNotes=null; openingDue(notes); }, 350); }
 function openingFor(st,notes){
@@ -48,8 +50,9 @@ function openingDue(notes){ initAudio();
   openingWaits=notes; openingUntil = actx.state==="suspended" ? performance.now()+500 : Infinity;
   if(openingHooked!==actx){ openingHooked=actx; actx.addEventListener("statechange",clockStarted); }
   if(actx.state==="suspended") actx.resume(); }   // the page has had a click (a navigation, a sign-in): this starts it
-function bookOpening(notes){ if(openingKeyDown || openingPointers.size){ openingReady=notes; return; }
-  for(const id of openingGivenUp.keys()) openingGivenUp.set(id,openingStage);
+function bookOpening(notes){ if([...openingPointers.values(),...openingGivenUp.values()].some(p=>p.play)) return;   // ▶ Play's click may come: lost
+  if(openingKeyDown || openingPointers.size){ openingReady=notes; return; }
+  for(const p of openingGivenUp.values()) p.heard=true;
   playPhrase(notes); }   // a press on Listen is down: kept aside
 function clockStarted(){ if(!openingWaits) return;
   if(performance.now()>openingUntil){ openingWaits=null; return; }   // too late: it would come with an unrelated tap — dropped, Home or not
@@ -71,22 +74,27 @@ function openingKeyGone(p=openingKeyDown){ if(!p || p!==openingKeyDown) return; 
 // press, brings none. A touch's click may come later than the next task, so the press ends 350 ms after the release.
 // A release can also go unheard (the window was left). So the window's blur, leaving Home and the player's own navigation
 // put a press in DOUBT: it ends 350 ms later as well, unless its pointer is seen moving with the button still down. If it
-// was down all along, its click still comes, and names its pointer: one press, one copy, so when the opening has played
-// meanwhile that click adds none (openingPressHeard). A new press of the same pointer starts afresh (openingPointerAgain).
-function openingPointerDown(id){ const was=openingPointers.get(id); if(was) clearTimeout(was.timer);
-  openingPointers.set(id,{timer:null,up:false}); }
+// was down all along, its click still comes, and names its pointer: one press, one copy, so when this entry's opening has
+// played meanwhile that click adds none (openingPressClicks). A new press of the same pointer starts afresh.
+// A ▶ Play press over a Space press (play) keeps nothing aside: its click plays the field, call and all, which nothing can
+// take back, so an opening that comes due while it may still click is lost, as its own stage's is (the owner, TUN-132 D12).
+function openingPointerDown(id,play=false){ const was=openingPointers.get(id); if(was) clearTimeout(was.timer);
+  openingPointers.set(id,{timer:null,up:false,play,heard:false}); }
 function openingPointerEnds(id,up){ const p=openingPointers.get(id); if(!p || p.up) return;   // up: released for certain, not in doubt
   p.up=up; clearTimeout(p.timer);
-  p.timer=setTimeout(()=>{ openingPointers.delete(id); openingGivenUp.set(id,null);
+  p.timer=setTimeout(()=>{ openingPointers.delete(id); if(!(p.play && p.up)) openingGivenUp.set(id,p);
     const n=openingReady; openingReady=null; if(n) openingDue(n); },350); }   // kept aside still: no click came to spend it (another press still down keeps it aside again)
 function openingPointersDoubt(){ for(const id of openingPointers.keys()) openingPointerEnds(id,false); }
-function openingPointerMoves(id,down){ const p=openingPointers.get(id); if(!p || p.up) return;
+function openingPointerMoves(id,down){ if(!down) openingGivenUp.delete(id);
+  const p=openingPointers.get(id); if(!p || p.up) return;
   if(down){ clearTimeout(p.timer); p.timer=null; } else openingPointerEnds(id,true); }   // still down: no longer in doubt; no button down: its release went unheard
-function openingPointerAgain(id){ openingGivenUp.delete(id);   // a new press, anywhere: an older one of this pointer is over
+function openingPointerAgain(id){   // a new press, anywhere: an older one of this pointer is over, and so is any click still to come from one released
+  for(const [k,p] of openingGivenUp) if(k===id || p.up) openingGivenUp.delete(k);
   const p=openingPointers.get(id); if(!p || p.up) return;
   if(!p.timer) openingPointerEnds(id,false);   // (one in doubt keeps its time)
   p.up=true; }
-function openingPressHeard(id){ const st=openingGivenUp.get(id); return !!st && st===openingStage; }
+function openingPressClicks(id){ const late=openingGivenUp.get(id); openingGivenUp.delete(id);
+  return !!late && late.heard; }   // true: a late click, this entry's opening heard since
 function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/modes/grids/flags so a level or step starts clean
   pendingReveal=null; revealRestore=null; revealHarm=revealSync=false;   // drop any reveal in flight
   clearContourGhost(); hideChoices(); setBeatGuide(false); setPhraseGuide(false); setDensityMeter(false); setColorReveal(null); setMood(null); setMotifGuide(false); setFeelRow(false); setWobbleMeter(false);   // drop any contour/pulse/phrase/density/color-reveal/mood/motif/feel/wobble UI
