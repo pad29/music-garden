@@ -1729,3 +1729,16 @@ test("every GPT command in the docs goes through ask.sh, read-only but for L's t
   assert.ok(prose.length >= 2, "prose claims found only at: " + prose.join(", "));
   assert.deepStrictEqual(uses.filter(u => u.id !== model).map(u => `${u.where} names ${u.id}`), []);
 });
+
+// --- the Claude worker model: planning sessions are Opus spawns and follow the workers' model ---
+
+test("the planning session's spawn command names the workers' model from CLAUDE.md § Model settings", () => {
+  // PR review of the Opus 5.6 change (gpt-6.3-astra): the guard above covers GPT ids only, so a model
+  // change could update one of these two and leave the other behind.
+  const doc = readFileSync(join(root, "CLAUDE.md"), "utf8");
+  const worker = doc.match(/^\*\*Model settings\*\*[^]*?\bworkers\s+`([^`]+)`/m)?.[1];
+  assert.ok(worker, "CLAUDE.md § Model settings names the workers' model as workers `<id>`");
+  const planning = doc.match(/^## Planning\r?\n([^]*?)^## /m)?.[1];
+  assert.ok(planning, "CLAUDE.md has a § Planning");
+  assert.deepStrictEqual([...planning.matchAll(/\bao spawn\b[^`]*?--model\s+([^\s`]+)/g)].map(m => m[1]), [worker]);
+});
