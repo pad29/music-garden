@@ -31,9 +31,7 @@ const openingGivenUp=new Map();   // presses that ended with no click, which may
 function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // heard; leaving; ▶ Play pressed over a Space press
 function spendOpening(){ openingKeyDown=0; cancelOpening(); openingSilenced=false; }   // heard: Listen's click (which ends a Space press too: Enter's, mid-Space, leaves Space no click), ▶ Play
 function leaveOpening(){ cancelOpening(); for(const p of openingGivenUp.values()) p.heard=false; openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
-function playerEnters(){ openingQuiet=false; openingPointersDoubt();
-  for(const m of [openingPointers,openingGivenUp]) for(const [id,p] of m) if(p.play){ clearTimeout(p.timer); m.delete(id); }   // a ▶ press does not follow the player
-  leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
+function playerEnters(){ openingQuiet=false; openingPointersDoubt(); leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
 function openingSoon(notes){ clearTimeout(openingTimer); openingNotes=notes;
   openingTimer=setTimeout(()=>{ openingTimer=null; openingNotes=null; openingDue(notes); }, 350); }
 function openingFor(st,notes){
@@ -50,8 +48,7 @@ function openingDue(notes){ initAudio();
   openingWaits=notes; openingUntil = actx.state==="suspended" ? performance.now()+500 : Infinity;
   if(openingHooked!==actx){ openingHooked=actx; actx.addEventListener("statechange",clockStarted); }
   if(actx.state==="suspended") actx.resume(); }   // the page has had a click (a navigation, a sign-in): this starts it
-function bookOpening(notes){ if([...openingPointers.values(),...openingGivenUp.values()].some(p=>p.play)) return;   // ▶ Play's click may come: lost
-  if(openingKeyDown || openingPointers.size){ openingReady=notes; return; }
+function bookOpening(notes){ if(openingKeyDown || openingPointers.size){ openingReady=notes; return; }
   for(const p of openingGivenUp.values()) p.heard=true;
   playPhrase(notes); }   // a press on Listen is down: kept aside
 function clockStarted(){ if(!openingWaits) return;
@@ -76,25 +73,24 @@ function openingKeyGone(p=openingKeyDown){ if(!p || p!==openingKeyDown) return; 
 // put a press in DOUBT: it ends 350 ms later as well, unless its pointer is seen moving with the button still down. If it
 // was down all along, its click still comes, and names its pointer: one press, one copy, so when this entry's opening has
 // played meanwhile that click adds none (openingPressClicks). A new press of the same pointer starts afresh.
-// A ▶ Play press over a Space press (play) keeps nothing aside: its click plays the field, call and all, which nothing can
-// take back, so an opening that comes due while it may still click is lost, as its own stage's is (the owner, TUN-132 D12).
-function openingPointerDown(id,play=false){ const was=openingPointers.get(id); if(was) clearTimeout(was.timer);
-  openingPointers.set(id,{timer:null,up:false,play,heard:false}); }
-function openingPointerEnds(id,up){ const p=openingPointers.get(id); if(!p || p.up) return;   // up: released for certain, not in doubt
-  p.up=up; clearTimeout(p.timer);
-  p.timer=setTimeout(()=>{ openingPointers.delete(id); if(!(p.play && p.up)) openingGivenUp.set(id,p);
+const OPENING_LATE_CLICK_MS=2000;   // how long after its release a click may still name a press
+function openingPointerDown(id){ const was=openingPointers.get(id); if(was) clearTimeout(was.timer);
+  openingPointers.set(id,{timer:null,over:Infinity,heard:false}); }   // over: when it was released for certain (Infinity: not yet, or in doubt)
+function openingPointerEnds(id,up){ const late=openingGivenUp.get(id); if(late) late.over=performance.now();   // given up on in doubt: this is its release
+  const p=openingPointers.get(id); if(!p || p.over<Infinity) return;
+  if(up) p.over=performance.now();
+  clearTimeout(p.timer);
+  p.timer=setTimeout(()=>{ openingPointers.delete(id); openingGivenUp.set(id,p);
     const n=openingReady; openingReady=null; if(n) openingDue(n); },350); }   // kept aside still: no click came to spend it (another press still down keeps it aside again)
 function openingPointersDoubt(){ for(const id of openingPointers.keys()) openingPointerEnds(id,false); }
-function openingPointerMoves(id,down){ if(!down) openingGivenUp.delete(id);
-  const p=openingPointers.get(id); if(!p || p.up) return;
+function openingPointerMoves(id,down){ const p=openingPointers.get(id); if(!p || p.over<Infinity) return;
   if(down){ clearTimeout(p.timer); p.timer=null; } else openingPointerEnds(id,true); }   // still down: no longer in doubt; no button down: its release went unheard
-function openingPointerAgain(id){   // a new press, anywhere: an older one of this pointer is over, and so is any click still to come from one released
-  for(const [k,p] of openingGivenUp) if(k===id || p.up) openingGivenUp.delete(k);
-  const p=openingPointers.get(id); if(!p || p.up) return;
+function openingPointerAgain(id){   // a new press, anywhere: an older one of this pointer is over; those released long ago are forgotten
+  for(const [k,p] of openingGivenUp) if(k===id || performance.now()-p.over>OPENING_LATE_CLICK_MS) openingGivenUp.delete(k);
+  const p=openingPointers.get(id); if(!p || p.over<Infinity) return;
   if(!p.timer) openingPointerEnds(id,false);   // (one in doubt keeps its time)
-  p.up=true; }
-function openingPressClicks(id){ const late=openingGivenUp.get(id); openingGivenUp.delete(id);
-  return !!late && late.heard; }   // true: a late click, this entry's opening heard since
+  p.over=performance.now(); }
+function openingPressClicks(id){ const late=openingGivenUp.get(id); return !!late && late.heard; }   // true: a late click, this entry's opening heard since
 function resetTransient(){ cancelCompletionSession("reset");   // wipe playback/modes/grids/flags so a level or step starts clean
   pendingReveal=null; revealRestore=null; revealHarm=revealSync=false;   // drop any reveal in flight
   clearContourGhost(); hideChoices(); setBeatGuide(false); setPhraseGuide(false); setDensityMeter(false); setColorReveal(null); setMood(null); setMotifGuide(false); setFeelRow(false); setWobbleMeter(false);   // drop any contour/pulse/phrase/density/color-reveal/mood/motif/feel/wobble UI

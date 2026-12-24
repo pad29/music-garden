@@ -362,7 +362,7 @@ function stop(){ cancelCompletionSession("stop"); playing=false; Transport.end()
   document.querySelectorAll(".col-playing").forEach(e=>e.classList.remove("col-playing"));
   if(revealRestore) revealRestore();                  // a reveal just finished (or was interrupted) — restore state
 }
-playBtn.onclick=e=>{ if(e) openingPressClicks(e.pointerId); if(playing) stop(); else { spendOpening(); start({countIn:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125)
+playBtn.onclick=()=>{ if(playing) stop(); else { spendOpening(); start({countIn:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125)
 document.getElementById("undoBtn").onclick=undoEdit;
 document.getElementById("redoBtn").onclick=redoEdit;
 loopBtn.onclick=()=>{ looping=!looping; loopBtn.classList.toggle("on",looping); };
@@ -388,8 +388,7 @@ listenBtn.addEventListener("keyup",e=>{ if(e.key===" ") openingKeyUp(); });
 listenBtn.addEventListener("blur",()=>openingKeyGone());
 // ▶ pressed while Space holds Listen (its mousedown takes the focus): cancelled from the press, so its click plays the
 // field, call and all, and nothing else (TUN-132, PR review rounds 1–3). Dragged off, it is lost (the owner, TUN-132 D12).
-// So is what a cloud load's new stage brings while the press may still click (TUN-155).
-playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown && !playing){ cancelOpening(); openingPointerDown(e.pointerId,true); } });   // ■ Stop starts nothing: no cancel (round 4)
+playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown && !playing) cancelOpening(); });   // ■ Stop starts nothing: no cancel (round 4)
 function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice too
   tempoEl.value=GROOVES[grooveIdx].bpm;
   Transport.retime(); }
