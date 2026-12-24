@@ -1037,6 +1037,8 @@ None of the four repeats TUN-166's findings (GPT: "TUN-166 remains deferred unde
    without that redraw the held line would stay up while a save is out, which is review 11's finding 3. Missing test 1:
    the real clearing redraw is the first to see another player, then nobody — sync off, no PUT, no outage reported, and
    nothing goes up when the account returns until a fresh load.
+   *(Correction note, D22: my round 13 answer names this point too, but it makes no claim about the status shown while the
+   save is out, and stands as written. What shows once the held line goes is in the note on point 3.)*
 2. **Medium, not fixed here — deferred by D21 to TUN-167** (Backlog, S: "Stop Home asking for a new tempo once the
    player has already moved the Tempo slider"), which starts from a small design of when the held line shows and clears.
    Missing test 2 is in the ticket. **Missing test 3 is added here instead:** it passes with no source change (offline
@@ -1044,6 +1046,8 @@ None of the four repeats TUN-166's findings (GPT: "TUN-166 remains deferred unde
 3. **Low, fixed:** `tests/README.md` now says the panel says progress syncs while the corrected save is out, and that
    only a failed or offline save says the cloud is resting. Missing test 4: the exact status while the PUT is pending,
    after a 503, and after recovery.
+   *(Correction note, D22: too broad. The panel says progress syncs while that save is out only if no earlier cloud call
+   had failed; after one, such as a song list, it says the cloud is resting until a good answer. See round 13.)*
 4. **Low, fixed, test-only:** the Home-form test reads `mg_progress` itself after each action and compares its settings
    with the accepted PUT's; the read-aloud toggle must turn `speak` from true to false in both, keeping 96 BPM and the
    edited gains (missing test 5).
@@ -1101,3 +1105,23 @@ By D21 a High would have stopped #239 for a design review; there is none.
     game code and no further GPT round, then ready to merge (recommended: small, and the doc is then true);
     **(B)** merge as it is, the Low left open; **(C)** neither yet. TUN-164 is built in this PR and closes with it only
     after a clean review (D19): GPT's verdict is still "changes requested", so whether this counts is part of the answer.
+    **Answered — A** (D22): the owner, relayed by the coordinator, 2026-12-24, about 12:15 PM Central: **"D22. A"**
+    **Still open:** whether round 13 counts as the clean review D19 asks for before TUN-164 is settled with this PR. The
+    owner's answer doesn't cover it; the coordinator is asking. The next owner question is D23.
+
+### Round 13 fix (D22: A)
+No game code, and no GPT round: **GPT has not seen this change.** Its last verdict stays "Changes requested on 9d4b711",
+for the one Low.
+1. **Low, fixed:** `tests/README.md` now says the panel, while the corrected save is out, shows what the last cloud answer
+   left: progress syncs, or the cloud is resting if an earlier call had failed. Correction notes stand beside points 1 and
+   3 of *Round 12 fix*.
+2. **Missing test 1, added:** a held legacy `"96"`, `cloudSongList()` answered 503 (the held line still speaks first), the
+   tempo corrected and its PUT kept waiting: the held line goes, the resting line stays, no sync claim; a good answer to
+   the PUT brings the sync claim back. It passes on the game code as it was.
+**Does the new test catch what it is for?** Four mutations of `js/cloud.js`, each in its own copy. Resetting the cloud's
+status when the held line clears — the mix-up GPT described — fails this test and no other D18 or TUN-87 test. The held
+line never clearing, a good save not ending the resting line, and the resting line speaking before the held one each fail
+it too.
+**Suite** (`origin/main` still `c76a4bd`): syntax OK. The whole suite was run in parallel slices to save time: 1,640
+pass, 5 fail, 5 skipped. All 5 failures were in `gpt-lock-extra.test.mjs`, which this PR doesn't touch, from too many
+shells starting at once; that file run alone passes (25 pass, 0 fail, 1 skipped). So every test passed: 1,645, 5 skipped.

@@ -788,6 +788,24 @@ test("D18: a corrected tempo clears the held line before the save's answer comes
   }
 });
 
+// GPT's review 13, finding 1 and missing test 1: clearing the held line says nothing about the cloud. An outage an earlier
+// call found is still told while the corrected save is out, until an answer comes.
+test("D18: a song list that failed while the tempo was held: the corrected garden's save, still out, shows the cloud resting, not syncing; once it goes up, progress syncs", async () => {
+  const put = deferred(); const { g, net, runSaves, panel } = cloudGame();
+  net.answer = routes({ get: () => reply(200, settingsWith({ tempo: "96" })), put: () => put.promise, songs: () => reply(503, { message: "Service Unavailable" }) });
+  await g.onSignedIn(false); await runSaves();
+  assert.match(panel(), HELD); assert.equal(g.cloudResting, false);
+  assert.equal(await g.cloudSongList(), null);
+  assert.equal(g.cloudResting, true, "the song call found the cloud resting"); assert.match(panel(), HELD, "the tempo still speaks first");
+  g.tempoEl.value = 97; g.tempoEl.onchange();
+  const saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
+  assert.equal(puts(net).length, 1, "the corrected save is out");
+  assert.doesNotMatch(panel(), HELD, "the held line is gone"); assert.match(panel(), RESTING_SAVE, "the outage is still told"); assert.doesNotMatch(panel(), SYNCS);
+  put.resolve(reply(200, { ok: true })); await saving;
+  assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97);
+  assert.match(panel(), SYNCS, "the good save brings the sync claim back"); assert.doesNotMatch(panel(), RESTING_SAVE);
+});
+
 // GPT's review 12, finding 1 and missing test 1: the redraw that clears the held line checks the account too. When it is
 // the first to find another player, or nobody, it ends the run, and the corrected garden isn't sent with the old token.
 test("D18: the redraw that clears the held line finds another account, or nobody: sync goes off, nothing is sent, and the account's return writes nothing before a fresh load", async () => {
