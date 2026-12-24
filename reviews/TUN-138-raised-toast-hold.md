@@ -30,6 +30,9 @@ Branch `ao/signin-toast/root` · Size S (label and section agree) · `needs-owne
    cloud's current state. The owner, relayed by the orchestrator, 2026-11-30, 11:29 AM.
 3. *D8, a fifth GPT round on that fix* — **yes, one, the last.** The owner, relayed by the orchestrator, 2026-11-30,
    11:30 AM.
+4. *D11, what to do with round 5's two Mediums* — **B2, plus one more GPT round, the sixth and last**: make GPT's two
+   fixes with its four tests in this PR. The owner, relayed by the orchestrator, 2026-11-30. (Recorded with TUN-156;
+   the round-5 answers below were written before the decision.)
 
 ## PR review
 
@@ -265,3 +268,17 @@ My answers — stopped at the owner's terms (no patch after round 5); the owner'
 
 Mutation audit, against `tests/raised-toast.test.mjs`, 17/17 caught, GPT's two surviving mutants (successes keyed by
 action only; the count set to 1) among them, with "the count taken at the answer" and "the old Delete wording".
+
+### Round 6, the owner's last (D11) (`gpt-6.2-astra`, `ask.sh`, on `9921153`) — approved
+
+Added with TUN-156, from the two tickets' comments. GPT, as quoted on TUN-138: "Both round-5 Medium findings are
+resolved. Load and Delete capture the success count before awaiting the request, so a successful retry retires an
+older held failure even when that failure arrives last. A lost Delete response now produces '☁️ Couldn't confirm that
+song was deleted from the cloud.'" Merged by the owner, 2026-11-30, as `31b0036`.
+
+Its three Lows were left unpatched under the owner's terms and went to TUN-156, which quotes them in full:
+
+1. **Behaviour, Low:** "A check returning an empty string drops the held toast. […]" — TUN-156 documents it: only a
+   non-empty string replaces the line. A test pins it.
+2. **Test, Low:** "A success before the click needs its own regression case. […]" — added in TUN-156.
+3. **Record, Low:** "The review record leaves D11 undecided. […]" — this section, and decision 4 above.

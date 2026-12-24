@@ -6,27 +6,28 @@ let pendingReveal=null, revealHarm=false, revealSync=false, revealRestore=null;
 // replay the player's own creation, briefly enhanced (harmony line / jam backing / whole-garden sync)
 function runReveal(o){
   if(playing) stop();
-  const wasLoop=looping, wasJam=jamMode;
+  const wasLoop=looping, wasJam=jamMode, here=onThisStep();   // here: a line held behind a raised toast is dropped once the player moves on (TUN-156)
   revealHarm=!!o.harm; revealSync=!!o.sync;
   if(o.jam && !jamMode){ jamMode=true; jamBtn.classList.add("on"); applyGrooveTempo(); }
   looping=false; loopBtn.classList.remove("on");
   revealRestore=()=>{ revealHarm=revealSync=false; revealRestore=null;
     if(o.jam && !wasJam){ jamMode=false; jamBtn.classList.remove("on"); }
     looping=wasLoop; loopBtn.classList.toggle("on",wasLoop);
-    settle(); toast("🤩 You made that!"); };
-  setStatus(o.msg); toast(o.msg);
+    settle(); toast("🤩 You made that!", false, here); };
+  setStatus(o.msg); toast(o.msg, false, here);
   start();
 }
 // arc III: the player's first Tower rises as a real structure — arpeggio up, then it stands as one
 function structureReveal(){
   const tower=toolbox.find(isTowerTool); if(!tower) return;
+  const here=onThisStep();   // taken now: the closing line's timer can fire after the player has moved on
   initAudio(); actx.resume(); const t0=actx.currentTime+0.15;
   tower.midis.forEach((m,i)=>voice(instrEl.value, midiToFreq(m), t0+i*0.28));        // rises…
   const tb=tower.midis.length*0.28+0.45;
   tower.midis.forEach(m=>voice(instrEl.value, midiToFreq(m), t0+tb));                // …then stands as one
   setStatus("✨ Your chord rises — a structure strong enough to stand!");
   bigRise("🏛️", tower.midis.length*0.28*1000);
-  setTimeout(()=>{ settle(); toast("🤩 You built that!"); }, (tb+0.3)*1000);
+  setTimeout(()=>{ settle(); toast("🤩 You built that!", false, here); }, (tb+0.3)*1000);
 }
 function bigRise(em,delay){ setTimeout(()=>{ const d=document.createElement("div"); d.className="bigrise";
   d.textContent=em; document.body.appendChild(d); setTimeout(()=>d.remove(),2600); }, delay||0); }
