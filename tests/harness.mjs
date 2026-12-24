@@ -112,9 +112,12 @@ function makeSelect(initial) {
 
 function makeTempoRange({ min, max, value, step }) {
   let current = value;
+  // A native range input: text that isn't a valid floating-point number becomes the default value, the midpoint of
+  // min and max (HTML's range sanitization); a value whose conversion throws throws, and leaves the input as it was.
   const clamp = (next) => {
-    let n = Number(next);
-    if (!Number.isFinite(n)) n = value;
+    const s = String(next);
+    let n = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(s) ? Number(s) : NaN;
+    if (!Number.isFinite(n)) n = max < min ? min : min + (max - min) / 2;
     n = Math.max(min, Math.min(max, n));
     if (step > 0) n = min + Math.round((n - min) / step) * step;
     return Math.max(min, Math.min(max, n));

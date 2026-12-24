@@ -113,7 +113,21 @@ and a made-up package released with every doc updated truthfully must pass — s
 
 **Cloud progress sync (TUN-106).** `cloud-sync.test.mjs` signs a stub Cognito user in (a protocol stub,
 not the SDK) and answers `GET`/`PUT /progress` with a per-test `fetch`: a load that returns progress, `null`,
-429, 500, 503, a network error, a body that is not JSON, or a 200 that is not progress. A failed load must
+429, 500, 503, a network error, a body that is not JSON, a 200 that is not progress, or (TUN-159) old progress
+whose fields the restore can't use, which also leaves the device's save byte for byte. Its `RESTORABLE` table
+holds the odd rows that must still load, so the check can't lock a player out. Each refusal names its exact
+field, and leaves the live controls as they were. A refused row is also driven through boot's own resume and
+the landing's sign-in (no story read, no `PUT`), and `garden-card.test.mjs` drives the refused rows through
+Home's real form. Since D18 its uploads go through the real `checkProgress` (`backend/src/validate.mjs`), and
+the stored text loads on a second device: a 0.004 gain survives settings and package saves and the mixer
+(each slider moves only its own gain); start-up aligns this device's stored tempo with the dial and repairs
+an unusable gain; and a tempo the cloud can't take back holds the upload (panel, sign-up card) until the
+slider sets one, the line going as soon as a corrected garden passes. While that save is out the panel says what
+the last cloud answer left: progress syncs, or, if an earlier cloud call had failed (a song list, say), the cloud
+is resting. A save that fails or can't be sent says it is resting; one that goes up says progress syncs. If the
+redraw that clears the line finds the account gone or replaced, nothing is sent (TUN-128). TUN-164: a famous tune's borrowed
+tempo from before a load is never saved over the loaded garden's. The harness's Tempo range sanitizes as a
+native one does (text it can't read becomes the midpoint, 110). A failed load must
 send no `PUT` — not at sign-in, not on a later save, not from `cloudPush` — and the sign-in panel must say
 the cloud couldn't be reached. Users can switch and their tokens can be held back, so a load or push that
 returns after sign-out or another player's sign-in is shown to do nothing. `scheduleCloud`'s 900 ms timer is caught and run by hand, and the panel's text is read through

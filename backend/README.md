@@ -500,12 +500,31 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   your next save after it wakes, while this page stays open. Opening the game again after it wakes
   brings your cloud garden back in its place." Any failed or successful cloud call — songs included —
   moves this line; the newest call to start wins.
-- A failed progress load at sign-in or page load — or a 200 that is neither `null` nor progress —
-  leaves the cloud copy alone (TUN-106): nothing is pushed until a later load succeeds, the player plays
-  on this device's progress, and the panel says "☁️ the cloud is resting just now. Your cloud garden is
-  safe there, and what you play now is kept on this device. When the cloud wakes, reloading brings your
-  cloud garden back in its place." The next page load or sign-in tries again; a success replaces this
-  device's progress with the cloud copy, as every load does.
+- A failed progress load at sign-in or page load — or a 200 that is neither `null` nor progress, or old
+  progress with a field the game can't restore (TUN-159: `restoreProblem` in `js/cloud.js` lists them, a
+  level that isn't a whole number from 0 to 200 among them; `checkProgress` refuses most of them on a `PUT`,
+  so mostly rows stored before it hold one, but not all: a tempo of 96.5 passes it. **Existing cloud gardens
+  with a tempo that isn't a whole number stay refused: a known cost the owner accepted (D18).** A mixer gain is
+  not refused for being between the sliders' whole percents: any number from 0 to 2, as `checkProgress` takes
+  it, loads and is kept exactly) — leaves the cloud copy alone (TUN-106). Such a row is
+  refused, never repaired, and its field goes to the console. Nothing is pushed until a later load
+  succeeds, the player plays on this device's progress, and the panel says "☁️ the cloud is resting just
+  now. Your cloud garden is safe there, and what you play now is kept on this device. When the cloud
+  wakes, reloading brings your cloud garden back in its place." The next page load or sign-in tries
+  again; a success replaces this device's progress with the cloud copy, as every load does. A refused
+  row is refused again on every load, so for it the panel's promise doesn't hold until the row is
+  repaired.
+- The game no longer uploads a tempo its loads refuse (TUN-159, D18). Start-up turns this device's own
+  stored tempo into the whole number its Tempo slider plays (96.5 is saved as 97: it already played at 97).
+  A garden loaded from an older row can still hold a tempo kept as text (`"96"`) or `null`, which
+  `checkProgress` refuses, so `cloudPush` checks the copy it is about to send: a tempo that isn't a whole
+  number from 40 to 180 sends nothing. That isn't an outage: the panel says "your garden is kept on this
+  device for now: its tempo can't go up to the cloud as it is. Move the Tempo slider, and the game tries
+  again.", writes stay on, and the sign-up card says the same with Done instead of Try again. The check runs
+  before the offline answer, and a garden that passes it clears the line at once, whatever then happens — a
+  save that fails or can't be sent says the cloud is resting, as above — and so does a new sign-in.
+- A loaded garden's own tempo ends a famous tune's borrowed tempo from before the load (TUN-164, built with
+  TUN-159 on the owner's D19), so the next settings save keeps the garden's tempo.
 - Sharing a big song: "☁️ The cloud is resting just now — try sharing this song again later." A
   `413` or `409` from `POST /songs` is the cloud answering, so it has its own line instead and counts as
   an answer under the rule above — it never sets the panel to resting, and clears it like any success
