@@ -69,6 +69,8 @@ call twice, on `main` too. Filed as TUN-169.
 - **D24, 2026-12-24 (relayed by the coordinator):** further GPT PR review rounds after fixes may be run or skipped
   without asking, up to four rounds for this ticket, the first included. Stop and report if round 4 is not clean, if a
   new High or Blocker appears in round 2 or later, or to change the approach.
+- **D-open, 2026-12-24 — round 4 is not clean: what happens to PR #253?** **Open.** The options and my pick (B) are under
+  *PR review — round 4*, below.
 
 ## PR review — round 1 (gpt-6.3-astra, through `ask.sh`), on b9ba243
 
@@ -452,3 +454,177 @@ and is not committed.
 
 **Verification:** 182 of 182 in `tests/opening-melody.test.mjs` with `tests/load-gate.test.mjs`. 45 mutations, all caught.
 Real Chrome, `http://` and `file://`: one melody in each of eleven gestures.
+
+## PR review — round 4 (gpt-6.3-astra, through `ask.sh`), on e47e7fd — the last round D24 allows
+
+Run, not skipped: round 3 required changes. Rounds used: 4 of 4, none skipped, none interrupted.
+
+<details><summary>GPT's review, verbatim</summary>
+
+# Round 4 verdict — Changes requested
+
+The exact round 3 Medium reproductions are fixed. I found three regressions in this delta and one remaining double-booking case.
+
+I reviewed `2d37a66..e47e7fd` and compared additional event sequences against `origin/main` (`8dfa185`), round 3 and HEAD in memory. All reported results reproduced under both resume modes.
+
+## 1. Round 3 findings
+
+| Finding | Verdict | Evidence |
+|---|---|---|
+| Previous entry swallows the current entry's Listen click | **Resolved** | Re-entering the same stage now books four notes immediately on click and still has four after the deadline. A same-entry redraw preserves suppression. |
+| Late or doubted Play press doubles the cloud destination | **Partially resolved** | Both original reproductions now book four notes. Clock recovery between cleanup and click still produces eight. |
+| Ended presses accumulate | **Partially resolved** | Ordinary completed presses are cleaned up. Releases and cancellations arriving after the doubt timeout remain recorded as unreleased. |
+
+## 2. Required changes before merge
+
+### 1. Medium — A released Play press can silence an unrelated cloud entry
+
+**Introduced by this delta.** `js/level-engine.js:53,83–92`
+
+Starting on Garden Basics 5/13 with the signed-in cloud pull outstanding:
+
+| Time | Event |
+|---|---|
+| 100 ms | Hold Space on Listen. |
+| 200 ms | Press Play, moving focus off Listen. |
+| 300 ms | Window loses focus. |
+| 650 ms | The doubt timeout expires. |
+| 700 ms | Return and move the pointer with its button down. |
+| 800 ms | Release off Play, without a click. |
+| 1,500 ms | Cloud progress lands on Q&A 6/9. |
+
+**Main: 4 notes. Round 3: 4. HEAD: 0.**
+
+`openingPointerEnds()` looks only in `openingPointers`. Once the timeout has moved the press into `openingGivenUp`, its actual release is ignored. The retained `play:true` subsequently vetoes the new opening.
+
+I reproduced the same failure with `pointercancel`, with Home opened and closed by keyboard instead of window blur, and with another pointer pressing afterward.
+
+A player can reach this by switching windows during a drag, returning, releasing elsewhere and leaving the mouse stationary. D12 does not explain losing a stage entered well after that release.
+
+The same lifecycle defect retained **20 of 20** distinct Listen presses released or cancelled after their doubt timeouts, even after another pointer pressed.
+
+### 2. Medium — Navigation forgets a Play press that remains physically down
+
+**Introduced by this delta.** `js/level-engine.js:34–36`
+
+- Enter Garden Basics 5/13 with the cloud pull outstanding.
+- At 100 ms hold Space on Listen, then press Play at 200 ms.
+- Open Home by keyboard at 400 ms.
+- Continue the same package using another input at 1,300 ms.
+- At 1,400 ms move the original pointer with `buttons:1`.
+- At 1,500 ms cloud progress lands on Q&A 6/9.
+- At 2,000 ms release over Play and deliver its click.
+
+| Revision | Before click | After pumping |
+|---|---:|---:|
+| Main | 4 | 8 |
+| Round 3 | 0 | 4 |
+| HEAD | 4 | 8 |
+
+`playerEnters()` deletes the Play record unconditionally. Even positive evidence that the original button remains down cannot restore it.
+
+I also reproduced this with keyboard Next on a completed Q&A step, without Home or a cloud load. A touchscreen laptop or combined keyboard/mouse interaction can produce these sequences.
+
+### 3. Medium — An unrelated pointer defeats Listen's late-click suppression
+
+**Introduced by this delta.** `js/level-engine.js:91–97`
+
+On Q&A 6/9:
+
+- 200 ms — press Listen with pointer 7.
+- 260 ms — release it.
+- 610 ms — the automatic opening books four notes.
+- 620 ms — an unrelated pointer presses elsewhere.
+- 700 ms — pointer 7's delayed Listen click arrives.
+
+**Main: 4 notes. Round 3: 4. HEAD: 8.**
+
+The new cleanup deletes every released record, including the record needed to recognize the still-outstanding click. Removing the unrelated press restores the correct result.
+
+I reproduced this across a cloud move too. A player using touch and mouse together can trigger the event order if the touch click is delayed. Native delivery of this particular ordering remains unverified.
+
+### 4. Medium — Clock recovery can still double the Play/cloud call
+
+**Pre-existing, unresolved by this delta.** `js/level-engine.js:46–62,85`
+
+Use round 3's Play/cloud reproduction, adding a clock interruption:
+
+| Time | Event |
+|---|---|
+| 100 ms | Hold Space on Listen. |
+| 200 ms | Press Play. |
+| 250 ms | Cloud moves to Q&A 6/9. |
+| 400 ms | Release Play. |
+| 500 ms | Audio clock becomes interrupted. |
+| 600 ms | Opening becomes due and waits. |
+| 750 ms | Play's record expires. |
+| 760 ms | Clock recovers and books the automatic call. |
+| 800 ms | Delayed Play click starts the field. |
+
+**Main, round 3 and HEAD each book eight notes.** A suspended clock recovering at the same time gives the same result.
+
+The new loss rule runs only when `bookOpening()` executes. By recovery, the press has been forgotten.
+
+A delayed touch click coinciding with audio recovery can expose this. The manual click occurs on a running clock, so this is distinct from TUN-157's manual request during an interruption.
+
+## 3. Missing tests
+
+Run each under both `RESUME_MODES`.
+
+| Priority | Concrete case |
+|---|---|
+| **Required** | Finding 1, with both `pointerup` and `pointercancel` after doubt expires. Assert four notes on the subsequent cloud entry. |
+| **Required** | Repeat that lifecycle with distinct pointer IDs, then another press. Assert released records do not accumulate. |
+| **Required** | Finding 2, preserving the positive `buttons:1` movement after Continue. Assert silence before Play's click and four notes after pumping. |
+| **Required** | Finding 3, inserting an unrelated pointerdown into the existing slow-touch test. Assert exactly four notes after the matching click. |
+| **Required** | Finding 4, with interrupted and suspended clocks. Assert Play starts and the complete booking count is four. |
+| Optional | Keyboard Next while Play remains held over a Space press, followed by matching movement and release. |
+
+**File for later:** native-browser characterization of interleaved delayed touch clicks, and the already disclosed limitation on browsers whose clicks lack `pointerId`. Keep TUN-169's ordinary Play and Stop cases separate.
+
+## 4. Documentation accuracy
+
+- **`DESIGN.md:197` and `README.md:150`** correctly describe entry-local suppression and now acknowledge the missing-`pointerId` limitation.
+- Both overstate late-click protection. Finding 3 doubles even when the matching click carries the correct ID.
+- Both describe the Play/cloud loss as applying while Play may still click. Finding 1 loses a later opening after a definite cancellation or release. Findings 2 and 4 allow duplicates while a click remains outstanding.
+- The review record's assertion that any new press forgets every released one is false for releases delivered after the doubt timeout.
+
+## Verification
+
+- Confirmed the requested HEAD.
+- **176/176 opening-melody tests passed.**
+- Independently reproduced the findings under both resume modes.
+- `git diff --check 2d37a66 HEAD` passed.
+- No files changed.
+
+I did not run the full suite, repeat the mutation audit or unpublished fuzz, verify CI, or independently establish native-browser delivery of the additional sequences. The counts above are harness booking counts.
+
+Changes requested at e47e7fd84b099a1d51a3b6fc9a811726f4edc70d
+
+</details>
+
+### Where this stops
+
+I reproduced all four Mediums in the harness, on e47e7fd and on `main` (notes booked; four is right):
+
+| Finding | `main` | e47e7fd | What it takes |
+|---|---:|---:|---|
+| 1. A released ▶ Play press silences a later level | 4 | **0** | Space held on Listen, Play pressed, the window left and come back to, release off Play, then a cloud load |
+| 2. Navigation forgets a Play press still held | 8 | 8 | Space on Listen, Play held across Home and Continue, then a cloud load |
+| 3. Another pointer lets a late Listen click double | 4 | **8** | a touch click more than 350 ms after its release, with another pointer pressing in between |
+| 4. The clock recovers between release and a late Play click | 8 | 8 | Space on Listen, Play, a cloud load, an audio interruption, a click 400 ms late |
+
+I agree with all four, and nothing is fixed after this round (D24). Three of the four (1, 2, 4) come from one part: **▶ Play
+pressed over a Space press, across a cloud move**, the ticket's third case. The ticket's own case (Listen dragged off)
+and its second case (Listen held across a cloud move) have no open finding except 3.
+
+**Options for the owner:**
+
+- **A) Merge as it is**, the four findings to Backlog. The everyday cases are fixed. Findings 1 and 3 are new
+  against `main`, in gestures few players will ever make.
+- **B) Take the third case out of this PR**, giving ▶ Play `main`'s handler back, and move it to TUN-169, which is
+  about ▶ Play presses and needs one design for all of them. That removes finding 1, leaves 2 and 4 as they are on
+  `main`, and deletes code. Fix finding 3 by remembering a released press for a short fixed time instead of until any
+  other press. Then one more GPT round, the fifth, on that delta. **My pick.**
+- **C) Fix all four here**, with a fifth round. Not recommended: each round has found one more order of events in the Play
+  part, and TUN-132 went through the same with its pointer carry.
