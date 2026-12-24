@@ -282,14 +282,16 @@ overlay.onclick=e=>{ if(e.target===overlay) overlay.style.display="none"; };
 // ---------- Mixer: one 🎚️ icon → Melody / Band / Drums sliders (live, persisted in settings) ----------
 const mixoverlay=document.getElementById("mixoverlay");
 const mixVoice=document.getElementById("mixVoice"), mixBand=document.getElementById("mixBand"), mixDrums=document.getElementById("mixDrums");
-function mixLabels(){ document.getElementById("mixVoiceV").textContent=mixVoice.value+"%";
-  document.getElementById("mixBandV").textContent=mixBand.value+"%";
-  document.getElementById("mixDrumsV").textContent=mixDrums.value+"%"; }
+// A gain above 0 and below 1% still sounds: its label says "<1%", so it can't pass for a mute (TUN-165). Label only.
+function mixLabel(k,s){ return mix[k]>0 && mix[k]<0.01 ? "<1%" : s.value+"%"; }
+function mixLabels(){ document.getElementById("mixVoiceV").textContent=mixLabel("voice",mixVoice);
+  document.getElementById("mixBandV").textContent=mixLabel("band",mixBand);
+  document.getElementById("mixDrumsV").textContent=mixLabel("drums",mixDrums); }
 function syncMixSliders(){ mixVoice.value=Math.round(mix.voice*100); mixBand.value=Math.round(mix.band*100);
   mixDrums.value=Math.round(mix.drums*100); mixLabels(); }
 document.getElementById("mixer").onclick=()=>{ syncMixSliders(); mixoverlay.style.display="flex"; };
 // Only the moved slider's gain changes (TUN-159, D18): a saved gain between the sliders' whole percents (0.004, which
-// the slider shows as 0%) plays and is kept as it is until the player moves that slider, or presses Reset.
+// the label shows as <1%) plays and is kept as it is until the player moves that slider, or presses Reset.
 function onMixSlide(k,s){ mix[k]=+s.value/100;
   initAudio(); applyMix(); mixLabels(); saveUserSettings(); }
 [["voice",mixVoice],["band",mixBand],["drums",mixDrums]].forEach(([k,s])=>s.addEventListener("input",()=>onMixSlide(k,s)));

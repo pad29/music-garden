@@ -120,7 +120,7 @@ field, and leaves the live controls as they were. A refused row is also driven t
 the landing's sign-in (no story read, no `PUT`), and `garden-card.test.mjs` drives the refused rows through
 Home's real form. Since D18 its uploads go through the real `checkProgress` (`backend/src/validate.mjs`), and
 the stored text loads on a second device: a 0.004 gain survives settings and package saves and the mixer
-(each slider moves only its own gain); start-up aligns this device's stored tempo with the dial and repairs
+(each slider moves only its own gain), whose label reads `<1%` for it and `0%` only for a mute (TUN-165); start-up aligns this device's stored tempo with the dial and repairs
 an unusable gain; and a tempo the cloud can't take back holds the upload (panel, sign-up card) until the
 slider sets one, the line going as soon as a corrected garden passes. While that save is out the panel says what
 the last cloud answer left: progress syncs, or, if an earlier cloud call had failed (a song list, say), the cloud

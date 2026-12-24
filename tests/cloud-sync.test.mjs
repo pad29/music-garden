@@ -630,6 +630,41 @@ test("D18: with the load out, the mixer open, then 0.004 and 0.295 loaded, movin
   await action("Reset", () => els.mixReset.onclick(), [1, 1, 1]);
 });
 
+// TUN-165: a gain that sounds below 1% must not read as a mute. The label alone says so: the stored gain stays as it is.
+test("TUN-165: a gain above 0 and below 1% is labelled <1%, a mute 0%, a whole percent itself; opening the mixer or moving another slider keeps it", () => {
+  const slider = () => { const l = []; return { value: "100", addEventListener: (t, f) => { if (t === "input") l.push(f); }, fire() { l.forEach(f => f()); } }; };
+  const open = mix => {
+    const els = { mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(), mixReset: { onclick: null },
+      mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" } };
+    const { g } = cloudGame({ local: { ...clone(LOCAL), settings: { mix } }, elements: els });
+    els.mixer.onclick();
+    return { g, els, labels: () => [els.mixVoiceV, els.mixBandV, els.mixDrumsV].map(e => e.textContent),
+      move(s, v) { els[s].value = v; els[s].fire(); }, live: () => [g.mix.voice, g.mix.band, g.mix.drums],
+      stored: () => { const m = g.Store.get("progress").settings.mix; return [m.voice, m.band, m.drums]; } };
+  };
+  // Each bus in each state, so a label that reads another bus's gain is caught.
+  assert.deepEqual(open({ voice: 0.004, band: 0, drums: 0.3 }).labels(), ["<1%", "0%", "30%"]);
+  assert.deepEqual(open({ voice: 0.3, band: 0.004, drums: 0 }).labels(), ["30%", "<1%", "0%"]);
+  assert.deepEqual(open({ voice: 0, band: 0.3, drums: 0.004 }).labels(), ["0%", "30%", "<1%"]);
+  // The edges: the smallest gain; 0.007 and 0.0099, which round to 1%; exactly 1%; just above it; the top.
+  assert.deepEqual(open({ voice: Number.MIN_VALUE, band: 0.007, drums: 0.0099 }).labels(), ["<1%", "<1%", "<1%"]);
+  assert.deepEqual(open({ voice: 0.01, band: 0.012, drums: 2 }).labels(), ["1%", "1%", "200%"]);
+  // Every whole percent reads as the slider does.
+  const all = open({ voice: 1, band: 1, drums: 1 });
+  for (let n = 0; n <= 200; n++) { all.move("mixVoice", String(n)); assert.equal(all.labels()[0], n + "%"); }
+
+  const m = open({ voice: 0.004, band: 1, drums: 0.007 });
+  assert.deepEqual(m.live(), [0.004, 1, 0.007], "opening the mixer changes no gain"); assert.deepEqual(m.stored(), [0.004, 1, 0.007]);
+  m.move("mixBand", "80");
+  assert.deepEqual(m.labels(), ["<1%", "80%", "<1%"], "another slider's move leaves the label");
+  assert.deepEqual(m.live(), [0.004, 0.8, 0.007], "…and the gain"); assert.deepEqual(m.stored(), [0.004, 0.8, 0.007]);
+  m.move("mixVoice", "1"); assert.equal(m.labels()[0], "1%"); assert.equal(m.live()[0], 0.01);
+  m.move("mixVoice", "0"); assert.equal(m.labels()[0], "0%", "moved to 0: a mute"); assert.equal(m.live()[0], 0);
+  assert.equal(m.labels()[2], "<1%");
+  m.els.mixReset.onclick();
+  assert.deepEqual(m.labels(), ["100%", "100%", "100%"]); assert.deepEqual(m.live(), [1, 1, 1]); assert.deepEqual(m.stored(), [1, 1, 1]);
+});
+
 // D18 (missing test 3, as the design follow-up revised it): boot aligns this device's own tempo with the dial.
 test("D18: boot turns this device's stored tempo into the number the dial plays; sign-up and an explicit-null load send it, the server takes it, and a fresh device loads it", async () => {
   // A plain object converts to text the native range input can't read: it takes its midpoint, 110. An object whose
