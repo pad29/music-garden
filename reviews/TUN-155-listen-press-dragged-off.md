@@ -1,6 +1,6 @@
 # TUN-155 — Keep a level's opening melody when a press on 🔊 Listen is dragged off and brings no click
 
-Branch `orchestrator/music-garden-91/root` · Size S · follows TUN-132 (`reviews/TUN-132-opening-melody-gaps.md`)
+Branch `orchestrator/listen-drag-melody/root` · Size S · follows TUN-132 (`reviews/TUN-132-opening-melody-gaps.md`)
 
 ## Plan (Claude)
 
