@@ -520,9 +520,12 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   `checkProgress` refuses, so `cloudPush` checks the copy it is about to send: a tempo that isn't a whole
   number from 40 to 180 sends nothing. That isn't an outage: the panel says "your garden is kept on this
   device for now: its tempo can't go up to the cloud as it is. Move the Tempo slider, and the game tries
-  again.", writes stay on, and the sign-up card says the same with Done instead of Try again. The check runs
-  before the offline answer, and a garden that passes it clears the line at once, whatever then happens — a
-  save that fails or can't be sent says the cloud is resting, as above — and so does a new sign-in.
+  again.", writes stay on, and the sign-up card says the same with Done instead of Try again. The panel's
+  line has one rule (TUN-167): it shows exactly when this tab may write the cloud copy and the garden's
+  tempo, as it is now, is one the cloud can't take back. `renderAuth` works that out each time it draws, and
+  the save that corrects the tempo redraws an open Home, so nothing the upload still waits for — its short
+  delay, a sign-in lookup that stalls — keeps the line up. The upload's check runs before the offline answer;
+  a save that then fails or can't be sent says the cloud is resting, as above.
 - A loaded garden's own tempo ends a famous tune's borrowed tempo from before the load (TUN-164, built with
   TUN-159 on the owner's D19), so the next settings save keeps the garden's tempo.
 - Sharing a big song: "☁️ The cloud is resting just now — try sharing this song again later." A

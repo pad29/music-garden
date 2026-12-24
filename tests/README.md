@@ -122,7 +122,9 @@ Home's real form. Since D18 its uploads go through the real `checkProgress` (`ba
 the stored text loads on a second device: a 0.004 gain survives settings and package saves and the mixer
 (each slider moves only its own gain); start-up aligns this device's stored tempo with the dial and repairs
 an unusable gain; and a tempo the cloud can't take back holds the upload (panel, sign-up card) until the
-slider sets one, the line going as soon as a corrected garden passes. While that save is out the panel says what
+slider sets one. That line follows the garden's tempo, not the upload (TUN-167): it is there from the first draw after
+a load, and gone from a reopened or open Home once the slider moves, through the save's wait and a sign-in lookup held
+back and then answered or offline. While that save is out the panel says what
 the last cloud answer left: progress syncs, or, if an earlier cloud call had failed (a song list, say), the cloud
 is resting. A save that fails or can't be sent says it is resting; one that goes up says progress syncs. If the
 redraw that clears the line finds the account gone or replaced, nothing is sent (TUN-128). TUN-164: a famous tune's borrowed
