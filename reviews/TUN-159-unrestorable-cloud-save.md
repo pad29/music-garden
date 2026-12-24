@@ -1053,3 +1053,51 @@ re-check (the run, or readiness) and are equivalent: `dropSync` always changes b
 before the redraw, is killed by missing test 1's test alone; answering "held" as a good call by missing test 3's alone.
 Suite on the fix, `origin/main` merged: syntax OK; 1,644 pass, 0 fail, 5 skipped. No browser check: the change is
 reached only while signed in, and a worker's browser has no account.
+
+## PR review round 13 — D21's one capped pass, the last (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `9d4b711`) — changes requested (one Low; no High, no Medium)
+<details><summary>GPT's review, verbatim</summary>
+
+## Changes required
+
+1. **Low — The corrected documentation still overstates the pending-save status. New in this delta.** Load a legacy `"96"` garden, let its upload be held, then open Melodies while the song-list request returns 503. Correct the tempo to 97 and stall the PUT. Clearing `_tempoHeld` exposes the existing `cloudResting === true`, so Home says the cloud is resting throughout the pending PUT. No progress save has failed. The revised documentation and review record promise that progress syncs during this interval. Qualify that statement with the prior cloud status. The production behavior is consistent with TUN-87 and needs no change. [Test documentation](https://github.com/pad29/music-garden/blob/9d4b711/tests/README.md#L124-L127) · [Review record](https://github.com/pad29/music-garden/blob/9d4b711/reviews/TUN-159-unrestorable-cloud-save.md#L1044-L1046) · [Cloud status](https://github.com/pad29/music-garden/blob/9d4b711/js/cloud.js#L30-L32) · [Panel precedence](https://github.com/pad29/music-garden/blob/9d4b711/js/cloud.js#L332-L338) · [Backend documentation](https://github.com/pad29/music-garden/blob/9d4b711/backend/README.md#L497-L502)
+
+## Missing tests
+
+1. Start with a held legacy tempo. Make `cloudSongList()` return 503, then correct the tempo and suspend its PUT. Require the held line to disappear, the resting line to remain, and the sync claim to return after a successful PUT. This distinguishes clearing the tempo warning from resetting the cloud's status. [Pending-save test](https://github.com/pad29/music-garden/blob/9d4b711/tests/cloud-sync.test.mjs#L757-L789) · [Existing song-failure test](https://github.com/pad29/music-garden/blob/9d4b711/tests/cloud-sync.test.mjs#L1175-L1191)
+
+## Round 12 disposition
+
+| Finding | Assessment |
+|---|---|
+| 1 — Revoked write permission | **Closed.** The new guard precedes the PUT and rejects a run ended by the redraw. |
+| 3 — Stalled PUT documentation | **Original scenario closed.** The replacement wording introduces the narrower Low above. |
+| 4 — Home-form persistence | **Closed.** Both actions now compare actual `mg_progress` settings with validator-accepted bodies and verify the `speak` transition. |
+
+The [write boundary](https://github.com/pad29/music-garden/blob/9d4b711/js/cloud.js#L174-L197) is intact on the reviewed paths. The invalid-tempo branch sends nothing, the corrected branch rechecks ownership, and the offline branch sends nothing. [signedInRun](https://github.com/pad29/music-garden/blob/9d4b711/js/cloud.js#L318-L325) rejects superseded runs before interpreting the result, and [the card](https://github.com/pad29/music-garden/blob/9d4b711/js/garden-card.js#L78-L82) distinguishes held from saved.
+
+The [redraw wrapper](https://github.com/pad29/music-garden/blob/9d4b711/tests/cloud-sync.test.mjs#L793-L813) is fair. It changes the simulated shared account between two reads and leaves the real redraw responsible for revocation. It proves the behavior upon observing that change, without claiming to reproduce browser scheduling.
+
+I found no new runtime regression, AGENTS.md violation, or worsening of the owner-deferred issues. No High or Medium findings remain in scope.
+
+Read-only source review. No files changed or PR code executed. Verification results remain the author's.
+
+**Changes requested on 9d4b711**
+
+</details>
+
+### My answers (round 13) — not built: D21's stop rule
+1. **Low, the documentation still overstates the status while a corrected save is out — agreed; new, from my round-12
+   doc fix.** The held line sits in front of `cloudResting`. If another cloud call failed earlier (a song list, say), that
+   line shows once the held line clears, before any progress save has failed. So `tests/README.md`, and points 1 and 3 of
+   *Round 12 fix* above, are true only when no earlier call had failed. The game's behaviour is right (TUN-87: any failed
+   call sets the line, the next good one clears it); only the words are too broad. Not changed here: nothing is built
+   after round 13. Fix, if the owner wants it: qualify that sentence of `tests/README.md`.
+Missing test 1 (a failed song list, then the corrected save out, then a good save) — agreed, not added, for the same reason.
+By D21 a High would have stopped #239 for a design review; there is none.
+
+## Owner's decisions (continued)
+15. *D22, open — round 13, the last under D21, has no High and no Medium: one Low (a sentence in `tests/README.md`) and one
+    missing test, both unbuilt. Does #239 leave draft and merge?* **(A)** fix that sentence and add that test first, with no
+    game code and no further GPT round, then ready to merge (recommended: small, and the doc is then true);
+    **(B)** merge as it is, the Low left open; **(C)** neither yet. TUN-164 is built in this PR and closes with it only
+    after a clean review (D19): GPT's verdict is still "changes requested", so whether this counts is part of the answer.
