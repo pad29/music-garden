@@ -371,11 +371,13 @@ drumBtn.onclick=()=>{ drumsOn=!drumsOn; drumBtn.classList.toggle("on",drumsOn);
   if(drumsOn) syncCursor();          // the lane was display:none, so its pads had no geometry — re-measure the cursor rail now that they do
   setStatus(drumsOn?"🥁 Beat lane on — tap the pads to add a beat under your melody.":"Beat lane off 🌱."); };
 const listenBtn=document.getElementById("listen");
-listenBtn.onclick=()=>{ spendOpening(); playPhrase(curStage().call ? curCall() : echoTarget()); };   // heard every press — and the opening melody not yet heard is this one (TUN-125)
+listenBtn.onclick=e=>{ if(e && openingPressHeard(e.pointerId)) return;   // the late end of a press given up on, its opening heard since: one press, one copy (TUN-155)
+  spendOpening(); playPhrase(curStage().call ? curCall() : echoTarget()); };   // heard every press — and the opening melody not yet heard is this one (TUN-125)
 // …and a primary press (a right-click is no Listen) that spans the opening's deadline must not give both: while it is down,
 // an opening due is kept aside; the click spends it, and a press that brings none (dragged off) lets it play (TUN-155).
 listenBtn.addEventListener("pointerdown",e=>{ if(e.button===0) openingPointerDown(e.pointerId); });
 addEventListener("pointerup",e=>openingPointerEnds(e.pointerId,true),true); addEventListener("pointercancel",e=>openingPointerEnds(e.pointerId,true),true);
+addEventListener("pointerdown",e=>openingPointerAgain(e.pointerId),true);   // before Listen's own, above
 addEventListener("pointermove",e=>openingPointerMoves(e.pointerId,!!(e.buttons&1)),true);
 addEventListener("blur",openingPointersDoubt);   // the window's own: a release elsewhere may never be heard
 // Space clicks only on release, and only if focus stays (TUN-132): while it is down, an opening due is kept aside; the

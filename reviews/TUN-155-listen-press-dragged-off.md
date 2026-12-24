@@ -180,3 +180,130 @@ them, all caught.
 The real-Chrome check was repeated on this code, on `http://` and `file://`, with two more gestures: dragged off at
 once, and Listen held with the mouse while Home opens and closes, then released on it. One melody in all ten; in the
 Home case nothing before the release.
+
+## PR review — round 2 (gpt-6.3-astra, through `ask.sh`), on 0c74e09 — a re-review
+
+Run, not skipped (D24): round 1 required changes. No new High or Blocker, so the work went on.
+
+<details><summary>GPT's review, verbatim</summary>
+
+## Round 2 verdict
+
+**Changes requested.** Two of the four round-one findings are fully resolved. The Home case still doubles the melody, and the new pointer tracking introduces a regression involving an unrelated drag.
+
+I reviewed only `b9ba243..0c74e09` and compared the relevant event sequences against `origin/main` (`8dfa185`) and both PR revisions in memory.
+
+### 1. Round-one findings
+
+| Finding | Verdict | Reason |
+|---|---|---|
+| 1. Home ends a held press | **Partially resolved** | Matching movement after Close prevents the double. The original stationary sequence still books eight notes. |
+| 2. Window blur ends a held press | **Resolved as reported** | The matching `buttons: 1` movement cancels the cleanup timer. The original reproduction now books four notes. A stationary press retains the same limitation as finding 1. |
+| 3. Cloud tests accept a missing click | **Resolved** | Both tests count immediately after `onclick()`. I repeated the missing-click mutation in memory and all four targeted cases failed. |
+| 4. Unrelated blur postpones playback | **Resolved** | The `!p` guard prevents a focus change without Space from consuming `openingReady`. The new test pins playback at 750 ms. |
+
+### 2. Required changes before merge
+
+**1. Medium — A stationary completed press still doubles the opening.**
+
+[`js/level-engine.js:57–59,73–79`](https://github.com/pad29/music-garden/blob/0c74e09839db4749d3237abb33dad391622e2ef3/js/level-engine.js#L57)
+
+On Question & Answer 6/9, with a running clock, I reproduced the original sequence under both resume modes.
+
+| Time | Event | Main | HEAD |
+|---|---|---:|---:|
+| 200 ms | Listen down | 0 | 0 |
+| 400 ms | Focus leaves Listen, Home opens | 0 | 0 |
+| 1,000 ms | Close by keyboard, mouse still held | 0 | 0 |
+| 1,350 ms | Cleanup and opening deadlines | 0 | 4 |
+| 1,400 ms | Release on Listen and click | 4 | **8** |
+
+The same result occurs with matching movement at 1,375 ms. The cleanup has already discarded the press by then.
+
+**Introduced by the delta?** No. Present on `b9ba243`, still unresolved on HEAD.
+
+The author's ambiguity argument is valid **until the click**. In fact, the existing lost-release test at [`tests/opening-melody.test.mjs:1578–1582`](https://github.com/pad29/music-garden/blob/0c74e09839db4749d3237abb33dad391622e2ef3/tests/opening-melody.test.mjs#L1578) demonstrates it more directly than M1 does.
+
+That ambiguity explains why the automatic booking cannot simply wait indefinitely. It does not establish that the subsequent matching click must book a second copy. Retain enough information to distinguish a late completion of the expired press from a fresh Listen activation, or obtain an explicit decision accepting this exception to the completed-press requirement.
+
+**2. Medium — An unrelated new drag can revive a lost Listen press and hold the next stage's opening.**
+
+[`js/level-engine.js:71–79`](https://github.com/pad29/music-garden/blob/0c74e09839db4749d3237abb33dad391622e2ef3/js/level-engine.js#L71) and [`js/playback.js:377–380`](https://github.com/pad29/music-garden/blob/0c74e09839db4749d3237abb33dad391622e2ef3/js/playback.js#L377)
+
+`openingPointerMoves()` treats matching movement with the primary button down as evidence of the original press continuing. It ignores an intervening `pointerdown` elsewhere, which establishes that this is a new press.
+
+Reproduced under both resume modes, starting with the first Q&A 6/9 step completed and Next available.
+
+- 200 ms — press Listen, pointer ID 1. Its release goes unheard.
+- 1,000 ms — activate Next by keyboard.
+- 1,100 ms — a new primary `pointerdown` on the page background, ID 1, with no intervening zero-button movement.
+- 1,150 ms — `pointermove`, ID 1, `buttons: 1`.
+- 2,100 ms — release that unrelated drag.
+
+| Notes booked by | Main | `b9ba243` | HEAD |
+|---|---:|---:|---:|
+| 1,350 ms | 4 | 4 | **0** |
+| 2,449 ms | 4 | 4 | **0** |
+| 2,450 ms | 4 | 4 | 4 |
+
+**Introduced by the delta? Yes.** The new movement listener cancels the previous press's cleanup timer. The unrelated drag takes ownership of the destination's opening for as long as it remains down.
+
+A fresh `pointerdown` must distinguish a new press from movement belonging to the old one, including when the new target is outside Listen and Play.
+
+### 3. Missing tests
+
+Run these under both `RESUME_MODES`.
+
+| Priority | Concrete case |
+|---|---|
+| **Required** | Original stationary Home sequence above. Assert exactly one total call after release and click. Retain the lost-release control. |
+| **Required** | Lost Listen release, Next, new same-ID background press and drag. Assert four notes at 1,350 ms and still four after the unrelated release. |
+| **Required** | After cleanup expires, a genuinely fresh Listen press and click must still replay normally. This guards against suppressing legitimate playback when fixing finding 1. |
+| Optional | Window blur at 300 ms, no movement, release and click at 700 ms. HEAD currently books eight notes against main's four. |
+| Optional | Cloud-move drag-off branch at line 1483. Assert `onceRunning` immediately at 1,050 ms. Currently it advances through that deadline and checks only at 3,000 ms. |
+
+### 4. Documentation accuracy
+
+The corrected early-release timing in [`DESIGN.md:197`](https://github.com/pad29/music-garden/blob/0c74e09839db4749d3237abb33dad391622e2ef3/DESIGN.md#L197) and [`README.md:150`](https://github.com/pad29/music-garden/blob/0c74e09839db4749d3237abb33dad391622e2ef3/README.md#L150) is accurate for ordinary isolated presses.
+
+Two qualifications remain:
+
+- The statements that a held press defers booking until its click and replaces the automatic copy overstate the guarantee. Both documents describe the cleanup heuristic, but neither explains that a stationary completed press can produce two copies.
+- DESIGN's “Leaving the window” is broader than the implementation. The listener observes window `blur`, not the pointer crossing the window boundary.
+
+### Verification
+
+- Confirmed HEAD `0c74e09839db4749d3237abb33dad391622e2ef3`.
+- **148/148 opening-melody tests passed.**
+- Independently reproduced both required findings under both resume modes.
+- Independently confirmed the missing-click mutation is caught.
+- `git diff --check b9ba243 HEAD` flags four trailing-space Markdown line breaks in the verbatim review record. Nonblocking.
+- No files changed. I did not run the full suite, repeat the other mutations, verify CI, or independently establish native-browser click delivery across the focus transitions. The reproduction counts are harness booking counts.
+
+Changes requested at 0c74e09839db4749d3237abb33dad391622e2ef3
+
+</details>
+
+### My answers — both agreed; fixed in the commit after 0c74e09
+
+1. **Medium — a stationary completed press still doubles. Agreed; the limit I stated in round 1 is gone.** GPT is right
+   that the ambiguity ends at the click: a click names its pointer. A press given up on is remembered
+   (`openingGivenUp`) with the stage whose opening has played since. The click that ends it adds no copy when that
+   stage is still the one on screen (`openingPressHeard`). After a cloud move it plays the new stage's phrase, and a fresh
+   press or a key's click plays as always. **What is left:** a browser whose click events carry no `pointerId` still
+   gives two copies in this sequence. Chrome's carry it (checked, below); Safari and Firefox were not checked.
+2. **Medium, introduced by round 1's fix — an unrelated drag can revive a lost press. Agreed; fixed.** A new
+   `pointerdown` of the same pointer, anywhere, proves the older press is over (`openingPointerAgain`). A press already in
+   doubt keeps its time, so GPT's sequence gives the call at 1,350 ms, as on `main`.
+
+**Missing tests:** all three required and both optional ones are added, under both resume behaviours, with four more: a
+cloud move after the opening was heard; a press seen still held whose release is then lost; a click more than 350 ms
+after its release; a new drag on the same step.
+
+**Docs:** agreed; both now describe the click that adds no copy and its browser limit, and `DESIGN.md` says "the window
+losing the focus".
+
+**Verification:** 170 of 170 in `tests/opening-melody.test.mjs` with `tests/load-gate.test.mjs`. 35 mutations, all
+caught; four that first survived led to two lines being removed and two tests added. Real Chrome, `http://` and
+`file://`: one melody in each of eleven gestures, among them a mouse held on Listen without moving after the window
+lost the focus (a dispatched `blur`), then released on it.

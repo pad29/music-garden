@@ -1480,7 +1480,7 @@ for (const [mode, pendingResume] of RESUME_MODES) {
       assert.equal(t.listen.style.display, "", "the same Listen button is still there");
       await t.at(700); t.silent("nothing at the destination's deadline");
       if (ends === "click") { t.win("pointerup"); t.listen.onclick(); onceRunning(t.g, t.notes, t.g.curStage().echo); }   // the click's own copy, at once
-      else { await t.up(); await t.at(1049); t.silent("a click could still come"); await t.at(1050); }
+      else { await t.up(); await t.at(1049); t.silent("a click could still come"); await t.at(1050); onceRunning(t.g, t.notes, t.g.curStage().echo); }
       await t.at(3000); onceRunning(t.g, t.notes, t.g.curStage().echo);
     }
   });
@@ -1598,6 +1598,68 @@ for (const [mode, pendingResume] of RESUME_MODES) {
       t.win("pointerup"); t.listen.onclick(); onceRunning(t.g, t.notes, t.g.curCall());
       await t.at(4000); onceRunning(t.g, t.notes, t.g.curCall());
     });
+
+  // …and never seen moving: the opening plays when the doubt runs out, and the click that ends the press adds no copy.
+  for (const [what, doubt, plays] of [
+    ["🏠 Home opened and closed by keyboard", async t => { await t.at(400); t.listen.fire("blur"); t.home.onclick(); await t.at(1000); t.homeclose.onclick(); }, 1350],
+    ["the window lost the focus", async t => { await t.at(300); t.win("blur"); }, 650]])
+    check(`${what} with a motionless mouse held on Listen (GPT, round 2): one copy in all; a fresh press then plays again`, async () => {
+      const t = await entered(), press = () => { t.win("pointerdown"); t.listen.fire("pointerdown"); }, release = () => { t.win("pointerup"); t.listen.onclick({ pointerId: 1 }); };
+      await t.at(200); press(); await doubt(t);
+      await t.at(plays); onceRunning(t.g, t.notes, t.g.curCall());
+      await t.at(plays + 25); t.win("pointermove", { buttons: 1 });
+      await t.at(plays + 50); release(); await t.at(3000); onceRunning(t.g, t.notes, t.g.curCall());
+      press(); await t.at(3100); release(); assert.equal(copies(t.g, t.notes, t.g.curCall()), 2, "a fresh press plays it");
+      t.listen.onclick({ pointerId: -1 }); assert.equal(copies(t.g, t.notes, t.g.curCall()), 3, "and so does a key's click");
+    });
+
+  check("a held press given up on, its opening heard, then a cloud move: the click that ends it gives the new stage's echo", async () => {
+    const t = withClock(pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, pendingResume }));
+    await settle(); t.tap(); await settle(); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD);
+    await t.at(200); t.win("pointerdown"); t.listen.fire("pointerdown"); t.win("blur");
+    await t.at(550); onceRunning(t.g, t.notes, t.g.curCall()); t.notes.length = 0;
+    t.cloud.resolve(progressOn(ECHO_PKG, ECHO_LVL, { updatedAt: 2 })); await settle();
+    await t.at(700); t.win("pointerup"); t.listen.onclick({ pointerId: 1 }); onceRunning(t.g, t.notes, t.g.curStage().echo);
+    await t.at(3000); onceRunning(t.g, t.notes, t.g.curStage().echo);
+  });
+
+  check("a Listen release nobody heard, Next by keyboard, then a new drag elsewhere (GPT, round 2): the new step's call at its own time", async () => {
+    const t = await entered();
+    finishStep(t.g, t.next, t.notes, t.play); await t.at(200); t.win("pointerdown"); t.listen.fire("pointerdown");
+    await t.at(1000); t.next.onclick();
+    await t.at(1100); t.win("pointerdown"); await t.at(1150); t.win("pointermove", { buttons: 1 });
+    await t.at(1349); t.silent("not yet"); await t.at(1350); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.at(2100); t.win("pointerup"); await t.at(4000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a press seen still held after the window lost the focus, its release then lost, and a new press elsewhere: the call once, not held for good", async () => {
+    const t = await entered();
+    await t.at(200); t.win("pointerdown"); t.listen.fire("pointerdown"); t.win("blur"); await t.at(300); t.win("pointermove", { buttons: 1 });
+    await t.at(900); t.silent("held"); t.win("pointerdown");
+    await t.at(1249); t.silent("not yet"); await t.at(1250); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a Listen release nobody heard, the opening heard, then a fresh press on Listen: it plays", async () => {
+    const t = await entered();
+    await t.at(200); t.win("pointerdown"); t.listen.fire("pointerdown"); t.win("blur");
+    await t.at(1000); onceRunning(t.g, t.notes, t.g.curCall());
+    t.win("pointerdown"); t.listen.fire("pointerdown"); t.win("pointerup"); t.listen.onclick({ pointerId: 1 });
+    assert.equal(copies(t.g, t.notes, t.g.curCall()), 2);
+  });
+
+  check("a click that comes more than 350 ms after its release (a slow touch screen): one copy", async () => {
+    const t = await entered();
+    await t.at(200); t.win("pointerdown"); t.listen.fire("pointerdown"); await t.at(260); t.win("pointerup");
+    await t.at(700); t.listen.onclick({ pointerId: 1 }); await t.at(3000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a Listen release nobody heard, then a new drag elsewhere on the same step: the call 350 ms after the new press, drag still down", async () => {
+    const t = await entered();
+    await t.at(200); t.win("pointerdown"); t.listen.fire("pointerdown"); await t.at(600); t.win("pointerdown");
+    await t.at(700); t.win("pointermove", { buttons: 1 });
+    await t.at(949); t.silent("not yet"); await t.at(950); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.at(4000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
 
   check("Next by keyboard while Listen is still held: the new step's call at the release only", async () => {
     const t = await entered();
