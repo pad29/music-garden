@@ -224,7 +224,7 @@ function showPower(p){ document.getElementById("powem").textContent=p.em;
   powoverlay.style.display="flex"; }
 function closePow(){ powoverlay.style.display="none";
   if(pendingEvolve){ pendingEvolve=false; playEvolve(); }                  // companion grows after the card is claimed
-  if(pendingReveal){ const r=pendingReveal, at=curStage(); pendingReveal=null; setTimeout(()=>{ if(curStage()===at) r(); },350); }   // not on a stage drawn since (a cloud load): it would play that field over its opening melody (TUN-125)
+  if(pendingReveal){ const r=pendingReveal, at=curStage(), here=onThisStep(); pendingReveal=null; setTimeout(()=>{ if(curStage()===at) r(here); },350); }   // not on a stage drawn since (a cloud load): it would play that field over its opening melody (TUN-125)
   if(pendingFamous){ const id=pendingFamous; pendingFamous=null; setTimeout(()=>revealFamous(id),450); } }   // famous example plays as the reward, after the card
 document.getElementById("powclose").onclick=closePow;
 powoverlay.onclick=e=>{ if(e.target===powoverlay) closePow(); };

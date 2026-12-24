@@ -12,6 +12,19 @@ import { loadGame, cachedIdToken, FakeIdToken } from "./harness.mjs";
 
 const SRC = readFileSync(new URL("../js/helpers.js", import.meta.url), "utf8");
 
+const makeEl = () => {
+  const cls = new Set();
+  return {
+    className: "", textContent: "", style: {},
+    classList: {
+      add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
+      toggle(c, force) { const on = force === undefined ? !cls.has(c) : !!force; on ? cls.add(c) : cls.delete(c); return on; },
+    },
+  };
+};
+/** What the player sees: the text while shown (↑ when raised), or null when the toast has faded. */
+const shownIn = el => el.classList.contains("show") ? (el.classList.contains("above") ? "↑" : "") + el.textContent : null;
+
 function loadHelpers() {
   let now = 0, nextId = 1;
   const timers = new Map();   // id -> { at, fn }
@@ -31,16 +44,6 @@ function loadHelpers() {
     },
   };
   const toasts = [];
-  const makeEl = () => {
-    const cls = new Set();
-    return {
-      className: "", textContent: "", style: {},
-      classList: {
-        add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
-        toggle(c, force) { const on = force === undefined ? !cls.has(c) : !!force; on ? cls.add(c) : cls.delete(c); return on; },
-      },
-    };
-  };
   const doc = {
     getElementById: () => ({}),
     createElement: () => { const el = makeEl(); toasts.push(el); return el; },
@@ -54,8 +57,7 @@ function loadHelpers() {
   vm.runInContext(SRC + "\n;globalThis.__toast = toast;", ctx, { filename: "js/helpers.js" });
   const el = toasts.find(e => e.className === "toast");
   assert.ok(el, "helpers.js made its toast element");
-  /** What the player sees: the text while shown (↑ when raised), or null when the toast has faded. */
-  const seen = () => el.classList.contains("show") ? (el.classList.contains("above") ? "↑" : "") + el.textContent : null;
+  const seen = () => shownIn(el);
   return { toast: ctx.__toast, el, clock, seen, fakeTimers };
 }
 
@@ -612,15 +614,26 @@ test("TUN-156: a held line's check that returns an empty string drops the line: 
 });
 
 // ---- TUN-156: a lesson cue, or a shared song's line, held behind a raised toast is about where the player was ----
-// The real callers, on the real toast; the game's own timers run on the same fake clock.
-const gameTimers = ({ fakeTimers: t }) => ({ ...t, requestAnimationFrame: fn => t.setTimeout(fn, 16), cancelAnimationFrame: t.clearTimeout });
+// The whole game, its own toast included, on one fake clock. The harness's stub elements drop what is written to them, so
+// the one the game makes its toast is wrapped to record it.
+function clockedGame({ elements = null, setup = null } = {}) {
+  const { clock, fakeTimers: t } = loadHelpers();
+  let toastRec = null;
+  const watch = el => { let rec = null; return new Proxy(el, {
+    set(_, k, v) { if (k === "className" && v === "toast") rec = toastRec = makeEl(); if (rec) rec[k] = v; return true; },
+    get: (el, k) => rec && k in rec ? rec[k] : el[k] }); };
+  const g = loadGame({ fresh: true, elements, setup: w => {
+    const doc = w.document;
+    w.document = new Proxy(doc, { get: (d, k) => k === "createElement" ? tag => watch(d.createElement(tag)) : d[k] });
+    Object.assign(w, t, { requestAnimationFrame: fn => t.setTimeout(fn, 16), cancelAnimationFrame: t.clearTimeout });
+    if (setup) setup(w);
+  } });
+  return { g, clock, seen: () => shownIn(toastRec) };
+}
 function lessonGame() {
-  const h = loadHelpers();
   const nextBtn = { style: {}, textContent: "" };
-  const g = loadGame({ fresh: true, elements: { nextBtn }, setup: w => Object.assign(w, gameTimers(h)) });
-  g.toast = h.toast;
-  const level = name => g.PACKAGES.intro.levels.findIndex(L => L.name === name);
-  return { g, ...h, nextBtn, level };
+  const b = clockedGame({ elements: { nextBtn } });
+  return { ...b, nextBtn, level: name => b.g.PACKAGES.intro.levels.findIndex(L => L.name === name) };
 }
 const NICE = "🎉 Nice — next one!";
 const STUDIO_UNLOCKED = /^🔓 Unlocked: .*Fuse.*Drums/;   // what entering the Studio says: true there, and it replaces the held line
@@ -656,7 +669,8 @@ for (const [what, move, instead] of [
   ["pressed Next", b => { b.nextBtn.onclick(); assert.equal(b.g.lessonStepIdx, 1, "on the next step"); }],
   ["opened another level", b => b.g.openPkg("intro", 0)],
   ["opened the Studio", b => { b.g.openStudio(); assert.equal(b.g.isStudioScope(), true); }, STUDIO_UNLOCKED],
-  ["left and come back to the same step", b => { b.g.openStudio(); b.g.openPkg("intro", b.level("Finish the Path")); }],
+  // By way of a level that says nothing on entry: the Studio's own line would replace the cue and hide a check that forgot.
+  ["left and come back to the same step", b => { b.g.openPkg("intro", 0); b.g.openPkg("intro", b.level("Finish the Path")); }],
   // The usual raised toast is "Still signing in": the sign-in may finish while it shows, and its pull redraws the level.
   ["had the step redrawn by a sign-in's pull", b => { b.g.progress.current = "intro"; b.g.pkgProg("intro").level = b.level("Finish the Path");
     b.g.applyProgress(); assert.equal(b.g.levelIdx, b.level("Finish the Path"), "the same level, drawn afresh"); }],
@@ -690,13 +704,15 @@ test("TUN-156: with no raised toast showing, a lesson cue shows at once and stay
   assert.equal(b.seen(), null);
 });
 
-// Every shipped level with goals has a power card today, so these two lines need a level without one.
+// Neither line can be reached in the shipped levels: a level with goals has a power card, which is shown instead of
+// "Level complete!", and no package's last level has goals, which "You did it" needs. So the first test takes the card
+// away, and the second makes the level the last (it keeps its card, or "Level complete!" would replace the line).
 for (const [line, last] of [["🎉 Level complete!", false], ["🌟 You did it — the whole garden is awake!", true]]) {
   for (const moves of [false, true]) {
     test(`TUN-156: '${line}' held behind a raised toast, the player ${moves ? "gone to another level: dropped" : "still there: shown"}`, () => {
       const b = lessonGame(), { g } = b;
       const L = g.PACKAGES.intro.levels[0], levels = g.PACKAGES.intro.levels;
-      if (last) levels.splice(1); else delete L.power;   // the last level keeps its power card: its own line stays the latest
+      if (last) levels.splice(1); else delete L.power;
       g.openPkg("intro", 0);
       const cue = () => { g.stageComplete(); };
       assert.equal(heldCue(b, cue, moves ? () => g.openPkg("intro", 0) : null), moves ? null : line);
@@ -728,32 +744,85 @@ test("TUN-156: a reveal's 'You made that!' held behind a raised toast shows to a
   }
 });
 
-// Arc III's closing line comes from a timer (about 1.6 s after a three-note Tower starts to rise), which nothing cancels
-// when the player leaves. So it can be held for the first time AFTER they left: the check is taken when the reveal starts.
-test("TUN-156: 'You built that!' fired behind a raised toast after the player has left the level isn't shown", () => {
-  for (const moves of [false, true]) {
-    const b = atReveal("Raise a Chorus"), { g } = b;
-    g.toolbox.push({ midis: [60, 64, 67], offs: [0, 4, 7], rows: [9, 7, 5] });
-    assert.ok(g.toolbox.some(g.isTowerTool), "a Tower in the bag");
-    let fired = 0; const real = g.toast; g.toast = (...a) => { if (a[0] === "🤩 You built that!") fired = b.clock.now; return real(...a); };
-    const got = heldCue(b, () => b.L.reveal(), moves ? () => g.openStudio() : null);
-    assert.ok(fired > 1000 && fired < 2600, "fired after the move, while the raised toast shows: " + fired);
-    assert.equal(got, moves ? null : "🤩 You built that!");
+// The reveal begins 350 ms after the power card closes. A sign-in's pull can redraw the level in between: the stage is the
+// same, so the reveal still plays, but on an emptied field — its line belongs to the drawing whose card was closed.
+test("TUN-156 (GPT round 1): a reveal whose level is redrawn before it begins leaves no line of its own waiting", () => {
+  for (const redrawn of [false, true]) {
+    const b = atReveal("Call the Band"), { g, clock } = b;
+    g.progress.current = "intro"; g.pkgProg("intro").level = b.level("Call the Band");
+    g.toast(REFUSAL, true);
+    clock.advance(200);
+    g.stageComplete(); g.closePow();
+    clock.advance(200);
+    if (redrawn) g.applyProgress();
+    clock.advance(2199);
+    assert.equal(b.seen(), "↑" + REFUSAL);
+    clock.advance(1);
+    assert.equal(b.seen(), redrawn ? "🔓 Unlocked: 🎸 Jam — call the band" : LISTEN, "redrawn: the level's own entry line, not the reveal's");
   }
+});
+
+// Arc III's closing line comes from a timer (about 1.6 s after a three-note Tower starts to rise), which nothing cancels
+// when the player leaves. So it can arrive for the first time AFTER they left.
+const BUILT = "🤩 You built that!";
+function towerRises() {
+  const b = atReveal("Raise a Chorus"), { g, clock } = b;
+  g.toolbox.push({ midis: [60, 64, 67], offs: [0, 4, 7], rows: [9, 7, 5] });
+  assert.ok(g.toolbox.some(g.isTowerTool), "a Tower in the bag");
+  b.settled = [];                                       // when the closing timer fired
+  const settle = g.settle; g.settle = () => { b.settled.push(clock.now); settle(); };
+  return b;
+}
+const firedWhileRaised = b => assert.ok(b.settled.length && b.settled.at(-1) > 1000 && b.settled.at(-1) < 2600,
+  "the timer fired after 1,000 ms, while the raised toast showed: " + b.settled);
+
+for (const [what, move, shown] of [
+  ["stayed", null, BUILT],
+  ["left for a level", b => b.g.openPkg("intro", 0), null],
+  ["left for the Studio, whose own line is waiting", b => b.g.openStudio(), STUDIO_UNLOCKED],
+]) {
+  test(`TUN-156: 'You built that!' fired behind a raised toast, when the player has ${what}`, () => {
+    const b = towerRises(), got = heldCue(b, () => b.L.reveal(), move && (() => move(b)));
+    firedWhileRaised(b);
+    if (shown instanceof RegExp) assert.match(got, shown); else assert.equal(got, shown);
+  });
+}
+
+test("TUN-156 (GPT round 1): a Tower's late closing line doesn't take the place of the next step's waiting cue", () => {
+  const b = towerRises(), { g, clock } = b;
+  g.toast(REFUSAL, true);
+  clock.advance(200);
+  b.L.reveal();
+  clock.advance(800);
+  g.openPkg("intro", b.level("Finish the Path"));
+  clock.advance(400);
+  finishAStep(b);                                       // 1,400 ms: this step's own cue waits
+  clock.advance(1199);
+  firedWhileRaised(b);
+  assert.equal(b.seen(), "↑" + REFUSAL);
+  clock.advance(1);
+  assert.equal(b.seen(), NICE);
+});
+
+test("TUN-156: with no raised toast showing, a Tower's closing line shows at once even after the player has left, as before", () => {
+  const b = towerRises(), { g, clock } = b;
+  clock.advance(2600);                                  // the level's own entry line, if any, has gone
+  b.L.reveal();
+  clock.advance(800);
+  g.openPkg("intro", 0);
+  clock.advance(1200);
+  assert.equal(b.seen(), BUILT);
 });
 
 /** Boot the real game on a #song= link whose answer waits for `answer(status, body)`. */
 function linkGame() {
-  const h = loadHelpers();
   let settle; const pending = new Promise(r => { settle = r; });
-  const g = loadGame({ fresh: true, setup: w => {
-    Object.assign(w, gameTimers(h));
+  const b = clockedGame({ setup: w => {
     w.location = { ...w.location, hash: "#song=fixture" };
     w.fetch = async () => pending;
   } });
-  g.toast = h.toast;
-  assert.equal(g.isStudioScope(), true, "the link opened the Studio");
-  return { g, ...h, answer: (status, body = {}) => settle(reply(status, body)) };
+  assert.equal(b.g.isStudioScope(), true, "the link opened the Studio");
+  return { ...b, answer: (status, body = {}) => settle(reply(status, body)) };
 }
 const FRIEND = "🎵 A song from a friend!";
 for (const [what, status, body, line] of [
