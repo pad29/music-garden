@@ -761,10 +761,11 @@ for (const [what, status, body, line] of [
   ["a missing song", 404, () => ({ error: "not found" }), "⚠️ That song link didn't work — it may have been deleted."],
   ["a resting cloud", 503, () => ({}), null],
 ]) {
-  for (const [where, move, instead] of [
+  for (const [where, move] of [
     ["still in the Studio", null],
     ["gone to a level", g => g.openPkg("intro", 0)],
-    ["gone and back in the Studio", g => { g.openPkg("intro", 0); g.openStudio(); }, STUDIO_UNLOCKED],
+    // Without the Studio's own "Unlocked: …", which would replace the held line and hide a check that forgot the visit.
+    ["gone and back in the Studio", g => { g.currentLevel().unlock = []; g.openPkg("intro", 0); g.openStudio(); }],
   ]) {
     test(`TUN-156: a shared link's answer (${what}) held behind a raised toast, the player ${where}`, async () => {
       const b = linkGame(), { g, clock, seen } = b;
@@ -778,8 +779,7 @@ for (const [what, status, body, line] of [
       clock.advance(1599);
       assert.equal(seen(), "↑" + REFUSAL);
       clock.advance(1);
-      if (instead) assert.match(seen(), instead);
-      else assert.equal(seen(), move ? null : line || g.CLOUD_RESTING.songLink);
+      assert.equal(seen(), move ? null : line || g.CLOUD_RESTING.songLink);
     });
   }
 }

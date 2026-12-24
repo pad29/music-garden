@@ -30,3 +30,17 @@ Branch `orchestrator/stale-waiting-message/root` · Size S (label and section ag
   navigation at 1,000 ms, nothing at 2,600 ms; and with no navigation, the line at 2,600 ms on the ordinary layer.
 
 No owner decision came up, so no stop at the design checkpoint.
+
+## Build and checks (Claude)
+
+- Mutation audit, in throwaway copies, against this ticket's tests: 17 mutants — each check removed, "Unlocked" checked
+  per step, the step told apart by position or by stage object instead of by drawing, `onThisStep` always false, the
+  arc III check taken when its timer fires, the song's check without its token, `""` shown, and GPT's round-6 mutant
+  (the success count always zero). All caught; the song's token survived the first run, as the Studio's own "Unlocked"
+  line hid it, so that test now mutes that line.
+- Browser: a throwaway copy of the branch with a probe script that raises the real "Still signing in" toast, then drives
+  the real level code on the page. *Finish the Path*'s cue and *Call the Band*'s "Listen": staying, the line shows
+  after the raised one, on the ordinary layer; after Next / Next level, nothing shows. The Studio's shared-song line was
+  not driven in the browser (it needs a cloud answer); the tests boot the real link handler for it.
+- No shipped level reaches "Level complete!" or "You did it" today (every level with goals has a power card), so their
+  tests take the card away.
