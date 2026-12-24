@@ -10,7 +10,7 @@ surface it, don't resolve it silently.
 This repo is worked through **Agent Orchestrator (AO)**, and only through it:
 
 - **The owner** decides what is next (the order of Linear's Todo), answers Needs Input, playtests, merges.
-- **The AO orchestrator** (Claude Sonnet) only coordinates — spawns workers and planning sessions,
+- **The AO orchestrator** (Claude Fable) only coordinates — spawns workers and planning sessions,
   relays the owner's answers, reports status. It does not plan, file tickets or edit code.
 - **A planning session** (Claude Opus) plans and files tickets (§ Planning).
 - **An AO worker** (Claude Opus) carries one ticket from plan or critique to PR.
@@ -102,12 +102,12 @@ for, how to report back. Where their invocation disagrees with this section, thi
 `EnterWorktree`, never another worktree, never rename the branch. AO's project checkout — the clone every
 worktree is made from, first in `git worktree list` — stays on `main` and is never edited.
 
-**Model settings** (AO project config, 2026-11-10; the workers' model: owner, 2026-12-24; Opus 5.5 before;
-the reviewer's model: owner, 2026-12-14; 6.2 from 2026-11-20): workers `claude-opus-5-6`, orchestrator
-`claude-sonnet-5-5`, reviewer `codex` on `gpt-6.3-astra` — all at effort high. The reviewer is out of
-service and untested on 6.3: 6.3 is proven only through `ask.sh`, on the global Codex CLI (0.171.0). Which
-Codex the reviewer runs is unconfirmed — this note said 0.167.0; `ao doctor` on 2026-12-14 resolves
-`codex` to the global 0.171.0.
+**Model settings** (AO project config, 2026-11-10; the workers' and orchestrator's models: owner, 2026-12-24;
+Opus 5.5 and Sonnet 5.5 before; the reviewer's model: owner, 2026-12-14; 6.2 from 2026-11-20): workers
+`claude-opus-5-6`, orchestrator `claude-fable-5-2`, reviewer `codex` on `gpt-6.3-astra` — all at effort
+high. The reviewer is out of service and untested on 6.3: 6.3 is proven only through `ask.sh`, on the
+global Codex CLI (0.171.0). Which Codex the reviewer runs is unconfirmed — this note said 0.167.0;
+`ao doctor` on 2026-12-14 resolves `codex` to the global 0.171.0.
 
 **Linear** (team *Tune Garden*): **Backlog → Todo → In Progress → Needs Input / In Review → Done.** AO has
 no Linear support: every Linear read and state change is the agents' own, through Linear's MCP server.
