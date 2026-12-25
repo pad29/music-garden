@@ -60,17 +60,17 @@ call twice, on `main` too. Filed as TUN-169.
 
 - After a dragged-off press the melody waits 350 ms from the release, so it can start later than its usual moment.
   The alternative, playing it at once on release, risks two copies when a touch's click arrives late.
-- The third case (▶ Play over a Space press, across a cloud move): since round 3, the new stage's melody is *lost* if it
-  comes due while Play may still click, dragged off or not, as D12 has it for the stage the press began on. Listen
-  plays it. The alternative, keeping it for a drag-off, is what gave two copies when Play's click came late.
+- The third case (▶ Play over a Space press, across a cloud move) is not in this PR since D26: ▶ Play has `main`'s
+  handler back, and a cloud load during that press can still play the new stage's call twice, as on `main` (TUN-169).
 
 ## Owner's decisions
 
 - **D24, 2026-12-24 (relayed by the coordinator):** further GPT PR review rounds after fixes may be run or skipped
   without asking, up to four rounds for this ticket, the first included. Stop and report if round 4 is not clean, if a
   new High or Blocker appears in round 2 or later, or to change the approach.
-- **D-open, 2026-12-24 — round 4 is not clean: what happens to PR #253?** **Open.** The options and my pick (B) are under
-  *PR review — round 4*, below.
+- **D26, 2026-12-24 (relayed by the coordinator): option B** of the three under *PR review — round 4*, below. With a stop
+  rule: one fifth round only, and if it is not clean, no more patches that night; the PR stays an open draft and waits for
+  a design review.
 
 ## PR review — round 1 (gpt-6.3-astra, through `ask.sh`), on b9ba243
 
@@ -628,3 +628,17 @@ and its second case (Listen held across a cloud move) have no open finding excep
   other press. Then one more GPT round, the fifth, on that delta. **My pick.**
 - **C) Fix all four here**, with a fifth round. Not recommended: each round has found one more order of events in the Play
   part, and TUN-132 went through the same with its pointer carry.
+
+## After round 4 — option B (D26)
+
+- **▶ Play over a Space press has `main`'s handler back.** Finding 1 goes with the code that caused it; findings 2 and 4 are
+  as on `main` (eight notes there and here) and belong to TUN-169. The three tests of that case went with it; the two
+  D12 tests (a Play press dragged off loses the stage's melody) stay and pass.
+- **Finding 3, fixed.** A press that ended with no click is remembered for two seconds after its release
+  (`OPENING_LATE_CLICK_MS`), not until any other press. GPT's sequence gives four notes, and is a test.
+- **Presses that piled up (round 4, under finding 1), fixed.** A release or cancel that comes only after the doubt ran out
+  now counts as the press's release, so the next new press two seconds on forgets it. One still held is remembered
+  however long. Both are tests.
+- **Checked:** 38 mutations, all caught (three more had survived; each was a guard no order of events can reach, so the
+  guards went); 27,065 random Listen gestures, with a second pointer pressing before a late click, none silent or
+  doubled (the fuzz no longer presses ▶ Play); headless Chrome, eleven gestures on `http://` and `file://`, one melody each.
