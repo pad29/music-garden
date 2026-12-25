@@ -639,6 +639,123 @@ and its second case (Listen held across a cloud move) have no open finding excep
 - **Presses that piled up (round 4, under finding 1), fixed.** A release or cancel that comes only after the doubt ran out
   now counts as the press's release, so the next new press two seconds on forgets it. One still held is remembered
   however long. Both are tests.
-- **Checked:** 38 mutations, all caught (three more had survived; each was a guard no order of events can reach, so the
-  guards went); 27,065 random Listen gestures, with a second pointer pressing before a late click, none silent or
+- **Checked:** 38 mutations, all caught (three more had survived, and I removed their guards as unreachable; **that was
+  wrong for one of them**, see round 5); 27,065 random Listen gestures, with a second pointer pressing before a late click, none silent or
   doubled (the fuzz no longer presses ▶ Play); headless Chrome, eleven gestures on `http://` and `file://`, one melody each.
+
+## PR review — round 5 (gpt-6.3-astra, through `ask.sh`), on 92892ac — the one further round D26 allows
+
+Verbatim:
+
+# Round 5 verdict — Changes requested
+
+D26 removes the Play regression and fixes the reported late-click reproduction. I found one new regression in the remaining Listen handler. It suppresses genuine repeat clicks when another mouse button stays down.
+
+## 1. Round 4 findings
+
+I replayed all four sequences against `origin/main` (`9af490c`), round 4 and HEAD under both resume modes. Counts are notes booked. One Q&A call contains four notes.
+
+| Finding | Main | Round 4 | HEAD | Verdict |
+|---|---:|---:|---:|---|
+| 1. Released Play press silences a later cloud entry | 4 | 0 | 4 | **Resolved.** Both release and cancellation pass. Play no longer creates a retained press. |
+| 2. Navigation forgets held Play | 8 | 8 | 8 | **As on main.** TUN-169 under D26. |
+| 3. Unrelated pointer defeats late Listen click suppression | 4 | 8 | 4 | **Resolved for the reported sequence.** The cloud-move variant also passes. The two-second limit matters below. |
+| 4. Clock recovery doubles Play/cloud | 8 | 8 | 8 | **As on main.** Both interrupted and suspended recovery belong to TUN-169. |
+
+The additional accumulation problem under finding 1 is fixed for delivered `pointerup` and `pointercancel` events. I reproduced zero retained records after cleanup for each of 20 distinct presses.
+
+## 2. Required change before merge
+
+### 1. Low — A fresh Listen click can be swallowed as an old press's late click
+
+**Introduced by this delta.** [level-engine.js, lines 86–93](https://github.com/pad29/music-garden/blob/92892ac8a083a0d785f3af325a9b977625b9c004/js/level-engine.js#L86-L93) and [playback.js, lines 374–382](https://github.com/pad29/music-garden/blob/92892ac8a083a0d785f3af325a9b977625b9c004/js/playback.js#L374-L382).
+
+On Question & Answer 6/9, with the clock running and mouse pointer ID 1 throughout:
+
+| Time | Event |
+|---|---|
+| 200 ms | Press left on Listen. |
+| 220 ms | Also depress the right button, keeping left down. |
+| 260 ms | Release left off Listen, keeping right down. `pointermove` reports `button:0, buttons:2`. No click. |
+| 610 ms | The automatic opening plays. |
+| 1,600 ms | Move back onto Listen with right still down. |
+| 1,800–1,860 ms | Press and release left on Listen. Deliver its click. |
+| 3,200–3,260 ms | Repeat the left click, still holding right. |
+
+Cumulative bookings under both resume modes:
+
+| Revision | Opening | First fresh click | Second fresh click |
+|---|---:|---:|---:|
+| Main | 0 | 4 | 8 |
+| `e47e7fd` | 4 | 8 | 12 |
+| HEAD | 4 | **4** | **4** |
+
+The same reproduction works with the middle button held instead of right. Releasing all buttons and making an ordinary fresh press restores playback.
+
+**Cause.** With another button depressed, the new primary-button press arrives as `pointermove`, not `pointerdown`. Consequently, `openingPointerAgain()` never runs. HEAD's `openingPointerMoves()` ignores the released record, and `openingPressClicks()` keeps returning its old `heard` flag.
+
+This event distinction is specified in [Pointer Events §4.1.1.1](https://www.w3.org/TR/pointerevents3/#chorded-button-interactions). Chromium's [pointer event handling](https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/core/input/pointer_event_manager.cc) and [click dispatch](https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/core/input/mouse_event_manager.cc) also distinguish these button transitions from click delivery.
+
+A player can reach this by accidentally holding another mouse button during a drag, then trying Listen again. Both subsequent explicit activations disappear.
+
+Recognize a fresh primary-button transition during a chorded interaction while preserving suppression of genuinely delayed clicks. Simply restoring round 4's deletion on every zero-primary-button movement would reintroduce another double-booking case.
+
+I reproduced the handler behavior in the harness. I did not independently exercise this gesture with native mouse input.
+
+### File for later
+
+- **Extreme delayed clicks.** Repeat round 4 finding 3 with release at 260 ms, another pointerdown at 2,261 ms and the matching click at 2,350 ms. Main books four notes and HEAD books eight. Moving the unrelated press one millisecond earlier gives HEAD four. This is the explicit retention boundary. I would characterize native delivery before requiring indefinite retention.
+- **Lost-release record retention.** After blur and expiry of doubt, a matching `pointermove` with `buttons:0` and no delivered release leaves `over` at `Infinity`. With 20 distinct IDs, HEAD retains all 20 after a later unrelated press. Round 4 retained none. These records do not defer playback, and real-world accumulation requires distinct IDs with lost releases, so I would treat this as follow-up cleanup.
+- Keep the unchanged Play/cloud cases in TUN-169 and the disclosed missing-`pointerId` browser limitation separate.
+
+## 3. Missing tests
+
+Run the timing cases under both resume modes.
+
+| Priority | Concrete case |
+|---|---|
+| **Required** | The chorded-button reproduction above. Assert four notes at 610 ms, eight after the first fresh click and twelve after the second. |
+| **Required** | Press at 200 ms, release at 260 ms, automatic opening at 610 ms, matching ordinary movement with `button:-1, buttons:0` at 620 ms, delayed click at 700 ms. Assert four total. HEAD passes and round 4 books eight. This guards the fix against indiscriminate record deletion. |
+| Optional | Release at 260 ms and unrelated pointerdown at 2,260 versus 2,261 ms. Pin the intended retention boundary. |
+| Optional | Blur, doubt expires, matching zero-button movement without `pointerup`, then another pointerdown more than two seconds later. Check record cleanup. |
+| Optional | Preserve round 4 finding 1's full Play/cloud sequence with both release and cancellation, asserting the subsequent four-note opening. The removal resolves it, but the replacement tests exercise Listen records only. |
+
+## 4. Documentation accuracy
+
+- **DESIGN.md:197 and README.md:150** correctly restore the Play/cloud qualification under TUN-169.
+- Both overstate late-click protection. Even a click carrying the correct pointer ID can double after the two-second retention boundary and an intervening pointerdown.
+- README's statement that a new press of the same pointer starts afresh is too broad given finding 1. That is guaranteed for a new `pointerdown`.
+- The ordinary isolated drag-off timing, reload silence and missing-`pointerId` qualification agree with the implementation.
+
+## Verification
+
+- Confirmed the requested HEAD.
+- **174/174 opening-melody tests passed.**
+- Independently replayed the reported findings and additional sequences in memory under both resume modes.
+- Both requested diff checks passed. The worktree is clean.
+- `origin/main` advanced during review to `9af490c`. The apparent TUN-167 removals in the two-endpoint comparison are newer main changes, absent from the PR's merge-base diff.
+
+I did not run the full suite, repeat the unpublished fuzz or mutation audit, verify CI, or independently verify native-browser gestures. No files changed.
+
+Changes requested at 92892ac8a083a0d785f3af325a9b977625b9c004
+
+### Where this stops
+
+**Not clean, so nothing is patched after this round (D26).** The PR stays an open draft and waits for a design review.
+
+I agree with the finding and reproduced it in the harness (notes booked at the opening, after the first click, after the
+second): `main` 0, 4, 8; e47e7fd 4, 8, 12; 92892ac **4, 4, 4**. It is my own regression. Round 4's code forgot a given-up
+press as soon as its pointer moved with the primary button up. I took that guard out while preparing option B, because its
+mutation survived and I reasoned that a new press always begins with a `pointerdown`. With another mouse button held it
+does not: it arrives as a `pointermove`. Neither the fuzz nor the Chrome gestures hold two buttons.
+
+**For the design review:**
+
+- GPT's warning holds: putting the guard back as it was lets an ordinary move between a release and a late click bring back
+  the second copy. What ends a remembered press is the primary button going *down* again, by `pointerdown` or by a move.
+- GPT's two required tests, and the two documentation points: `DESIGN.md` and `README.md` overstate the late-click
+  protection (two seconds, then another press), and `README.md`'s "a new press of the same pointer starts afresh" is true
+  only of a `pointerdown`.
+- Its two items to file for later are recorded above and not filed: both belong to code that is not on `main`.
+- Five rounds have each found something in how presses are followed, so the question to settle first is whether the
+  late-click protection is worth its cost, or a press given up on may simply play a second copy.
