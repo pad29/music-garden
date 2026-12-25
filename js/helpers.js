@@ -12,8 +12,9 @@ const toastEl=document.createElement("div"); toastEl.className="toast"; document
 // While a raised toast shows, an ordinary one waits (the latest only; a later raised one doesn't drop it) and
 // is shown, not raised, when the raised one's time is up — so it can't wipe the raised word before the player
 // reads it (TUN-138). stillTrue, optional, is for a line that can go stale while it waits ("Saving…" once the
-// upload has settled): asked only then, and a held line it denies, or that throws, is dropped; a string it
-// returns is shown in the held line's place (a fact, where the line claimed something that may no longer hold).
+// upload has settled): asked only then, and a held line it denies, or that throws, is dropped; a
+// non-empty string it returns is shown in the held line's place (a fact, where the line claimed something that
+// may no longer hold); "", like any falsy answer, drops the line.
 // A toast the check itself makes stands, and the held line with it is dropped (toastSeq tells).
 function toast(msg, above, stillTrue){ toastSeq++; if(toastRaised && above!==true){ toastHeld={msg, stillTrue}; return; }
   toastEl.textContent=msg; toastEl.classList.toggle("above", above===true); toastEl.classList.add("show");
