@@ -3,8 +3,12 @@
 // script a function further down was hoisted, but a function in a later file does not exist yet.
 // ---- surprise reveals ("wait, I made THAT?") — one per arc, fired after the power card is claimed ----
 let pendingReveal=null, revealHarm=false, revealSync=false, revealRestore=null;
+// A reveal's line, for the step it began on (here: onThisStep, taken when its card closed). Behind a raised toast it
+// waits only while that step is still on screen, and once it isn't, it doesn't take the place of a line already
+// waiting (TUN-156). With no raised toast showing it shows at once, as ever.
+function revealToast(msg, here){ if(!toastRaised || here()) toast(msg, false, here); }
 // replay the player's own creation, briefly enhanced (harmony line / jam backing / whole-garden sync)
-function runReveal(o){
+function runReveal(o, here=onThisStep()){
   if(playing) stop();
   const wasLoop=looping, wasJam=jamMode;
   revealHarm=!!o.harm; revealSync=!!o.sync;
@@ -13,12 +17,12 @@ function runReveal(o){
   revealRestore=()=>{ revealHarm=revealSync=false; revealRestore=null;
     if(o.jam && !wasJam){ jamMode=false; jamBtn.classList.remove("on"); }
     looping=wasLoop; loopBtn.classList.toggle("on",wasLoop);
-    settle(); toast("🤩 You made that!"); };
-  setStatus(o.msg); toast(o.msg);
+    settle(); revealToast("🤩 You made that!", here); };
+  setStatus(o.msg); revealToast(o.msg, here);
   start();
 }
 // arc III: the player's first Tower rises as a real structure — arpeggio up, then it stands as one
-function structureReveal(){
+function structureReveal(here=onThisStep()){
   const tower=toolbox.find(isTowerTool); if(!tower) return;
   initAudio(); actx.resume(); const t0=actx.currentTime+0.15;
   tower.midis.forEach((m,i)=>voice(instrEl.value, midiToFreq(m), t0+i*0.28));        // rises…
@@ -26,7 +30,7 @@ function structureReveal(){
   tower.midis.forEach(m=>voice(instrEl.value, midiToFreq(m), t0+tb));                // …then stands as one
   setStatus("✨ Your chord rises — a structure strong enough to stand!");
   bigRise("🏛️", tower.midis.length*0.28*1000);
-  setTimeout(()=>{ settle(); toast("🤩 You built that!"); }, (tb+0.3)*1000);
+  setTimeout(()=>{ settle(); revealToast("🤩 You built that!", here); }, (tb+0.3)*1000);
 }
 function bigRise(em,delay){ setTimeout(()=>{ const d=document.createElement("div"); d.className="bigrise";
   d.textContent=em; document.body.appendChild(d); setTimeout(()=>d.remove(),2600); }, delay||0); }
@@ -52,7 +56,7 @@ const PACKAGES={ intro:{ id:"intro", name:"🌱 Garden Basics", topic:"basics", 
          {id:"pl",label:"Press ▶ to hear it",play:true}]},
  {name:"Call the Band", arc:0, unlock:["jam"], hint:()=>hintMelody(),
   power:{em:"🎸",name:"Groove",line:"You can call the band and play inside its motion."},
-  reveal:()=>runReveal({jam:true,harm:true,msg:"✨ Listen — the garden answers your tune in harmony…"}),
+  reveal:here=>runReveal({jam:true,harm:true,msg:"✨ Listen — the garden answers your tune in harmony…"}, here),
   intent:"Can you make the band feel sunny, sleepy, or bouncy?",
   intro:"The garden found its voice — now wake the band! 🎸 Press Jam to start a groove (try the different styles!), and tap seeds to play along — every note fits.",
   goals:[{id:"jam",label:"Turn on 🎸 Jam to call the band",chk:(s,e)=>e.jammed},
@@ -113,7 +117,7 @@ const PACKAGES={ intro:{ id:"intro", name:"🌱 Garden Basics", topic:"basics", 
  {name:"Hold the Pulse", arc:1, rhythm:true, hint:()=>placeDrums([[2,0],[2,2],[2,4],[2,6],[2,8],[2,10],[2,12],[2,14]]),
   drumSetup:()=>placeDrums([[0,0],[0,4],[0,8],[0,12],[1,4],[1,12]]),
   power:{em:"🕰️",name:"Timekeeper",line:"You can keep the whole garden moving together."},
-  reveal:()=>runReveal({sync:true,msg:"✨ Watch — the whole garden moves to your pulse…"}),
+  reveal:here=>runReveal({sync:true,msg:"✨ Watch — the whole garden moves to your pulse…"}, here),
   intent:"Can you make everything breathe together?",
   intro:"Now keep everything moving together 🕰️ — add Hi-hats 🎩 on lots of steps for a steady shimmer. Then play your full groove and watch the garden move as one!",
   goals:[{id:"hh",label:"Add at least 6 Hi-hats",chk:()=>drumG[2].filter(Boolean).length>=6},
@@ -159,7 +163,7 @@ const PACKAGES={ intro:{ id:"intro", name:"🌱 Garden Basics", topic:"basics", 
  // ---- ARC IV — WEAVING: "I can combine powers into music of my own." ----
  {name:"Make the Garden Sing", arc:3, drums:true,
   power:{em:"🪄",name:"Weaving",line:"You can weave every power into living music."},
-  reveal:()=>runReveal({jam:true,harm:true,sync:true,msg:"✨ The clearing wakes — hear your music in full bloom…"}),
+  reveal:here=>runReveal({jam:true,harm:true,sync:true,msg:"✨ The clearing wakes — hear your music in full bloom…"}, here),
   intent:"Can you make it feel complete, alive, and full?",
   intro:"One last clearing is still asleep 🌑. Wake it with everything you have: call a 🎸 groove, wake a 🥁 heartbeat, raise a structure from your 🎒 Toolbox, and bring your melody HOME.",
   goals:[{id:"jam",label:"Call a 🎸 groove",chk:(s,e)=>e.jammed},

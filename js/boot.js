@@ -62,15 +62,17 @@ renderBag(); buildDrums(); renderLevel(); updateTitle();   // renderLevel syncs 
   if(cloud){ let id=""; try{ id=decodeURIComponent(cloud[1]); }catch(e){}   // #song=% must not throw the boot away
     if(!id){ toast(SONG_LINK_FAILED); return; }
     openSharedStudio(); const tok=songLoadToken;   // no instrument discovery card (TUN-109)
+    const here=()=>tok===songLoadToken && isStudioScope();   // still in that Studio visit
     cloudSongGet(id).then(res=>{
       // The player can walk into a package while this request is still in flight, and renderLevel bumps
       // the token on every entry. Landing a stranger's song — and now its BARS — in the level they chose
       // to open is worse than dropping it, so drop it. Re-opening the Studio over them would be worse yet.
-      if(tok!==songLoadToken || !isStudioScope()) return;
+      // Asked again when either line below has waited behind a raised toast (TUN-156).
+      if(!here()) return;
       if(res&&res.song){ if(res.song.meta) res.song.meta.cloudId=res.id; const cut=applySong(res.song); journalClear();   // the async load must not be the first undoable "edit"
-        setStatus("🎵 A song from a friend — press <b>▶ Play</b> to listen, then remix it!"+(cut?SONG_CUT_NOTE:"")); toast("🎵 A song from a friend!"); }
+        setStatus("🎵 A song from a friend — press <b>▶ Play</b> to listen, then remix it!"+(cut?SONG_CUT_NOTE:"")); toast("🎵 A song from a friend!", false, here); }
       // Only the API's own "no such song" (null) may say deleted; anything else is a cloud that didn't answer (TUN-87).
-      else toast(res===null ? "⚠️ That song link didn't work — it may have been deleted." : CLOUD_RESTING.songLink); }); }
+      else toast(res===null ? "⚠️ That song link didn't work — it may have been deleted." : CLOUD_RESTING.songLink, false, here); }); }
 })();
 
 // ---------- dev-only jump (enable by adding ?dev or #dev to the URL) ----------
