@@ -29,3 +29,30 @@ Branch `orchestrator/mixer-quiet-label/root`
   each on one line. Band moved one step: `<1%`, `1%`, `30%`. Melody moved up a step read `1%`, back down `0%`. Reset:
   `100%` on all three. No page errors.
 - **Not verified:** the phone; the sound of a volume below 1%, by ear.
+
+## GPT's PR review (`gpt-6.3-astra`, `ask.sh`) — 1 round run, 1 skipped, of at most four
+**Round 1**, on `8d32ba3b264321caabfe1c2bd430795c3610357d`, verbatim:
+
+> ## 1. Required changes
+>
+> None. No correctness defects or invariant violations found.
+>
+> ## 2. Missing tests
+>
+> None required. The focused TUN-165 test passed (1/1).
+>
+> **Optional:** In `tests/cloud-sync.test.mjs:612`, assert the labels immediately after a cloud load completes with the mixer already open. The existing D18 test checks slider positions but leaves label refresh unasserted.
+>
+> ## 3. Verdict
+>
+> **Approved** — `8d32ba3b264321caabfe1c2bd430795c3610357d`
+>
+> The `<1%` treatment for gains from `0.005` to just below `0.01` matches the ticket. Gain precision, slider positioning, persistence, and Reset behavior remain intact.
+>
+> Owner desktop and phone checks remain pending. I ran only the authorized focused test.
+
+Claude: the optional test was not added. TUN-159's open-mixer test already asserts the labels right after a cloud load.
+
+**Skipped** — the re-review after taking in `main` at `a786aa9` (TUN-167, TUN-156), 2026-12-24. Reason: the merge had no
+conflicts, and the branch's own change against `main` is line for line the one round 1 approved; only this record was
+added. The approval names `8d32ba3`, not the merged head.
