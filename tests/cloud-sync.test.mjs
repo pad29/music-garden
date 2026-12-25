@@ -844,6 +844,79 @@ test("D18: a push that can't refresh its token while the tempo is still unusable
   }
 });
 
+// TUN-167 (GPT's review 12 of TUN-159, missing test 2): the held line is worked out from the garden's tempo whenever the
+// panel draws, so nothing the corrected save waits for — its delay, a sign-in lookup that stalls — keeps it up.
+test("TUN-167: a held tempo is corrected and the retry's sign-in lookup stalls: Home, reopened, no longer asks for a tempo; then the save goes up, or offline the cloud is resting", async () => {
+  for (const [tempo, way] of [["96", "goes up"], ["96", "offline"], [null, "goes up"], [null, "offline"]]) {
+    const { g, net, runSaves, panel, holdTokens, offline } = cloudGame(); const what = `${tempo}, ${way}`;
+    net.answer = answers(() => reply(200, settingsWith({ tempo })), () => reply(200, { ok: true }));
+    await g.onSignedIn(false); await runSaves();
+    g.openHome(); assert.match(panel(), HELD, `${what}: held, and reopening Home still says so`); g.closeHome();
+    g.tempoEl.value = 97; g.tempoEl.onchange();
+    g.openHome(); assert.doesNotMatch(panel(), HELD, `${what}: gone during the save's short wait`); assert.match(panel(), SYNCS); g.closeHome();
+    const release = holdTokens("ann"), saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
+    g.openHome();
+    assert.equal(puts(net).length, 0, "the lookup is still out");
+    assert.doesNotMatch(panel(), HELD, `${what}: gone while the lookup is out`); assert.match(panel(), SYNCS, "no failure is known yet");
+    if (way === "offline") offline("ann");
+    release(); await saving; for (let i = 0; i < 4; i++) await tick();
+    assert.doesNotMatch(panel(), HELD);
+    if (way === "offline") { assert.equal(puts(net).length, 0); assert.match(panel(), RESTING_SAVE, "the outage is told"); }
+    else { assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97); assert.match(panel(), SYNCS); assert.doesNotMatch(panel(), RESTING_SAVE); }
+  }
+});
+
+test("TUN-167: the slider moved while Home is open redraws the panel at once; a save that leaves the tempo unusable keeps the line; a sign-in form is never drawn over", async () => {
+  const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, queuedSaves, authbox } = cloudGame({ elements: { homeoverlay } });
+  net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })), () => reply(200, { ok: true }));
+  await g.onSignedIn(false); await runSaves(); g.openHome();
+  const row = authbox.kids[0]; g.commitProgress();
+  assert.match(panel(), HELD, "a package save changes no tempo"); assert.ok(authbox.kids[0] === row, "and leaves the panel as drawn");
+  await runSaves(); assert.equal(puts(net).length, 0, "held"); assert.equal(queuedSaves(), 0);
+  g.tempoEl.value = 97; g.tempoEl.onchange();
+  assert.doesNotMatch(panel(), HELD, "gone with the save, before its timer"); assert.match(panel(), SYNCS);
+  assert.equal(queuedSaves(), 1, "the redraw keeps the one save queued"); await runSaves();
+  assert.equal(puts(net).length, 1, "and it goes up"); assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97);
+  // A sign-in form in the panel stays, whatever is saved.
+  g.progress.settings = { ...g.progress.settings, tempo: "96" }; g.renderAuth(); assert.match(panel(), HELD);
+  g.showSignInForm(); const form = authbox.kids[0];
+  g.tempoEl.value = 98; g.tempoEl.onchange(); await runSaves();
+  assert.equal(authbox.kids.length, 1); assert.ok(authbox.kids[0] === form, "the form is untouched");
+});
+
+test("TUN-167: that redraw is the first to find another account, or nobody: sync goes off, the save just queued is dropped, and nothing is sent", async () => {
+  for (const who of ["bea", null]) {
+    const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, queuedSaves, signIn } = cloudGame({ elements: { homeoverlay } });
+    net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })));
+    await g.onSignedIn(false); await runSaves(); g.openHome(); assert.match(panel(), HELD);
+    signIn(who); g.tempoEl.value = 97; g.tempoEl.onchange();
+    assert.equal(g.cloudSync, "off", `${who}: sync is off`); assert.match(panel(), /Playing as a guest/);
+    assert.equal(queuedSaves(), 0, `${who}: the save just queued is dropped`);
+    signIn("ann"); await runSaves(); g.commitProgress(); await runSaves();
+    assert.equal(puts(net).length, 0, `${who}: nothing sent`); assert.equal(g.Store.get("progress").settings.tempo, 97, "kept on this device");
+  }
+});
+
+test("TUN-167: a garden loaded with an unusable tempo says so from the first draw, though its first save's sign-in lookup stalls; after sign-out and a new sign-in the line follows the garden that sign-in loads", async () => {
+  const { g, net, panel, runSaves, holdTokens, signIn } = cloudGame(); let row = settingsWith({ tempo: "96" });
+  net.answer = answers(() => reply(200, clone(row)), () => assert.fail("a PUT of a held tempo"));
+  await g.onSignedIn(false); assert.match(panel(), HELD); assert.doesNotMatch(panel(), SYNCS);
+  const release = holdTokens("ann"), saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
+  g.openHome(); assert.match(panel(), HELD, "the lookup is out: the line already shows"); assert.doesNotMatch(panel(), SYNCS);
+  g.cloudResting = true; g.renderAuth(); assert.match(panel(), HELD, "an outage doesn't hide it"); g.cloudResting = false;
+  release(); await saving; assert.match(panel(), HELD);
+  g.doSignOut(); assert.match(panel(), /Playing as a guest/); assert.doesNotMatch(panel(), HELD);
+  signIn("ann"); row = clone(CLOUD); await g.onSignedIn(false);
+  assert.doesNotMatch(panel(), HELD); assert.match(panel(), SYNCS);
+});
+
+test("TUN-167: a failed load over this device's unusable tempo tells of the load, not the tempo: this tab may not write", async () => {
+  const { g, net, panel } = cloudGame(); g.progress.settings.tempo = 96.5;
+  net.answer = answers(() => reply(503, {}), () => assert.fail("a PUT after a failed load"));
+  await g.onSignedIn(false); assert.equal(g.cloudSync, "unreachable");
+  g.openHome(); assert.doesNotMatch(panel(), HELD); assert.match(panel(), UNREACHABLE);
+});
+
 // GPT's review 10, missing test 5: the check reads the garden as it is when the token comes back, and a new sign-in
 // straight from a held run starts afresh.
 test("D18: a push waiting for its token checks the garden as it is when the token comes back; a new sign-in from a held run shows its own outcome", async () => {
