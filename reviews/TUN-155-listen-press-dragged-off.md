@@ -2,6 +2,10 @@
 
 Branch `orchestrator/listen-drag-melody/root` · Size S · follows TUN-132 (`reviews/TUN-132-opening-melody-gaps.md`)
 
+> **Building this? Start at *Design A — "postpone and yield"*, near the end.** The owner chose it on 2026-12-24 (D28), and
+> nothing of it is built. Everything before that section is the history of the approach it replaces (tracking each press
+> on Listen), which is what the code on this branch still does.
+
 ## Plan (Claude)
 
 **Cause.** A primary `pointerdown` on 🔊 Listen *cancels* the pending opening. A press that brings no click (dragged
@@ -71,6 +75,17 @@ call twice, on `main` too. Filed as TUN-169.
 - **D26, 2026-12-24 (relayed by the coordinator): option B** of the three under *PR review — round 4*, below. With a stop
   rule: one fifth round only, and if it is not clean, no more patches that night; the PR stays an open draft and waits for
   a design review.
+
+- **D27, 2026-12-24 (relayed by the coordinator):** no merge of PR #253 with round 5's finding open and no more patches;
+  a design review instead.
+- **D28, 2026-12-24 (relayed by the coordinator): design A, "postpone and yield"**, described near the end of this record.
+  A+, C and D are not chosen. The owner said yes to all three of its costs:
+  1. A started automatic melody may be faded out, by Listen's click or by moving to another level.
+  2. A late or long press on Listen may give a cut beginning and then the full melody; held until the melody has finished,
+     it plays again on release.
+  3. Pressing ▶ Play soon after the melody starts still plays the call twice, as on `main`, until TUN-169.
+
+  Recorded only that night; the build is for another day and a fresh worker.
 
 ## PR review — round 1 (gpt-6.3-astra, through `ask.sh`), on b9ba243
 
@@ -759,3 +774,286 @@ does not: it arrives as a `pointermove`. Neither the fuzz nor the Chrome gesture
 - Its two items to file for later are recorded above and not filed: both belong to code that is not on `main`.
 - Five rounds have each found something in how presses are followed, so the question to settle first is whether the
   late-click protection is worth its cost, or a press given up on may simply play a second copy.
+
+---
+
+# Design A — "postpone and yield" (chosen 2026-12-24, D28; not built)
+
+## The problem, for a reader starting here
+
+A level's opening melody (an echo level's phrase, or a Question & Answer call) plays by itself once, about 350 ms after the
+level appears. On `main`, pressing 🔊 Listen cancels it at the `pointerdown`, because Listen's click will play it. If the
+player slides off the button, no click comes and the level stays silent.
+
+This branch tried to fix that by following each press from pointer down to click. Five GPT reviews each found another order
+of events it got wrong. The cause is always the same: a booked melody could not be taken back, so the code had to know
+whether a press would still bring a click, and later which press a click belonged to. Browsers do not say either reliably.
+Design A needs neither answer.
+
+## The design
+
+The automatic melody is a guest: it gives way to Listen. No press is followed.
+
+1. **Postpone.** A primary `pointerdown` on Listen no longer cancels a pending melody. If its 350 ms timer
+   (`openingTimer`) is running and the audio clock is running, the 350 ms start again. In every other state the press
+   changes nothing: a suspended or interrupted wait keeps its expiry (`openingWaits`, `openingUntil`), a timer pending on a
+   clock that is not running keeps its time, and what Space keeps aside (`openingReady`) stays aside.
+2. **A volume node per automatic copy.** `bookOpening` books the melody through a gain node of its own. It is the only
+   route from that copy's `voice()` outputs to `voiceBus` and `reverb`, for synths, samples and the loading fallback alike.
+3. **Yield to Listen.** Listen's click (pointer, Space or Enter) always plays its phrase. First it fades a live automatic
+   copy: an explicit ramp of about 15 ms on that node's own context clock, from its `currentTime`. Then the node is
+   forgotten. A node of another audio context is ignored.
+4. **Yield to another level.** A real entry change fades the old entry's melody too. A redraw of the same stage does not.
+   So two automatic copies never overlap.
+5. **Unchanged:** the Space path (TUN-132), silence after a reload until Listen (D7), ▶ Play over a held Space cancelling the
+   melody and losing it if dragged off (TUN-132 D12), Home (leaving it starts the pause afresh), the suspended half-second.
+
+**▶ Play does not fade anything (TUN-169).** Mind where the fade goes: `spendOpening()` is called by Listen's click *and* by
+Play, so the fade belongs in Listen's click, not there. An entry change already goes through `leaveOpening()`.
+
+There are no window listeners, no `pointerId`, no timers per press and no remembered presses. Expect 25 to 35 lines in
+`js/level-engine.js`, `js/playback.js`, `js/goal-helpers.js` and `js/audio.js`.
+
+**What it overrides in the ticket (D28):** "it never silences booked notes" no longer holds, and "a completed press spanning the
+deadline still books Listen's copy only" becomes cost 2 above.
+
+## What each case does
+
+The row numbers are the ones GPT's reviews use. "In turn": two full copies, one after the other. "Cut start": the first notes
+are heard, then the full melody.
+
+| # | Case (where it was found) | `main` | Design A |
+|---|---|---|---|
+| 1 | Listen dragged off, released elsewhere (the ticket) | silence | one |
+| 2 | A touch taken over for a scroll | silence | one |
+| 3 | Listen held across a cloud move to another level | two at once | one; cut start or in turn if held past the new level's melody |
+| 4 | Home opened and closed with Listen held, then the click (rounds 1, 2) | one | cut start, or in turn if the melody had finished |
+| 5 | The window loses focus with Listen held, then the click (round 1) | one | the same as 4 |
+| 6 | Tests that accept an automatic copy for the click's (round 1) | – | assert right after the click |
+| 7 | An unrelated focus change delays the melody (round 1) | – | cannot occur; see open point (b) |
+| 8 | A new drag revives a lost press (round 2) | one | cannot occur, nothing is held |
+| 9 | An older entry's press swallows this entry's click (round 3) | one | cannot occur, no click is swallowed |
+| 10 | Ended presses pile up (rounds 3, 4) | – | cannot occur, none are kept |
+| 11 | A slow touch's late click, another pointer in between (round 4) | one | cut start |
+| 12 | A click more than two seconds late (round 5) | one | cut start, or in turn |
+| 13 | Another mouse button held, Listen clicked again (round 5) | plays each time | plays each time |
+| 14 | A released Play press silences a later level (round 4) | one | one |
+| 15 | Play over Space across a cloud move (the ticket's third case) | two at once | as on `main`: TUN-169 |
+| 16 | The same, Play held across a navigation (round 4) | two at once | as on `main`: TUN-169 |
+| 17 | The same, the clock recovers before a late Play click (round 4) | two at once | as on `main`: TUN-169 |
+| 18 | Play pressed at 340 ms, clicked at 360 ms, no Space | two at once | as on `main`: TUN-169 |
+| 19 | ■ Stop pressed, a redraw makes it Play, then the click | two at once | as on `main`: TUN-169 |
+| 20 | Play over Space on one level, dragged off (D12) | silence | silence, unchanged |
+| 21 | An ordinary press held through the melody (design review 1) | one | in turn (cost 2) |
+| 22 | Listen dragged off, then Play clicked at 500 ms (design review 2) | one | two at once (cost 3); see open point (a) |
+
+## Still open, for whoever builds it
+
+**(a) First, have GPT check one measurement.** GPT's second design review calls row 22 a newly introduced regression (its finding
+1, High). I measured `main` (a786aa9) in the test harness: on Question & Answer 6/9 with a running clock and **Listen never
+touched**, Play clicked at 500 ms already books eight notes, four automatic and four from the field.
+
+| Play clicked at 500 ms | `main` | this branch |
+|---|---:|---:|
+| Listen untouched | **8** | 8 |
+| Listen pressed at 100 ms and dragged off at 150 ms | 4 | 8 |
+
+So my reading is that `main` avoids the double after a drag-off only because it has lost the melody, and that any fix of this
+ticket brings back the overlap TUN-169 is about. **GPT has not seen or checked this measurement.** The build starts with GPT's
+check of it. The owner has accepted the outcome (D28, item 3) on the strength of my reading.
+
+**(b) GPT's note on round 1's unrelated-focus delay.** In its second design review, under A+, GPT wrote that it "needs an explicit
+guard because main's `openingKeyGone(0)` can consume pointer-held `openingReady`". It went unanswered in my report that
+night. My answer now, not checked by GPT: it concerns A+, where a pointer press keeps a melody aside in `openingReady`. In A only
+a Space press does, and there `openingKeyDown` is set, so a blur with no Space press finds nothing to consume. Have GPT confirm
+that with (a), and keep the test: drag off Listen, then Tab away before the melody; its time does not move.
+
+**(c) The tests GPT requires before merge**, from its first design review, and where each goes:
+
+| GPT's test | Severity | Where |
+|---|---|---|
+| Empty echo field and pinned Q&A cursor, Play before and after the first attack | High | **TUN-169**, if Play is ever to fade the melody. Here: one test that Play books and fades exactly what `main` does |
+| Suspended expiry at 850 versus 851 ms, with repeated presses, Home and interruption recovery | High | here |
+| Long completed Listen press through the entire phrase | High | here; the outcome is two full copies in turn (D28, item 2) |
+| Cloud move after the previous automatic booking, with same-stage redraw and fresh re-entry | High | here |
+| Synth, decoded sample and loading fallback routing, dry output and reverb separately | Medium | here |
+| Fade immediately before an attack, during it, and across a frozen clock | Medium | here |
+| Rows 1–20 under both resume modes, advancing audio time and pumping the entire field | Medium | rows 1–14 and 20 here; **15–19 to TUN-169** |
+| Real-browser audible checks on HTTP and `file://`, with touch, repeated clicks, D7, D12 and Stop | Medium | here; what only an ear can judge goes to the owner's playtest |
+
+Three more, from the second review and round 5:
+
+- Suspended from entry, Listen pressed at 300 ms and dragged off, an unrelated tap at 1,000 ms: silence (its finding 3).
+- Round 5's second mouse button: each fresh click plays.
+- Round 5's delayed click after ordinary movement: the click plays, and the automatic copy is faded.
+
+Tests that count booked notes must count what can be *heard*: booked and not faded. Some TUN-125 and TUN-132 tests assert that
+nothing is booked while the press is down; list each one that changes, and why.
+
+**(d) Practical.**
+
+- Take the press tracking out first: `js/level-engine.js`, `js/playback.js`, `DESIGN.md` and `README.md` go back to `main`'s
+  versions, on this same PR. Of the tests, keep those that describe what the player hears.
+- `main` has moved since this branch last merged it (8dfa185), in `js/level-engine.js` and `README.md` among others.
+- The ticket says size S. With `js/audio.js` and new audible tests in it, I would call it M.
+- GPT has not reviewed the design in exactly the form above. Points 1 (nothing changes unless the clock is running) and 4 take
+  the remedies of its second review.
+- My estimate was 60 to 75 minutes and one or two GPT rounds.
+
+## How the design got here
+
+- **The first draft** also let Play's click fade the melody, and restarted a suspended wait on a press. GPT's first review
+  removed both.
+- **Alternatives, not chosen.** *A+*: A, and the melody also waits while Listen is held, with one remembered press. *B*: a click on
+  Listen while the melody sounds does nothing. *C*: repair only round 5's finding, or drop the late-click protection, on the
+  old approach. *D*: leave `main` as it is.
+
+## Design review 1 (gpt-6.3-astra, through `ask.sh`), 2026-12-24, 9:06 PM Central — on the first draft
+
+<details><summary>GPT's review, verbatim</summary>
+
+**Verdict — the gain approach is worth pursuing, but the proposed rule has two serious regressions.** I would reject the draft as written. Reviewed against `origin/main` at `a786aa9`, without running tests or changing files.
+
+### 1. Wrong assumptions
+
+1. **High — Play does not necessarily replace the opening.** Enter *Answer the Garden* with an empty field. The opening books at 350 ms. Click Play at 400 ms. Main plays the three-note echo. The proposal fades it before its first note and plays an empty field. **The player hears nothing.** Q&A has the same problem if the cursor is pinned beyond the call. `start()` honors that pin.
+
+2. **High — `releaseOpening()` renews a live suspended wait.** Suspended at 350 ms, expiry at 850 ms. Listen down at 800 ms, drag off. `releaseOpening()` clears the wait and schedules another deadline at 1,150 ms, potentially granting another half-second until 1,650 ms. An unrelated tap at 1,400 ms can now play the stale melody. This defeats TUN-132's expiry rationale. A pointer press must preserve the existing absolute expiry.
+
+3. **Medium — one gain controls every voice, but cannot retract existing reverb.** Synth, decoded samples and loading fallbacks all converge on `out` in `voice()`. Route that exclusively through the private gain, then to both existing destinations. The shared convolver already holds up to 1.6 seconds of sound. Its [reverb tail](https://www.w3.org/TR/webaudio-1.0/#tail-time) survives the fade. A note starting during the 15 ms ramp can also sound briefly. “Never two at once” and “notes not yet begun never sound” are false literally.
+
+4. **Medium — the gain needs an entry lifetime.** Listen down at 100 ms, automatic booking at 450 ms, cloud move at 500 ms, destination booking at 850 ms, click at 900 ms. Overwriting the gain leaves the first melody audible underneath the destination. Main cancelled that first melody. Specify retirement on entry changes, preserving same-entry redraws.
+
+5. **Medium — a frozen clock freezes the fade too.** Schedule against the gain's own context clock, with an explicit ramp start. On recovery, the fade resumes alongside scheduled audio. Manual Listen during interruption retains TUN-157's uncertainty. Main never replaces an initialized context, but a future replacement must discard stale handles and ignore old context callbacks.
+
+### 2. The case table overclaims
+
+6. **High — rows 3–5, 11–12 and 15–19 cannot promise one full copy.** Hold Listen at 200 ms for five seconds. The automatic phrase finishes, then the click plays it again. Main plays once. This requires neither a lost release nor an exotic browser. Row 12 acknowledges it but understates its reach.
+
+7. **Medium — row 15 already has a cut start in the recorded reproduction.** Cloud entry at 250 ms, booking at 600 ms, first attack at 720 ms, Play click at 800 ms. Row 11 likewise starts at 670 ms before its 700 ms click. Row 18 works for the unchanged, unpinned Q&A field.
+
+8. **Medium — repeated abandoned presses can postpone indefinitely.** Down at 300, 600, 900 ms and so on continually resets the timer. Home adds another restart. An already-booked opening gets no postponement whatsoever.
+
+### 3. Simpler design
+
+9. **Medium — retain yield, narrow its scope.** Postpone only an actual pending timer. Preserve clock waits and Space deferral. Give each automatic entry a cancellable gain. Listen always replaces it. Play fades it only when the field actually supplies the call from its beginning. Retire the previous gain on entry change. Keep D7 and D12.
+
+   **B** is preferable only if uninterrupted automatic playback outweighs genuine repeat clicks. It still needs press tracking and leaves TUN-169 unresolved. **C** knowingly restores overlapping copies. I would choose neither.
+
+### 4. Costs requiring owner agreement
+
+10. **High — the owner must approve a changed definition of “once.”** The draft admits cut starts but also permits two complete renditions from one ordinary held press. Approval is needed for that, silencing booked notes, and cutting already-playing openings on navigation. D26 also separated Play into TUN-169. Combining the work requires an explicit scope decision.
+
+11. **Low — fifteen lines is optimistic.** Entry retirement, expiry preservation, Play eligibility, audio-clock handling and meaningful gain-aware tests are substantive work. Booking counts alone cannot establish audible behavior.
+
+### 5. Required before merge
+
+- **High** — Empty echo field and pinned Q&A cursor, Play before and after the first attack.
+- **High** — Suspended expiry at 850 versus 851 ms, including repeated presses, Home and interruption recovery.
+- **High** — Long completed Listen press through the entire phrase, with the owner-approved outcome.
+- **High** — Cloud move after the previous automatic booking, including same-stage redraw and fresh re-entry.
+- **Medium** — Synth, decoded sample and loading fallback routing, checking dry output and reverb separately.
+- **Medium** — Fade immediately before an attack, during it, and across a frozen clock.
+- **Medium** — Rows 1–20 under both resume modes, advancing audio time and pumping the entire field.
+- **Medium** — Real-browser audible checks on HTTP and `file://`, including touch, repeated clicks, D7, D12 and Stop.
+
+**Sound with the changes above**
+
+</details>
+
+### My answers
+
+1. **High, Play does not necessarily replace the opening. Agreed;** my draft was wrong. Play fades nothing here.
+2. **High, a live suspended wait is renewed. Agreed.** A press leaves it and its expiry alone.
+3. **Medium, one gain cannot retract existing reverb. Agreed.** The reverb of a note already heard stays. Listen's first note
+   comes 120 ms after the click, so the 15 ms fade is over by then.
+4. **Medium, the gain needs an entry lifetime. Agreed on the fault.** I first kept `main`'s behaviour, a started melody finishing in the next
+   level. After GPT's second review (its finding 10) **I took its remedy**, and the owner said yes to it (D28, item 1).
+5. **Medium, a frozen clock freezes the fade too. Agreed.** The fade runs on the node's own clock and resumes with the
+   notes. Listen during an interruption stays TUN-157's.
+6. **High, the table cannot promise one full copy. Agreed,** and it is worse than `main`. The owner accepted it (D28, item 2).
+7. **Medium, rows 11 and 15 already have a cut start. Agreed;** the table above is corrected.
+8. **Medium, repeated abandoned presses can postpone indefinitely. True, but I rejected it as a problem:** each restart needs a deliberate
+   press on Listen, and the melody plays 350 ms after the last. GPT withdrew it as a required change (second review,
+   finding 11).
+9. **Medium, retain yield, narrow its scope. Agreed,** and Play is out completely (D26), not only where the field lacks the call. B
+   and C are not taken, as GPT advises.
+10. **High, the owner must approve a changed definition of "once". Agreed;** D28 does.
+11. **Low, fifteen lines is optimistic. Agreed:** 25 to 35, and tests of what can be heard.
+
+## Design review 2 (gpt-6.3-astra, through `ask.sh`), 2026-12-24, 9:11 PM Central — on A as revised, and A+
+
+What GPT read as A had two differences from the design above: a press restarted a pending timer even when the clock was not running, and a
+level change did not fade the melody.
+
+<details><summary>GPT's review, verbatim</summary>
+
+**I would choose A.** Both designs make Play worse in one ordinary sequence. A+ also lets a single missing event silence a later level.
+
+Reviewed against `origin/main` at `a786aa9`. No tests run or files changed. Times below assume a running clock unless stated otherwise.
+
+## 1. Faults in A
+
+1. **High — Play doubles where main plays once. Also affects A+.** On Q&A 6/9, press Listen at 100 ms, drag off at 150, click Play at 500 with count-in off. Main plays the field once. A books the automatic call at 450, A+ at 350. Their first notes sound at 570 and 470 respectively, against the field starting at 530. Both give eight notes instead of four. **Unchanged Play code does not mean unchanged Play behavior.** This regression needs resolution under D26.
+
+2. **High — an ordinary completed press can give two complete renditions.** Press Listen at 200 ms, hold five seconds, release on Listen. The automatic phrase finishes before the click plays another. Main gives one. No lost event, cloud load or unusual browser behavior is needed. A shorter hold gives a false start instead.
+
+3. **Medium — postponement can extend the suspended-clock opportunity.** Suspended from entry, Listen down at 300 ms, drag off, unrelated tap at 1,000. A starts waiting at 650 and accepts recovery until 1,150. Without postponement the expiry was 850. The live-wait fix is correct, but postponing the initial deadline still permits the surprise TUN-132 sought to avoid.
+
+4. **Medium — the gain cannot guarantee a clean replacement.** Book at 550 ms, click at 665. The first attack at 670 falls inside the fade. A fragment can reach both outputs, and the shared reverb survives. The proposed routing covers synth, samples and loading fallback correctly.
+
+## 2. Faults in A+
+
+5. **High — a lost release can silence an unrelated entry indefinitely.** Touch Listen at 200 ms, lose the release without window blur, cloud-move at 500. The destination becomes due at 850 and stays aside. Another finger taps the garden at 1,500. Still silent. Main plays the destination. Even a matching mouse move with `buttons:0` cannot heal this design. Require a bounded escape from an orphaned hold.
+
+6. **Medium — the stated 350 ms recovery is conditional.** Press at 200 ms, release at 260, unrelated pointer down at 620, delayed click at 700 (round 4 finding 3). The timer remains due at 350, so the first attack is **470**, not 730. The player hears 230 ms before the restart. A gives a shorter fragment beginning at 670. Neither needs the unrelated pointer to fail.
+
+7. **Medium — blur and Home still abandon physical presses.** Down at 200, blur at 300, matching movement with `buttons:1` at 400, click at 700. A+ ignores the movement and can sound from 470. Round 1's blur finding returns audibly. In the exact rounds 1–2 Home sequence, booking at 1,350 and clicking at 1,400 is safe audibly because the first attack is at 1,470. Move the click to 1,600 and the false start returns.
+
+8. **Medium — the wrong pointer can end a hold.** Pointer 7 down on Listen at 100, pointer 8 down at 150, pointer 7 releases and clicks at 200. That click clears pointer 8's hold. Cloud entry at 250, automatic attack at 720, pointer 8 clicks at 1,000. Another false start. Matching releases by ID does not protect against unconditional click cleanup.
+
+9. **Low — a different mouse button controls recovery.** Repeat round 5's left-down, right-down, left-up-off sequence at 200/220/260 ms. Leave right held for ten seconds. No automatic melody until right comes up. Genuine left clicks still work, so round 5's swallowed clicks **do not** return.
+
+**Other prior findings.** Round 2's unrelated drag cannot revive a cleared hold. Round 3's swallowed re-entry click and accumulated records disappear. Round 4's released-Play veto disappears, and its existing Play/cloud doubles remain as on main. Round 1's unrelated-focus delay needs an explicit guard because main's `openingKeyGone(0)` can consume pointer-held `openingReady`.
+
+## 3. Findings I reconsidered
+
+10. **Medium — finding 4, keep, with narrower reasoning.** Book at 450, cloud move at 500, destination booking at 850, click at 900. The old melody first sounds at 570, entirely in the wrong level. Fading at 850 fixes overlapping automatic copies but still teaches the wrong phrase for 280 ms. A destination without an opening lets it finish. Retire the gain on actual entry changes, preserving same-entry redraws.
+
+11. **Low — finding 8, withdraw as a required change.** Abandoned presses at 300, 600 and 900 postpone booking until 1,250. Every extension requires another deliberate Listen press, and recovery after the last is bounded. That is defensible. A+ has the more serious indefinite delay from one press.
+
+## 4. Owner decisions
+
+12. **High — A.** Does a five-second completed Listen press count as an explicit replay after an automatic rendition? If yes, accept the two copies and shorter false starts. If “once” includes that gesture, reject A as specified.
+
+13. **High — A+.** When a press remains physically held and a lost release are indistinguishable, which failure is preferable? A bounded timeout eventually permits a false start. The proposed unlimited hold permits permanent silence across a cloud move. I would reject the latter.
+
+14. **High — both.** Decide whether the newly introduced Listen-drag-then-Play double in finding 1 is acceptable under D26, and whether an old entry may start sounding after the destination appears. D7 and D12 themselves survive both designs.
+
+A: Sound with the changes above
+A+: Sound with the changes above
+I would build: A, because its ordinary long-press compromise is predictable and a missing pointer event cannot silence future levels.
+
+</details>
+
+### My answers
+
+1. **High, Play doubles where `main` plays once. The sequence is real; I disagree that A introduces the overlap.** See open point
+   (a): `main` does it whenever Listen is not touched. GPT has not checked that.
+2. **High, an ordinary completed press can give two renditions. Agreed;** accepted by the owner (D28, item 2).
+3. **Medium, postponing can extend the suspended-clock opportunity. Agreed.** A press restarts the pause only while the clock runs.
+4. **Medium, the gain cannot guarantee a clean replacement. Agreed, as a limit.** A click just before a note's attack can let a
+   fragment through, and reverb stays.
+5. **High, in A+ a lost release can silence an unrelated entry. Agreed.** It is why I recommended A over A+.
+6. **Medium, A+'s 350 ms recovery is conditional. Agreed.** For A it means what GPT says: a short fragment before the restart.
+7. **Medium, A+ still abandons physical presses at blur and Home. Agreed;** A+ is not chosen.
+8. **Medium, in A+ the wrong pointer can end a hold. Agreed;** A+ is not chosen.
+9. **Low, in A+ a different mouse button controls recovery. Agreed;** A+ is not chosen.
+10. **Medium, the gain retires on an entry change. Agreed now;** design point 4.
+11. **Low, repeated presses: withdrawn by GPT** as a required change.
+12. **High, A's owner decision. Answered:** yes (D28, item 2).
+13. **High, A+'s owner decision. Not needed;** A+ is not chosen.
+14. **High, both designs' owner decision. Answered:** the double after a drag-off stays until TUN-169 (D28, item 3), and an old melody is
+    faded on a level change (D28, item 1).
+
+The note under finding 9, on round 1's unrelated-focus delay, is open point (b).
