@@ -1,6 +1,6 @@
 # TUN-158 — Don't let a cloud load leave the old garden's rewards or map choices live
 
-Branch `orchestrator/cloud-load-reset/root` · Size M (label and section agree)
+Branch `orchestrator/cloud-load-reset/root` · PR #258 · Size M (label and section agree)
 
 ## Plan (Claude)
 
@@ -131,3 +131,23 @@ waits behind a card, and takes the power card down.
   check sent to its shape (the browser tool can't point at one); every button was a real click.
 - Filed: TUN-171, a tune already sounding rings out after the garden or level is left.
 - **Not verified:** a real account against the live cloud, whose API answers only the production site; sound by ear.
+
+## PR review
+
+### Round 1 (`gpt-6.3-astra`, `ask.sh`, on `100a863`) — approved, no missing tests
+
+> **Approved** — `100a863357ea23a88d252bddd51cf6d4dfd70df2`
+>
+> The implementation matches the amended plan and satisfies TUN-158. I found no required changes, missing tests, regressions, or conflicts with AGENTS.md.
+>
+> The `progress` identity check is sound. The only other replacement is `?reset` during boot, before play begins. Failed loads, empty accounts and sign-out preserve the current garden.
+>
+> **Optional — DESIGN.md:342.** Qualify the audio exception as applying to famous tunes and Tower reveals. Ordinary surprise reveals use the lookahead scheduler, which stops booking notes on replacement.
+>
+> Static review only. No files edited, tests run or game launched.
+
+**My answer.** The optional remark — agreed, fixed: `DESIGN.md` now names the famous tune and the Tower's rise, and says the
+other reveals stop at the load.
+
+**Round 2: skipped.** The delta since the approved head is that sentence and this record; no code or test changed. The
+owner's standing delegation (reused 2026-12-26) allows skipping a re-review. Rounds used: 1 of 4.
