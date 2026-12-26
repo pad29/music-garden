@@ -1433,12 +1433,13 @@ test("TUN-132 round 4: Space held, an early right-press on ▶ Play blurs Listen
 for (const [mode, pendingResume] of RESUME_MODES) {
   const check = (name, run) => test(`TUN-155 ${name} [${mode}]`, run);
   /** `at(ms)` moves to that time after the entry; `press()` is a primary pointerdown on Listen (a press dragged off is
-   *  that and nothing more: no click ever comes); `starts()` is when each note heard begins, in ms after the entry. */
+   *  that and nothing more: no click ever comes); `starts()` is each note heard, in order: when it begins, in ms after
+   *  the entry, and its pitch. */
   const withClock = t => { let now = 0; const t0 = t.page.contexts[0]?.currentTime ?? 0;
     Object.defineProperty(t, "ctx", { get: () => t.page.contexts[0] });
     t.at = async ms => { t.timers.advance(ms - now); now = ms; await settle(); };
     t.press = (props = {}) => t.listen.fire("pointerdown", props);
-    t.starts = () => heard(t.notes).map(n => Math.round((n.t - t0) * 1000));
+    t.starts = () => heard(t.notes).map(n => [Math.round((n.t - t0) * 1000), n.freq]);
     t.silent = why => assert.deepEqual(t.notes, [], why);
     return t; };
   /** 6/9 (or `lvl` of `pkg`) entered from Home on a running clock. */
@@ -1451,8 +1452,8 @@ for (const [mode, pendingResume] of RESUME_MODES) {
     await settle(); t.tap(); await settle(); withClock(t); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD);
     t.lands = async (pkg, lvl) => { t.cloud.resolve(progressOn(pkg, lvl, { updatedAt: 2 })); await settle(); assert.equal(t.g.levelIdx, lvl); };
     return t; };
-  /** When a phrase booked at `ms` begins each of its notes. */
-  const phraseAt = (t, phrase, ms) => Array.from(phrase, ([, c]) => Math.round(ms + 120 + c * t.g.stepDur()));
+  /** The notes of a phrase booked at `ms`, as `starts()` gives them. */
+  const phraseAt = (t, phrase, ms) => Array.from(phrase, ([r, c]) => [Math.round(ms + 120 + c * t.g.stepDur()), t.g.midiToFreq(t.g.MIDI[r])]);
 
   check("pressed on Listen inside the pause and dragged off: the melody once, 350 ms after the press", async () => {
     for (const [pkg, lvl] of [[QA, CALM_BOLD], [ECHO_PKG, ECHO_LVL]]) for (const down of [0, 100, 349]) {
@@ -1667,7 +1668,25 @@ for (const [mode, pendingResume] of RESUME_MODES) {
       assert.deepEqual(gain.writes, [["set", 1, now], ["ramp", 0, now + 0.015]]);
       assert.equal(heard(t.notes.slice(0, 4)).length, 1, "a note that begins inside the fade is a fragment; the later ones are not heard");
       t.g.hushOpening(); assert.equal(gain.writes.length, 2, "faded once, then forgotten");
+      if (frozen) { t.ctx.recover(); await settle(); }
+      const at = frozen ? 700 : click;   // where the clock stands
+      assert.deepEqual(t.starts().slice(1), phraseAt(t, t.g.curCall(), at), "Listen's phrase, whole, even on a clock that stands still");
     }
+  });
+
+  check("an interruption after the melody was booked, and a cloud move before it ends: only the new level's plays (GPT's test pass)", async () => {
+    const t = await enteredEarly(); await t.at(400); t.ctx.interrupt(); await t.at(450); await t.lands(ECHO_PKG, ECHO_LVL);
+    await t.at(1000); t.ctx.recover(); await settle(); await t.at(9000);
+    assert.deepEqual(t.starts(), phraseAt(t, t.g.curStage().echo, 400), "the clock stood still at 400; the new level's was waiting for it");
+  });
+
+  check("Space keeps a resumed call aside, a blur releases it, a drag postpones it, and Enter takes over on a frozen clock (GPT's test pass)", async () => {
+    const t = withClock(await suspendedNav(pendingResume)), call = t.g.curCall();
+    await t.at(340); t.listen.fire("keydown", { key: " " }); await t.at(400); t.press(); await t.at(425); t.clockStarts(); await settle();   // the audio clock starts here: 425 behind
+    await t.at(450); t.listen.fire("blur"); await t.at(775); t.press();   // before the blur's own 350 ms are up
+    await t.at(1124); t.silent("postponed"); await t.at(1125); assert.deepEqual(t.starts(), phraseAt(t, call, 700));
+    await t.at(1155); t.ctx.interrupt(); await t.at(1300); t.listen.fire("keydown", { key: "Enter" }); t.listen.onclick();
+    await t.at(1500); t.ctx.recover(); await settle(); await t.at(9000); assert.deepEqual(t.starts(), phraseAt(t, call, 730));
   });
 
   check("a copy booked on another audio context is left alone", async () => {

@@ -1120,6 +1120,50 @@ So its High of the second design review is withdrawn, and nothing had to be sett
      phrase is heard.
   3. "Listen plays the melody every time it is pressed": the last click came while the automatic copy was about to begin, and counted two booked copies.
      It now comes after the melody.
-- **New:** 27 cases under both resume modes, and two that need one. Of GPT's table in (c): all its rows marked "here", with the row for Play
+- **New:** 29 cases under both resume modes (two of them ported from GPT's test pass, below), and two that need one. Of GPT's table in (c): all its rows marked "here", with the row for Play
   as "books and fades exactly what `main` does". Rows 15 to 19 are TUN-169's.
 - **Mutations:** 24, on every new line. All caught.
+
+## GPT's test pass (gpt-6.3-astra, fresh, through `ask.sh`)
+
+Verbatim:
+
+**Two findings, both reproduced on HEAD and `origin/main` under both resume modes. No new regression attributable to TUN-155 found.**
+
+1. **Medium — Studio navigation leaves the next cloud entry silent.** Reload signed in on Q&A 6/9 with the cloud response pending. At 0 ms open Home → Studio. At 450 ms let the cloud load Garden Basics 5/13. Expected three echo attacks at 920, 1198 and 1476 ms. Actual zero. Studio never clears `openingQuiet`. Main behaves identically.
+
+2. **Medium — An earlier Listen overlaps the next level’s automatic melody.** Enter Q&A 6/9 at 0 ms, press Listen at 100 ms, interrupt the clock and click at 150 ms. Cloud moves to Garden Basics 5/13 at 450 ms. Recover at 1000 ms. Expected only the destination echo. Actual seven attacks, with both phrases starting together at 1120 ms. Main behaves identically. This is a design gap because only automatic copies can be faded.
+
+**Weak tests.** Five selected TUN-155 cases survived an in-memory mutation reversing pitch order. `copies()` sorts pitches independently of attack times. The 15 ms fade test also survived removing Listen’s replacement phrase while interrupted. Both weaknesses reproduced under both modes.
+
+**Added** [opening-melody-yield.test.mjs](tests/opening-melody-yield.test.mjs). Ran the requested command. **8 tests, 4 passed, 4 failed**, with both findings deliberately left red. The passing cases caught all four targeted mutations. No other files changed.
+
+Additional probes found no routing leak or stale automatic copy across Jam, power-card reveal, Next, quests, Studio or sign-in.
+
+**Unverified:** audible sound, native browser event delivery and touch hardware. No browser or full-suite run attempted.
+
+### My answers
+
+1. **Medium, the Studio leaves the next cloud entry silent. Agreed, not fixed here.** Reproduced on `main` and on this branch with GPT's
+   test. It is not about Listen and not new, so it is a Backlog ticket: "Play the level's opening melody when a late cloud load lands after the
+   player has opened the Studio".
+2. **Medium, an earlier Listen overlaps the next level's melody. Agreed on the fact; I would not call it a gap to close here.** D28 lets the
+   *automatic* melody be faded. Listen's own copy is the player's, and what Listen does during an interruption is TUN-157's question, so the case is
+   recorded there. `main` also doubled the *automatic* melody in this sequence; design A fixes that half, and GPT's test of it is kept.
+3. **Weak tests. Agreed, fixed.** `starts()` now gives each note's pitch with its time, so a reversed phrase fails; the fade test asserts Listen's
+   whole phrase, after recovery on the frozen clock.
+4. **The added file is not kept as a file.** It carried a second harness of about 60 lines. Its two passing cases (four of the eight tests) are ported
+   into `tests/opening-melody.test.mjs`; the two failing ones belong to the tickets above.
+
+## In a real browser
+
+Headless Chrome, a throwaway profile, native mouse, touch and keys through DevTools, the melody bus recorded. All fourteen gestures on `http://`,
+eleven on `file://` (not there: the touch scroll, Space, Play then Stop).
+
+- No press, a mouse drag-off, a right click, a touch the browser took for a scroll: the four notes once.
+- A quick click, a quick tap, Space held from 200 to 600 ms: Listen's copy only.
+- A slow click (150 to 1,000 ms) and Enter at 700 ms: the melody stops, the bus reads 0.000 just before Listen's first note, then the whole phrase.
+- Held until 3,300 ms: two whole copies in turn. Clicks at 2,500 and 4,600 ms: one more copy each.
+- Another level at 700 ms: one note heard, then nothing. D12's Play press over Space, slid off: silence, as decided.
+
+Not checked: sound by ear, a real phone, Safari, Firefox.
