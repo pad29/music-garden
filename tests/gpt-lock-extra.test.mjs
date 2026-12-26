@@ -3,22 +3,14 @@
 // in reviews/TUN-123-gpt-lock-race.md § GPT test pass. Every lock call runs in a temporary sandbox.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { bash, runBash, execBash, shebang } from "./helpers/bash.mjs";
 
 const script = fileURLToPath(new URL("../.claude/gpt/gpt-lock.sh", import.meta.url));
 const windows = process.platform === "win32";
-function findBash() {
-  const git = spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout?.trim();
-  const candidates = windows
-    ? [process.env.GIT_BASH, git && join(git, "../../../bin/bash.exe"), "c:/Program Files/Git/bin/bash.exe"]
-    : ["bash"];
-  return candidates.find(c => c && spawnSync(c, ["--version"]).status === 0);
-}
-const bash = findBash();
 const read = p => fs.readFileSync(p, "utf8");
 const write = (p, s) => fs.writeFileSync(p, s, { mode: 0o755 });
 const claim = id => id + " 2026-11-28T12:00:00Z\n";
@@ -37,7 +29,7 @@ unset NODE_OPTIONS
 set -e
 probe() {
   local label=$1 id=$2 cmd=$3 rc=0
-  AO_SESSION_ID="$id" "$BASH" "$RUN_LOCK" "$cmd" > "$STATE/$label.out" 2>&1 || rc=$?
+  (export AO_SESSION_ID="$id"; ${execBash} "$RUN_LOCK" "$cmd") > "$STATE/$label.out" 2>&1 || rc=$?
   printf '%s' "$rc" > "$STATE/$label.code"
 }
 `;
@@ -48,8 +40,8 @@ function sandbox(t, filename = "lock") {
   const bin = join(dir, "bin"), lock = join(dir, filename);
   fs.mkdirSync(bin);
   write(join(dir, "fixture"), "");
-  write(join(dir, "run.sh"), gate + 'exec "$BASH" "$LOCK_SCRIPT" "$1"\n');
-  write(join(bin, "ao"), `#!/usr/bin/env bash
+  write(join(dir, "run.sh"), gate + execBash + ' "$LOCK_SCRIPT" "$1"\n');
+  write(join(bin, "ao"), `${shebang}
 case "$1 $2" in
   "session ls") cat "$STATE/sessions.json" ;;
   "session rename") printf '%s|%s\\n' "$3" "$4" >> "$STATE/renames"
@@ -61,7 +53,7 @@ case "$1 $2" in
   *) exit 2 ;;
 esac
 `);
-  write(join(bin, "sleep"), `#!/usr/bin/env bash
+  write(join(bin, "sleep"), `${shebang}
 ` + probes + `
 echo sleep >> "$STATE/sleeps"
 n=$(wc -l < "$STATE/sleeps")
@@ -70,13 +62,13 @@ if [[ -f "$hook" ]]; then source "$hook"; fi
 `);
   write(join(dir, "sessions.json"), JSON.stringify({ data:
     ["a", "b", "c", "mix.ed_id-7"].map(id => ({ id, displayName: "name of " + id })) }));
-  const pwd = spawnSync(bash, ["-c", "pwd -P"], { cwd: dir, encoding: "utf8" });
+  const pwd = runBash(["-c", "pwd -P"], { cwd: dir, encoding: "utf8" });
   assert.equal(pwd.status, 0, pwd.stderr);
   const env = { ...process.env, BASH_ENV: "", NODE_OPTIONS: "", HOME: dir,
     LOCK_SCRIPT: script, LOCK_POSIX: pwd.stdout.trimEnd() + "/" + filename, GPT_LOCK_DIR: lock, FIXTURE_LOCK: lock, TEST_LOCK_NAME: filename,
     GPT_LOCK_TRIES: "3", GPT_LOCK_SLEEP: "0", FAULT_BASH: bash, FAULT_DIR: dir };
   function run(id, cmd, options = "") {
-    const r = spawnSync(bash, ["--noprofile", "--norc", "./run.sh", cmd], { cwd: dir,
+    const r = runBash(["--noprofile", "--norc", "./run.sh", cmd], { cwd: dir,
       env: { ...env, AO_SESSION_ID: id, NODE_OPTIONS: options }, encoding: "utf8", timeout: 90000 });
     if (r.error) throw r.error;
     assert.notEqual(r.status, 124, "sandbox gate refused the invocation: " + r.stderr);
@@ -118,7 +110,7 @@ function installFaults(rules) {
       fs.appendFileSync(path.join(dir, "hits"), rule.index + "\n");
       function hook(when) {
         if (!rule[when]) return;
-        const r = cp.spawnSync(process.env.FAULT_BASH, ["-c", rule[when]], { cwd: dir, encoding: "utf8",
+        const r = cp.spawnSync(process.env.FAULT_BASH, ["-c", rule[when]], { cwd: dir, argv0: "bash", encoding: "utf8",
           env: { ...process.env, NODE_OPTIONS: "" }, timeout: 25000 });
         if (r.status !== 0) {
           fs.appendFileSync(path.join(dir, "hook-errors"), String(r.error || r.stderr || r.status) + "\n");
@@ -189,7 +181,7 @@ for (const [cmd, status, prefix] of [["status", 0, "held by"], ["acquire", 75, "
     const bytes = read(sb.lock);
     const line = r.out.split("\n").find(l => /^  GPT_LOCK_DIR='.*' AO_SESSION_ID=a bash '.*' release$/.test(l));
     assert.ok(line, "the clear line releases as a: " + r.out);
-    const cleared = spawnSync(bash, ["--noprofile", "--norc", "-c", 'export PATH="$PWD/bin:$PATH" STATE="$PWD"; ' + line.trim()],
+    const cleared = runBash(["--noprofile", "--norc", "-c", 'export PATH="$PWD/bin:$PATH" STATE="$PWD"; ' + line.trim()],
       { cwd: sb.dir, env: { ...sb.env, AO_SESSION_ID: "" }, encoding: "utf8" });
     assert.equal(cleared.status, 1, cleared.stdout + cleared.stderr);
     assert.equal(cleared.stdout.trim(), "not yours: held by b");

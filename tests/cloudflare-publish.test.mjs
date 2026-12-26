@@ -168,8 +168,8 @@ test("a 404.html inside a published folder is caught; one the config does not pu
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// The real script, run for real. On Windows, Git's own bash (found as tests/workflow-scripts.test.mjs
-// finds it), never WSL's; Cloudflare's build runs it with Ubuntu's sh.
+// The real script, run for real. On Windows, Git's own bash (its bash.exe: this file starts it only a few
+// times, so it does not need tests/helpers/bash.mjs), never WSL's; Cloudflare's build runs it with Ubuntu's sh.
 function findBash() {
   const r = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
   const gitRoot = r.status === 0 ? join(r.stdout.trim(), "..", "..", "..") : null;
