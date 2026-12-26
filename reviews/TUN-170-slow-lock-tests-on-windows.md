@@ -24,13 +24,13 @@ measured 0.1–0.3 s per start or fork, averaged over short loops, while using a
 ## Plan (Claude)
 
 - **Approach:** on Windows, run the tests' bash through Git's `usr/bin/sh.exe` with `argv[0]` set to `bash`:
-  the same program, in bash mode (`BASH=/usr/bin/bash`, POSIX mode off), without the hold. Only when its
+  the same program, in bash mode (`BASH=/usr/bin/bash`, POSIX mode off), without the delay. Only when its
   bytes equal `bash.exe`'s; otherwise Git's `bash.exe`, as today. The scripts under test do not change.
 - **Files:** a new `tests/helpers/bash.mjs` (finds bash, starts it, gives the fakes their first line), used
   by both test files, the fakes and the staged hooks. Linux and CI keep plain `bash`.
 - **Tests:** the helper's bash is in bash mode; it falls back when `sh.exe` differs or is missing; same
   number of tests run as before; time each file alone, then the full suite.
-- **Rejected:** more parallel tests (the holds queue, and other sessions would pay); a copy of `bash.exe`
+- **Rejected:** more parallel tests (starts slow each other, so other sessions would pay); a copy of `bash.exe`
   in a temporary folder (starts a stray unsigned program); skipping on Windows (the ticket rules it out).
 - **Risk:** a session's own shell still runs `bash.exe`, so these tests no longer time what a session feels.
 
@@ -127,11 +127,48 @@ Read-only review throughout. I ran no tests, timing loops or lock commands.
 **My answers — all four agreed, all five tests added:**
 
 1. **Medium — `GIT_BASH` took any program. Agreed; fixed**, though it concerns only a path set by hand: it
-   must now be a `bash.exe` in a folder that also has Git for Windows' `cmd/git.exe`, and every candidate must
-   report a bash version. Anything else is passed over without being started. This narrows my round 1 answer 2.
+   must now be a `bash.exe` with Git for Windows' `cmd/git.exe` in place, and every candidate must report a
+   bash version when started. This narrows my round 1 answer 2.
 2. **Medium — a test demanded the `bin/bash.exe` wrapper. Agreed; fixed:** it uses the wrapper only if present.
 3. **Low — temporary paths inside quoted shell text. Agreed; fixed:** they travel as environment variables.
 4. **Low — "mostly queue" named a mechanism. Agreed; reworded.**
 
 Three more mutants are caught: `BASH_ENV` removed only after the search for bash, `usr/bin` not put first on
-PATH, and any `GIT_BASH` accepted. The single-start test is skipped on Windows, so only CI runs it.
+PATH, and any `GIT_BASH` accepted. The single-start test is skipped on Windows; CI runs it, as a
+Linux or macOS machine would.
+
+### Round 3 — head `91ff377`, 2026-12-26: changes requested (no High, no Blocker)
+
+<details><summary>GPT's findings, verbatim</summary>
+
+**Changes requested** on `91ff377cedc201e192a38b015225100adf6d93b1`.
+
+1. **Medium — `tests/helpers/bash.mjs:32–37`.** Override validation still accepts `<Git>/other/bash.exe` whenever `<Git>/cmd/git.exe` and `<Git>/usr/bin/bash.exe` exist. An unrelated Bash in that directory passes the version probe. Restrict overrides to the two recognized executable locations.
+
+2. **Medium — `tests/helpers/bash.mjs:32–37`.** The override check uses path equality to identify the override, so it also rejects an independently discovered candidate with the same path. Setting `GIT_BASH` to the byte-identical `sh.exe` suppresses the valid twin fallback and restores the expensive startup path. Validate the override separately from automatic discovery.
+
+3. **Low — `reviews/TUN-170-slow-lock-tests-on-windows.md:33, 129–137`.** The plan still says “the holds queue.” The claim that every rejected program is passed over without being started also exceeds what the probe guarantees. And the single-start test runs on local Linux and macOS installations as well as CI. Correct all three statements.
+
+**Missing tests**
+
+1. Supply `<Git>/other/bash.exe` alongside the genuine executables and `cmd/git.exe`. Verify that discovery never probes it.
+2. Set `GIT_BASH` to the matching twin and verify that automatic discovery still selects it after rejecting the override.
+3. Exercise the actual version probe with a program named `bash` that exits successfully and prints unrelated nonempty output. The existing `true.exe` fixture is rejected before probing, so reverting the version check escapes it.
+4. Exercise the integration test’s candidate selection with a working twin, direct Bash and no wrapper. The new fixture at `tests/bash-helper.test.mjs:69–70` tests discovery alone. Removing the filter at line 116 still escapes that fixture.
+5. Run the sentinel fixture under a temporary directory containing an apostrophe, so restoring the old shell interpolation fails deterministically.
+
+The round 2 wrapper and quoting fixes are present. The competing-PATH, startup-marker and single-probe tests address their respective regressions by inspection. I found no new Linux runtime regression or reduction in CI race coverage.
+
+Read-only review throughout. I ran no tests, timing loops or lock commands.
+
+</details>
+
+**My answers — all three agreed, all five tests added:**
+
+1. **Medium — a `bash.exe` elsewhere inside a Git was accepted. Agreed; fixed** at the root rather than with
+   another condition: `GIT_BASH` counts only if it is exactly a Git's `bin/bash.exe` or `usr/bin/bash.exe`.
+2. **Medium — the check on `GIT_BASH` also rejected a file the search had found itself. Agreed; fixed:** the
+   override is checked on its own, before the search, which never looks at it.
+3. **Low — three statements beyond the facts. Agreed; corrected** in the plan and in my round 2 answers.
+
+Five more mutants are caught, one for each test.

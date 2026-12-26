@@ -7,14 +7,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bash, chooseWindowsBash, execBash, runBash, shebang, twinOf, usesTwin } from "./helpers/bash.mjs";
+import { bash, chooseWindowsBash, execBash, probe, runBash, shebang, twinOf, usesTwin } from "./helpers/bash.mjs";
 
 const skip = bash ? false : "no bash found";
 // The version, the mode, and BASH_ENV, which bash reads for a script and sh does not.
 const report = 'shopt -oq posix && m=posix || m=bash; echo "$BASH_VERSION|$m|${FROM_BASH_ENV:-unread}"';
 
-function scratch(t) {
-  const dir = mkdtempSync(join(tmpdir(), "bash-helper-"));
+function scratch(t, prefix = "bash-helper-") {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   return dir;
 }
@@ -81,6 +81,13 @@ test("bash helper: on Windows the choice falls back in order, and never to a bas
   mkdirSync(join(root, "cmd"));
   writeFileSync(join(root, "cmd", "git.exe"), "git");
   is(choose(direct), direct, "/usr/bin/bash", "GIT_BASH before the twin");
+  is(choose(wrapper), wrapper, "/usr/bin/bash", "or its wrapper");
+  is(choose(twin), twin, "/usr/bin/sh", "a GIT_BASH naming the twin is no override, and the search still finds the twin");
+  const other = join(root, "other", "bash.exe");
+  mkdirSync(dirname(other));
+  writeFileSync(other, "other");
+  is(choose(other), twin, "/usr/bin/sh", "a bash.exe elsewhere in the same Git");
+  assert.deepEqual(tried, [twin]);
   writeFileSync(join(usrBin, "true.exe"), "true");
   writeFileSync(twin, "another sh");
   for (const other of [twin, join(usrBin, "true.exe")]) {
@@ -96,6 +103,20 @@ test("bash helper: on Windows the choice falls back in order, and never to a bas
   is(choose(undefined, [twin, wrapper, direct]), null, null, "none that starts");
 });
 
+test("bash helper: a program that runs but is not bash is not taken for one", { skip }, t => {
+  let other = "echo.exe";                               // Git's, first on PATH: prints its arguments and exits 0
+  if (process.platform !== "win32") {
+    other = join(scratch(t), "bash");
+    writeFileSync(other, "#!/bin/sh\necho unrelated output\n");
+    chmodSync(other, 0o755);
+  }
+  const r = spawnSync(other, ["-c", "x"], { encoding: "utf8", argv0: "bash" });
+  assert.equal(r.status, 0, "it runs: " + (r.error || r.stderr));
+  assert.notEqual(r.stdout.trim(), "", "and prints");
+  assert.equal(probe(other), null);
+  assert.ok(probe(bash), "bash is");
+});
+
 // The helper reads its environment as it loads, so each case loads it in a fresh Node.
 function load(env, code) {
   const r = spawnSync(process.execPath, ["--input-type=module", "-e",
@@ -105,6 +126,19 @@ function load(env, code) {
   return JSON.parse(r.stdout);
 }
 
+// A Git's bash.exe files that are there: not every Git has the bin/bash.exe wrapper.
+const bashesOf = usrBin => [join(usrBin, "bash.exe"), join(usrBin, "..", "..", "bin", "bash.exe")].filter(p => existsSync(p));
+
+test("bash helper: the GIT_BASH test asks only for the bash.exe files a Git has", t => {
+  const root = scratch(t), usrBin = join(root, "usr", "bin");
+  mkdirSync(usrBin, { recursive: true });
+  for (const name of ["bash.exe", "sh.exe"]) writeFileSync(join(usrBin, name), "bash");
+  assert.deepEqual(bashesOf(usrBin), [join(usrBin, "bash.exe")], "no wrapper");
+  mkdirSync(join(root, "bin"));
+  writeFileSync(join(root, "bin", "bash.exe"), "wrapper");
+  assert.deepEqual(bashesOf(usrBin), [join(usrBin, "bash.exe"), join(root, "bin", "bash.exe")]);
+});
+
 test("bash helper: GIT_BASH picks the bash to run, also under a script, whatever bash comes first on PATH", {
   skip: skip || (!usesTwin && "only where Git for Windows' sh.exe is in use"),
 }, t => {
@@ -112,8 +146,7 @@ test("bash helper: GIT_BASH picks the bash to run, also under a script, whatever
   writeFileSync(join(dir, "bash"), `#!/usr/bin/sh\necho a competing bash ran\n`);
   writeFileSync(join(dir, "fake"), "#!/usr/bin/env bash\necho \"$BASH_VERSION\"\n");
   const version = runBash(["-c", 'echo "$BASH_VERSION"'], { encoding: "utf8" }).stdout.trim();
-  const wrapper = join(usrBin, "..", "..", "bin", "bash.exe");   // not every Git has one
-  for (const own of [join(usrBin, "bash.exe"), wrapper].filter(p => existsSync(p))) {
+  for (const own of bashesOf(usrBin)) {
     const got = load({ GIT_BASH: own, PATH: dir + delimiter + process.env.PATH }, `
       const id = 'x=$(readlink /proc/$$/exe); echo $x', run = c => m.runBash(["-c", c], { cwd: ${JSON.stringify(dir)}, encoding: "utf8" }).stdout.trim();
       console.log(JSON.stringify([m.bash, m.usesTwin, m.shebang, run(id), run(m.execBash + " -c '" + id + "'"),
@@ -142,7 +175,7 @@ test("bash helper: off Windows, finding bash starts it once", {
 });
 
 test("workflow tests: an inherited BASH_ENV that puts other tools first on PATH reaches neither ao nor codex", { skip }, t => {
-  const dir = scratch(t), bin = join(dir, "bin"), hit = join(dir, "hit"), slash = p => p.replaceAll("\\", "/");
+  const dir = scratch(t, "bash helper's "), bin = join(dir, "bin"), hit = join(dir, "hit"), slash = p => p.replaceAll("\\", "/");
   mkdirSync(bin);
   for (const name of ["ao", "codex"]) {
     writeFileSync(join(bin, name), `${shebang}\necho "${name} $*" >> "$TRAP_HIT"\n`);
