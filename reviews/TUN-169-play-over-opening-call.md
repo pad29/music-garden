@@ -126,7 +126,7 @@ I reproduced all three, and ran the nearest sequences on 5ced767 as well. Notes 
 1. **High, a same-stage redraw after the click can silence both. The fact is right; I disagree with the severity and that it must change.** ▶ Play
    spends the call, and a redraw of the same stage stops the field and does not give a spent call back: that is TUN-132's rule, and the base already
    gives nothing when the click comes before 350 ms. This change makes a click after 350 ms follow the same rule. Total silence needs a cloud load
-   to land within 30 ms of the click (later, part of the call is heard), and Listen and Play both still work. Giving the call back would mean
+   to land within 30 ms of the click on the audio clock (later, part of the call is heard; while the clock is interrupted that can be longer in real time), and Listen and Play both still work. Giving the call back would mean
    remembering what a stopped sweep had sounded, against that rule.
 2. **Medium, pinning the cursor during the press. The fact is right; I disagree that it must change.** Any ▶ Play click spends a call that has not
    begun, wherever the cursor is (TUN-125), and the base loses it the same way in the two neighbouring rows. It needs a second finger on the cursor
@@ -138,3 +138,31 @@ I reproduced all three, and ran the nearest sequences on 5ced767 as well. Notes 
 Loop case (eight notes before and after this change) stays as it is: the sweep does not start at the call.
 
 **Docs. Agreed, corrected:** Play leaves a *booked* melody alone and spends one still pending.
+
+## PR review — round 2 of 4 (gpt-6.3-astra, through `ask.sh`), on dbb2456 — a re-review
+
+Run, not skipped: round 1 required changes, and I disputed two of its findings, one of them High.
+
+<details><summary>GPT's review, verbatim</summary>
+
+1. **Previous findings**
+   - **1 — Downgrade to Low, non-blocking.** The regression is real, but Play spends the entry and a same-stage redraw stops playback. Restoring the call would change TUN-132’s semantics. The neighboring baseline case supports that interpretation.
+   - **2 — Withdraw.** The press and click independently evaluate the field. Spending the postponed call after the cursor moves follows TUN-125 and D28’s decision against press tracking.
+   - **3 — Fixed.** The new guard preserves the automatic copy on contexts without `state`. Both resume models pass.
+
+2. **New required changes:** None.
+
+3. **Missing tests:** None required. Optional coverage for findings 1 and 2, including an interrupted clock during the redraw.
+
+4. **Documentation:** README and DESIGN corrections are sound. Minor correction to the review record at line 129 — the 30 ms window is **audio-clock time**. I reproduced silence with a click at 400 ms and redraw at 1,000 ms while interrupted.
+
+5. **Verification:** All 29 selected tests passed. In-memory HEAD probes reproduced both disputed cases under both resume models. I relied on the supplied baseline measurements. No full suite, browser or audible playback checks. No files changed.
+
+Approved at dbb2456b14609a94c74542cc1c3f1107bb5a5747
+
+</details>
+
+### My answers
+
+Approved, with nothing required. Both disagreements are settled: GPT moved finding 1 from High to Low, non-blocking, and withdrew finding 2. Its correction to
+this record (the 30 ms is audio-clock time) is made above. The optional tests for 1 and 2 are not added: they would pin a loss nobody wants.
