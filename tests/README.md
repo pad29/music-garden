@@ -391,6 +391,11 @@ contour. Use it instead of poking `g.grid` directly.
 
 ## Gotchas that will bite you
 
+- **The harness turns V8's Maglev compiler off** (TUN-160). In Node 24 it can compile a stale value of a
+  top-level `let` into a function, and about 1 run in 200 of `backend-validate.test.mjs` died in `lastCol` on
+  Linux with every game variable right. A test that runs the whole game without `harness.mjs` would need the same
+  `v8.setFlagsFromString("--no-maglev")`; `load-gate-url-review.test.mjs` runs only `js/load-gate.js`, so it doesn't. `game-scripts.test.mjs` pins it; `reviews/TUN-160-maglev-stale-let.md`
+  has the evidence, and when it can go.
 - **Use `node:assert`, not `node:assert/strict`, for deep comparisons.** Arrays and objects
   created inside the vm carry the vm realm's prototypes, so `deepStrictEqual` fails on values
   that are structurally identical. `assert.deepEqual` ignores prototypes and is correct here.
