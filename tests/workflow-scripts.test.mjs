@@ -10,32 +10,14 @@ import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, stat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bash, runBash, startBash, execBash, shebang } from "./helpers/bash.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const lockScript = join(root, ".claude/gpt/gpt-lock.sh");
 
-// On Windows, Git's own bash: found from `git --exec-path` (<git>/mingw64/libexec/git-core), so
-// wherever Git is installed — never the WSL `bash.exe` that PATH may offer first.
-function gitBashes() {
-  const r = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
-  const gitRoot = r.status === 0 ? join(r.stdout.trim(), "..", "..", "..") : null;
-  return [process.env.GIT_BASH, gitRoot && join(gitRoot, "bin", "bash.exe"), gitRoot && join(gitRoot, "usr", "bin", "bash.exe"),
-    "C:/Program Files/Git/bin/bash.exe"];
-}
-
-function findBash() {
-  const candidates = process.platform === "win32" ? gitBashes() : ["bash"];
-  for (const c of candidates.filter(Boolean)) {
-    if (process.platform === "win32" && !existsSync(c)) continue;
-    const r = spawnSync(c, ["-c", "echo ok"], { encoding: "utf8" });
-    if (r.status === 0 && r.stdout.trim() === "ok") return c;
-  }
-  return null;
-}
-const bash = findBash();
 // A Windows path as this bash sees it (C:/x as /c/x), for PATH entries.
 const posix = p => process.platform === "win32" && bash
-  ? spawnSync(bash, ["-c", 'cygpath -u "$1"', "_", p], { encoding: "utf8" }).stdout.trim() : p;
+  ? runBash(["-c", 'cygpath -u "$1"', "_", p], { encoding: "utf8" }).stdout.trim() : p;
 const skip = bash ? false : "no bash found";
 
 // A sandbox: a bin dir with fake `ao`, `gh` and `sleep` first on PATH, and a state dir they read.
@@ -46,7 +28,7 @@ function sandbox() {
   // ao session ls → $state/sessions.json (exit 1 if $state/ao-fails exists); ao session rename → log;
   // ao review ls --json (the poller's) → $state/review<N>.json, N counting calls (the last one
   // repeats); *.fail → exit 1.
-  writeFileSync(join(bin, "ao"), `#!/usr/bin/env bash
+  writeFileSync(join(bin, "ao"), `${shebang}
 s="$FAKE_STATE"
 case "$1 $2" in
   "session ls") [ -e "$s/ao-fails" ] && { echo "ao: daemon down" >&2; exit 1; }; cat "$s/sessions.json" ;;
@@ -61,9 +43,9 @@ case "$1 $2" in
   *) echo "fake ao: unexpected $*" >&2; exit 2 ;;
 esac
 `, { mode: 0o755 });
-  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\necho "\${FAKE_HEAD:-abc123}"\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), `${shebang}\necho "\${FAKE_HEAD:-abc123}"\n`, { mode: 0o755 });
   // sleep → counted in $state/sleeps; runs $state/sleep-hook.sh once if there is one
-  writeFileSync(join(bin, "sleep"), `#!/usr/bin/env bash
+  writeFileSync(join(bin, "sleep"), `${shebang}
 echo "$*" >> "$FAKE_STATE/sleeps"
 if [ -s "$FAKE_STATE/sleep-hook.sh" ]; then h=$(<"$FAKE_STATE/sleep-hook.sh"); : > "$FAKE_STATE/sleep-hook.sh"; eval "$h"; fi
 exit 0
@@ -78,7 +60,7 @@ exit 0
   };
   const sessions = ids => writeFileSync(join(state, "sessions.json"),
     JSON.stringify({ data: ids.map(id => ({ id, displayName: `name of ${id}`, status: "working" })), meta: {} }));
-  const which = spawnSync(bash, ["-c", PRELUDE + "command -v sleep ao gh"], { env, encoding: "utf8" }).stdout;
+  const which = runBash(["-c", PRELUDE + "command -v sleep ao gh"], { env, encoding: "utf8" }).stdout;
   // all three found, each the fake (on POSIX, a fake without its x bit would be passed over or missing)
   const found = which.split("\n").filter(Boolean);
   assert.ok(found.length === 3 && found.every(l => l.startsWith(env.FAKE_BIN + "/")), "fakes first on PATH: " + which);
@@ -88,17 +70,17 @@ exit 0
 // bash -c, with the fake bin put first on PATH inside bash itself (Git's bin/bash.exe wrapper puts
 // /usr/bin first, so a PATH set from outside loses to the real sleep), then the script or snippet.
 const PRELUDE = 'PATH="$FAKE_BIN:$PATH"; ';
-const runScript = (script, ...args) => ["-c", PRELUDE + 'exec "$BASH" "$@"', "_", script, ...args];
+const runScript = (script, ...args) => ["-c", PRELUDE + execBash + ' "$@"', "_", script, ...args];
 
 function lock(sb, session, cmd, ...args) {
-  const r = spawnSync(bash, runScript(lockScript, cmd, ...args), { env: { ...sb.env, AO_SESSION_ID: session }, encoding: "utf8" });
+  const r = runBash(runScript(lockScript, cmd, ...args), { env: { ...sb.env, AO_SESSION_ID: session }, encoding: "utf8" });
   return { code: r.status, out: (r.stdout + r.stderr).trim() };
 }
 
 // `pre` runs in bash before the script (a umask, a file-size limit).
 function lockAsync(sb, session, cmd, pre = "") {
   return new Promise(resolve => {
-    const p = spawn(bash, ["-c", PRELUDE + pre + 'exec "$BASH" "$@"', "_", lockScript, cmd], { env: { ...sb.env, AO_SESSION_ID: session } });
+    const p = startBash(["-c", PRELUDE + pre + execBash + ' "$@"', "_", lockScript, cmd], { env: { ...sb.env, AO_SESSION_ID: session } });
     let out = "";
     p.stdout.on("data", d => out += d); p.stderr.on("data", d => out += d);
     p.on("close", code => resolve({ session, code, out: out.trim() }));
@@ -151,7 +133,7 @@ test("gpt-lock: of many sessions acquiring at the same instant, exactly one gets
 // that every time: it runs the real mkdir and exits 0 whenever the directory then exists. main's
 // script gave the late session the lock too; no coreutils command decides now.
 function eexistIgnoringMkdir(sb) {
-  writeFileSync(join(sb.dir, "bin", "mkdir"), `#!/usr/bin/env bash
+  writeFileSync(join(sb.dir, "bin", "mkdir"), `${shebang}
 PATH="\${PATH#"$FAKE_BIN:"}" mkdir "$@" 2>/dev/null || [ -d "\${!#}" ]
 `, { mode: 0o755 });
 }
@@ -217,7 +199,7 @@ const clearCommand = out => (out.match(/^ {2}(GPT_LOCK_DIR='.*' AO_SESSION_ID=[a
 const pathLine = out => (out.match(/^ {2}path: '(.*)'$/m) || [])[1];
 const noRemoval = /\brm -|\brmdir\b|\bdel\b/;
 // Run a printed hand-clear line as the owner would, with the fakes first on PATH.
-const runClear = (sb, cmd) => spawnSync(bash, ["-c", PRELUDE + cmd], { env: sb.env, encoding: "utf8" });
+const runClear = (sb, cmd) => runBash(["-c", PRELUDE + cmd], { env: sb.env, encoding: "utf8" });
 
 // PR finding 1.4 (round 1, Medium), design-round finding 7: the holder shown and the holder named in the
 // clear line come from one read; a stale new-format claim, end to end.
@@ -293,7 +275,7 @@ const faults = ${JSON.stringify(list)};
 const fdName = new Map(), open = fs.openSync;
 fs.openSync = function (p, ...r) { const fd = open.call(fs, p, ...r); fdName.set(fd, path.basename(String(p))); return fd; };
 const sh = s => { const env = { ...process.env }; delete env.NODE_OPTIONS;
-  cp.execFileSync(process.env.FAULT_BASH, ["-c", s], { env, stdio: "ignore" }); };
+  cp.execFileSync(process.env.FAULT_BASH, ["-c", s], { env, argv0: "bash", stdio: "ignore" }); };
 for (const f of faults) {
   const real = fs[f.fn];
   fs[f.fn] = function (...a) {
@@ -319,7 +301,7 @@ for (const f of faults) {
 }
 const noFaults = sb => { delete sb.env.NODE_OPTIONS; };
 const faultsReached = sb => existsSync(join(sb.state, "faults.log")) ? readFileSync(join(sb.state, "faults.log"), "utf8").trim().split("\n") : [];
-const as = (id, cmd) => `PATH="$FAKE_BIN:$PATH" AO_SESSION_ID=${id} "$BASH" "$LOCK_SCRIPT" ${cmd} >> "$FAKE_STATE/${id}.out" 2>&1; `;
+const as = (id, cmd) => `(export PATH="$FAKE_BIN:$PATH" AO_SESSION_ID=${id}; ${execBash} "$LOCK_SCRIPT" ${cmd}) >> "$FAKE_STATE/${id}.out" 2>&1; `;
 const outOf = (sb, id) => readFileSync(join(sb.state, `${id}.out`), "utf8").trim();
 
 // PR finding 1.1 (round 1, Blocker): release never writes a claim, so it cannot touch a successor's —
@@ -518,7 +500,7 @@ test("gpt-lock: a lock the old directory-based script made reads as held, and on
     assert.deepStrictEqual(leftovers(sb), [], "its private copy is deleted");
     assert.strictEqual(lock(sb, "music-garden-6", "acquire").out, "acquired");
     // and the old script's mkdir, on the new lock file, fails (GNU: EEXIST; uutils: the path exists)
-    const old = spawnSync(bash, ["-c", 'mkdir "$1"', "_", posix(lockFile(sb))], { encoding: "utf8" });
+    const old = runBash(["-c", 'mkdir "$1"', "_", posix(lockFile(sb))], { encoding: "utf8" });
     assert.notStrictEqual(old.status, 0, "mkdir on the lock file fails");
     // a legacy directory still waiting for its owner file reads as being written, never free
     rmSync(lockFile(sb)); legacyLock(sb, null);
@@ -647,12 +629,12 @@ test("gpt-lock: a hand-clear line names its own lock — run from elsewhere, wit
     const first = join(sb.dir, "lock1"), second = join(sb.dir, "lock2");
     for (const p of [first, second]) writeFileSync(p, "music-garden-3 2026-11-11T00:00:00Z\n");
     // status with a relative GPT_LOCK_DIR, from the sandbox directory
-    const st = spawnSync(bash, runScript(lockScript, "status"), { cwd: sb.dir,
+    const st = runBash(runScript(lockScript, "status"), { cwd: sb.dir,
       env: { ...sb.env, GPT_LOCK_DIR: "lock1", AO_SESSION_ID: "music-garden-6" }, encoding: "utf8" });
     const cmd = clearCommand(st.stdout);
     assert.ok(cmd, st.stdout + st.stderr);
     // pasted in another directory, in a shell whose GPT_LOCK_DIR is the other lock
-    const r = spawnSync(bash, ["-c", PRELUDE + cmd], { cwd: sb.state, env: { ...sb.env, GPT_LOCK_DIR: second }, encoding: "utf8" });
+    const r = runBash(["-c", PRELUDE + cmd], { cwd: sb.state, env: { ...sb.env, GPT_LOCK_DIR: second }, encoding: "utf8" });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert.strictEqual(r.stdout.trim(), "released");
     assert.ok(!existsSync(first), "the lock it was printed for is cleared");
@@ -670,7 +652,7 @@ test("gpt-lock: a hand-clear line printed by a script run by its bare name works
     mkdirSync(odd);
     copyFileSync(lockScript, join(odd, "gpt-lock.sh"));
     deadLock(sb, "music-garden-3");
-    const st = spawnSync(bash, ["-c", PRELUDE + 'CDPATH=/ bash gpt-lock.sh status'], { cwd: odd,
+    const st = runBash(["-c", PRELUDE + 'CDPATH=/ bash gpt-lock.sh status'], { cwd: odd,
       env: { ...sb.env, AO_SESSION_ID: "music-garden-6" }, encoding: "utf8" });
     const cmd = clearCommand(st.stdout);
     assert.ok(cmd, st.stdout + st.stderr);
@@ -775,7 +757,7 @@ test("gpt-lock: a cygpath that fails or prints nothing at its second or third ca
   try {
     sb.sessions(["music-garden-6"]);
     stubFs(sb);
-    writeFileSync(join(sb.dir, "bin", "cygpath"), `#!/usr/bin/env bash
+    writeFileSync(join(sb.dir, "bin", "cygpath"), `${shebang}
 n=$(( $(cat "$FAKE_STATE/cygpath.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_STATE/cygpath.n"
 [ "$n" = "$FAIL_AT" ] && eval "$FAIL_HOW"
 real=$(PATH="\${PATH#"$FAKE_BIN:"}" command -v cygpath) && exec "$real" "$@"
@@ -785,7 +767,7 @@ for a in "$@"; do last=$a; done; printf '%s\n' "$last"
       for (const how of ["exit 1", "exit 0"])
         for (const cmd of ["status", "acquire"]) {
           rmSync(join(sb.state, "cygpath.n"), { force: true });
-          const r = spawnSync(bash, runScript(lockScript, cmd), { cwd: sb.state,
+          const r = runBash(runScript(lockScript, cmd), { cwd: sb.state,
             env: { ...sb.env, AO_SESSION_ID: "music-garden-6", FAIL_AT: at, FAIL_HOW: how }, encoding: "utf8" });
           const out = (r.stdout + r.stderr).trim();
           assert.strictEqual(r.status, 1, at + " " + how + " " + cmd + ": " + out);
@@ -806,9 +788,9 @@ test("gpt-lock: a cygpath that fails or prints nothing stops every command, and 
     sb.sessions(["music-garden-6"]);
     mkdirSync(here);
     for (const body of ["exit 1", "exit 0"]) {                       // fails; succeeds with no output
-      writeFileSync(join(sb.dir, "bin", "cygpath"), "#!/usr/bin/env bash\n" + body + "\n", { mode: 0o755 });
+      writeFileSync(join(sb.dir, "bin", "cygpath"), shebang + "\n" + body + "\n", { mode: 0o755 });
       for (const cmd of ["status", "acquire", "release"]) {
-        const r = spawnSync(bash, runScript(lockScript, cmd), { cwd: here,
+        const r = runBash(runScript(lockScript, cmd), { cwd: here,
           env: { ...sb.env, AO_SESSION_ID: "music-garden-6" }, encoding: "utf8" });
         const out = (r.stdout + r.stderr).trim();
         assert.strictEqual(r.status, 1, body + " " + cmd + ": " + out);
@@ -929,7 +911,7 @@ function poll(responses, script = poller) {
       if (r.fail) writeFileSync(join(sb.state, `review${n}.fail`), r.fail);
       else writeFileSync(join(sb.state, `review${n}.json`), r);
     });
-    const res = spawnSync(bash, ["-c", PRELUDE + script], { env: { ...sb.env, AO_SESSION_ID: "music-garden-6" }, encoding: "utf8" });
+    const res = runBash(["-c", PRELUDE + script], { env: { ...sb.env, AO_SESSION_ID: "music-garden-6" }, encoding: "utf8" });
     const calls = Number(readFileSync(join(sb.state, "n"), "utf8"));
     return { code: res.status, out: res.stdout.trim(), calls };
   } finally { sb.cleanup(); }
@@ -1000,7 +982,7 @@ const FAKE_SUITE = `fake_suite() {
 
 function runRecipe(sb, session, fail) {
   return new Promise(resolve => {
-    const p = spawn(bash, ["-c", PRELUDE + FAKE_SUITE + recipe],
+    const p = startBash(["-c", PRELUDE + FAKE_SUITE + recipe],
       { env: { ...sb.env, AO_SESSION_ID: session, ...(fail ? { FAKE_FAIL: "1" } : {}) } });
     let out = "";
     p.stdout.on("data", d => out += d); p.stderr.on("data", d => out += d);
@@ -1049,7 +1031,7 @@ const started = { type: "thread.started", thread_id: "t-new" };
 function ask({ mode = "fresh", fresh = {}, resume, threadId, model = "gpt-6.3-astra" } = {}) {
   const sb = sandbox();
   try {
-    writeFileSync(join(sb.dir, "bin", "codex"), `#!/usr/bin/env bash
+    writeFileSync(join(sb.dir, "bin", "codex"), `${shebang}
 s="$FAKE_STATE"; echo "$*" >> "$s/codex.calls"
 kind=fresh; [ "$2" = "resume" ] && kind=resume
 out=""; prev=""; for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
@@ -1058,7 +1040,7 @@ cat > /dev/null
 [ -e "$s/$kind.answer" ] && cat "$s/$kind.answer" > "$out"
 exit "$(cat "$s/$kind.exit" 2>/dev/null || echo 0)"
 `, { mode: 0o755 });
-    const which = spawnSync(bash, ["-c", PRELUDE + "command -v codex"], { env: sb.env, encoding: "utf8" }).stdout.trim();
+    const which = runBash(["-c", PRELUDE + "command -v codex"], { env: sb.env, encoding: "utf8" }).stdout.trim();
     assert.strictEqual(which, sb.env.FAKE_BIN + "/codex", "the stub codex is first on PATH");
     for (const [kind, r] of Object.entries({ fresh, resume })) {
       if (!r) continue;
@@ -1071,7 +1053,7 @@ exit "$(cat "$s/$kind.exit" 2>/dev/null || echo 0)"
     copyFileSync(askScript, join(gpt, "ask.sh"));
     writeFileSync(join(gpt, "prompt.txt"), "the prompt\n");
     if (threadId) writeFileSync(join(gpt, ".thread-id"), threadId);
-    const res = spawnSync(bash, runScript(join(gpt, "ask.sh"), mode, "read-only", model, posix(join(gpt, "prompt.txt"))),
+    const res = runBash(runScript(join(gpt, "ask.sh"), mode, "read-only", model, posix(join(gpt, "prompt.txt"))),
       { env: sb.env, encoding: "utf8" });
     const callsFile = join(sb.state, "codex.calls"), idFile = join(gpt, ".thread-id");
     return {
@@ -1264,9 +1246,9 @@ test("ask.sh: with no codex on PATH it exits 127 and says so", { skip }, () => {
     copyFileSync(askScript, join(gpt, "ask.sh"));
     writeFileSync(join(gpt, "prompt.txt"), "the prompt\n");
     const bare = "PATH=/usr/bin:/bin; ";
-    const which = spawnSync(bash, ["-c", bare + "command -v codex || echo none"], { env: sb.env, encoding: "utf8" }).stdout.trim();
+    const which = runBash(["-c", bare + "command -v codex || echo none"], { env: sb.env, encoding: "utf8" }).stdout.trim();
     assert.strictEqual(which, "none", "no codex on the bare PATH");
-    const r = spawnSync(bash, ["-c", bare + 'exec "$BASH" "$@"', "_", join(gpt, "ask.sh"), "fresh", "read-only", "gpt-6.3-astra",
+    const r = runBash(["-c", bare + execBash + ' "$@"', "_", join(gpt, "ask.sh"), "fresh", "read-only", "gpt-6.3-astra",
       posix(join(gpt, "prompt.txt"))], { env: sb.env, encoding: "utf8" });
     assert.strictEqual(r.status, 127, r.stderr);
     assert.strictEqual(r.stdout, "");
@@ -1298,7 +1280,7 @@ const cfComment = (sha, hash, branch) => `## Deploying music-garden with Cloudfl
 function findPreview({ checks = ["pass"], comments = [cfComment(HEAD, "9867f21c", "ao-x-root")], headFails = false, fork = "false", script = previewFinder }) {
   const sb = sandbox();
   try {
-    writeFileSync(join(sb.dir, "bin", "gh"), `#!/usr/bin/env bash
+    writeFileSync(join(sb.dir, "bin", "gh"), `${shebang}
 s="$FAKE_STATE"
 pick() { n=$(( $(cat "$s/$1.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$s/$1.n"
   while [ $n -gt 1 ] && [ ! -e "$s/$1$n" ]; do n=$((n-1)); done
@@ -1315,7 +1297,7 @@ esac
     comments.forEach((c, i) => writeFileSync(join(sb.state, `comments${i + 1}`), c ? c + "\n" : ""));
     writeFileSync(join(sb.state, "fork"), fork);
     if (headFails) writeFileSync(join(sb.state, "head.fail"), "");
-    const res = spawnSync(bash, ["-c", PRELUDE + script], { env: sb.env, encoding: "utf8" });
+    const res = runBash(["-c", PRELUDE + script], { env: sb.env, encoding: "utf8" });
     const calls = k => existsSync(join(sb.state, `${k}.n`)) ? Number(readFileSync(join(sb.state, `${k}.n`), "utf8")) : 0;
     return { code: res.status, out: res.stdout.trim(), checks: calls("checks"), comments: calls("comments") };
   } finally { sb.cleanup(); }
@@ -1424,7 +1406,7 @@ function runCheck(sb, page, curlExit = 0, perHost = {}) {
     if (o.page !== undefined) writeFileSync(join(sb.state, "page." + host), o.page);
     if (o.exit !== undefined) writeFileSync(join(sb.state, "exit." + host), String(o.exit));
   }
-  const r = spawnSync(bash, ["-c", PRELUDE + FAKE_CURL + injectionCheck],
+  const r = runBash(["-c", PRELUDE + FAKE_CURL + injectionCheck],
     { env: { ...sb.env, FAKE_CURL_EXIT: String(curlExit) }, encoding: "utf8" });
   const log = existsSync(join(sb.state, "curl-args")) ? readFileSync(join(sb.state, "curl-args"), "utf8") : "";
   // one array of arguments per curl call
@@ -1562,7 +1544,7 @@ function runCacheCheck(sb, over = {}, curlExit = 0) {
     writeFileSync(join(sb.state, "h." + urlKey(u)), o.raw ?? headResponse(o.cc || [want]));
     if (o.exit !== undefined) writeFileSync(join(sb.state, "x." + urlKey(u)), String(o.exit));
   }
-  const r = spawnSync(bash, ["-c", PRELUDE + FAKE_CURL_HEAD + cacheCheck],
+  const r = runBash(["-c", PRELUDE + FAKE_CURL_HEAD + cacheCheck],
     { env: { ...sb.env, FAKE_CURL_EXIT: String(curlExit) }, encoding: "utf8" });
   const log = existsSync(join(sb.state, "curl-args")) ? readFileSync(join(sb.state, "curl-args"), "utf8") : "";
   const calls = log.split("--end-of-call--\n").filter(Boolean).map(c => c.replace(/\n$/, "").split("\n"));
