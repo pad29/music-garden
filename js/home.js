@@ -217,7 +217,7 @@ function mapTipHTML(id){
   const reached=Math.min((pp.maxLevel||0)+1,total);
   return `<b>${pk.name}</b><br>${reached}/${total} levels — click to ${pp.level?"resume":"play"}`;
 }
-function renderPkgs(){ pkglist.innerHTML="";
+function renderPkgs(){ pkglist.innerHTML=""; if(maptip) maptip.style.display="none";   // the tip speaks for the map that goes, and only that map hides it
   let powers=0; Object.keys(PACKAGES).forEach(id=>{ if(PACKAGES[id].hidden) return; powers+=Math.min(pkgProg(id).done||0, PACKAGES[id].levels.length); });
   const head=document.createElement("div"); head.className="maphead";
   head.textContent = powers ? `🌟 ${powers} power${powers>1?"s":""} earned on your journey` : "Your journey begins here 🌱";

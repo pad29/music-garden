@@ -148,6 +148,11 @@ account, an offline lookup whose account then changes, and a loss only the final
 `FakeIdToken` and `signedInSession` in `harness.mjs`); one test reads it through the vendored library itself, in
 storage of its own — the key, the decoding, an expired token, an offline refresh and a refused one that clears it.
 
+**What a cloud load leaves behind (TUN-158).** `cloud-load-leftovers.test.mjs` boots a stored session on a fake
+clock with its `GET /progress` held, claims a reward or opens the map through the real buttons, then answers. It
+reads the field, the notes handed to `voice()`, the toasts, and which buttons are still on the map; each case
+that expects nothing has a control in which the same reward does arrive.
+
 **Garden names and the garden card (TUN-93).** `garden-words.test.mjs` enumerates every one of the 323,189
 garden names (in the game's and the backend's copies of the rule, which must hold identical lists), checks
 every list word and every adjective–noun join against a blocklist, and every one of the 65,536 ordered pairs
@@ -386,6 +391,11 @@ contour. Use it instead of poking `g.grid` directly.
 
 ## Gotchas that will bite you
 
+- **The harness turns V8's Maglev compiler off** (TUN-160). In Node 24 it can compile a stale value of a
+  top-level `let` into a function, and about 1 run in 200 of `backend-validate.test.mjs` died in `lastCol` on
+  Linux with every game variable right. A test that runs the whole game without `harness.mjs` would need the same
+  `v8.setFlagsFromString("--no-maglev")`; `load-gate-url-review.test.mjs` runs only `js/load-gate.js`, so it doesn't. `game-scripts.test.mjs` pins it; `reviews/TUN-160-maglev-stale-let.md`
+  has the evidence, and when it can go.
 - **Use `node:assert`, not `node:assert/strict`, for deep comparisons.** Arrays and objects
   created inside the vm carry the vm realm's prototypes, so `deepStrictEqual` fails on values
   that are structurally identical. `assert.deepEqual` ignores prototypes and is correct here.
