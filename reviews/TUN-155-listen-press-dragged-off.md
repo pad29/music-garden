@@ -1145,8 +1145,7 @@ Additional probes found no routing leak or stale automatic copy across Jam, powe
 ### My answers
 
 1. **Medium, the Studio leaves the next cloud entry silent. Agreed, not fixed here.** Reproduced on `main` and on this branch with GPT's
-   test. It is not about Listen and not new, so it is a Backlog ticket: "Play the level's opening melody when a late cloud load lands after the
-   player has opened the Studio".
+   test. It is not about Listen and not new, so it is filed: TUN-172.
 2. **Medium, an earlier Listen overlaps the next level's melody. Agreed on the fact; I would not call it a gap to close here.** D28 lets the
    *automatic* melody be faded. Listen's own copy is the player's, and what Listen does during an interruption is TUN-157's question, so the case is
    recorded there. `main` also doubled the *automatic* melody in this sequence; design A fixes that half, and GPT's test of it is kept.
