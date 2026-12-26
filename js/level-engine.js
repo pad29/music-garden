@@ -6,11 +6,12 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // silenced. A redraw of that same stage (a sign-in's cloud load landing on the level the player is on, early or
 // late) keeps it as it is; drawing another stage frees it. 🔊 Listen and the ▶ Play button spend it — heard, so a
 // sign-in onto the same stage does not give it back (TUN-132) — and a scripted start() (a reveal, Jam) does not.
-// The automatic copy is a GUEST: it gives way to Listen, and no pointer press is followed (TUN-155). A primary
-// pointerdown on Listen restarts a pause that is running, on a running clock, and changes nothing else, so a press
-// dragged off (no click) still leaves the melody to play. The copy is booked through a gain of its own (openingCopy): Listen's click fades
-// what it finds playing and then always plays its phrase, and entering another stage fades it too. ▶ Play fades nothing
-// (TUN-169). A Space press on Listen DEFERS the booking (TUN-132):
+// The automatic copy is a GUEST, and no pointer press is followed (TUN-155). It gives way to Listen, and to ▶ Play when
+// the field Play is about to sweep holds the whole call (TUN-169: playHasCall in js/playback.js; never an echo phrase). A
+// primary pointerdown on either restarts a pause that is running, on a running clock, and changes nothing else, so a press
+// dragged off (no click) still leaves the melody to play. The copy is booked through a gain of its own (openingCopy): the
+// click fades what it finds playing, then plays its own; entering another stage fades it too. A Space press on Listen
+// DEFERS the booking (TUN-132):
 // a phrase due while the key is down is kept aside (openingReady); the click spends it, and a press that goes nowhere
 // (focus moved away, or a release with no click) gives what was kept aside the 350 ms pause (nothing else: a timer
 // still pending keeps its time, and a wait keeps its half-second).
@@ -35,7 +36,7 @@ function playerEnters(){ openingQuiet=false; leaveOpening(); }   // the player's
 function openingSoon(notes){ clearTimeout(openingTimer); openingNotes=notes;
   openingTimer=setTimeout(()=>{ openingTimer=null; openingNotes=null; openingDue(notes); }, 350); }
 const clockRuns=()=>!!actx && (actx.state===undefined || actx.state==="running");   // (an old context with no state: it runs)
-function openingPress(){ if(openingTimer && clockRuns()) openingSoon(openingNotes); }   // Listen's primary pointerdown: the pause starts again, so an ordinary click comes first
+function openingPress(){ if(openingTimer && clockRuns()) openingSoon(openingNotes); }   // a primary pointerdown on Listen or ▶ Play: the pause starts again, so an ordinary click comes first
 function openingFor(st,notes){
   if(st===openingStage && !(openingSilenced && authBusy)) return;   // a redraw of the entered stage: as it was
   leaveOpening(); if(!notes || !notes.length) return;
