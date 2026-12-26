@@ -1120,9 +1120,9 @@ So its High of the second design review is withdrawn, and nothing had to be sett
      phrase is heard.
   3. "Listen plays the melody every time it is pressed": the last click came while the automatic copy was about to begin, and counted two booked copies.
      It now comes after the melody.
-- **New:** 29 cases under both resume modes (two of them ported from GPT's test pass, below), and two that need one. Of GPT's table in (c): all its rows marked "here", with the row for Play
+- **New:** 30 cases under both resume modes (two of them ported from GPT's test pass, below), and two that need one. Of GPT's table in (c): all its rows marked "here", with the row for Play
   as "books and fades exactly what `main` does". Rows 15 to 19 are TUN-169's.
-- **Mutations:** 24, on every new line. All caught.
+- **Mutations:** 24, on every new line, and five more after GPT's test pass and round 1. All caught.
 
 ## GPT's test pass (gpt-6.3-astra, fresh, through `ask.sh`)
 
@@ -1166,3 +1166,25 @@ eleven on `file://` (not there: the touch scroll, Space, Play then Stop).
 - Another level at 700 ms: one note heard, then nothing. D12's Play press over Space, slid off: silence, as decided.
 
 Not checked: sound by ear, a real phone, Safari, Firefox.
+
+## PR review of design A — round 1 of 4 (gpt-6.3-astra, through `ask.sh`), on ccb551c
+
+Verbatim:
+
+1. **Changes required before merge** — No runtime defect found. The borrowed buses are restored correctly, and the three changed assertions are justified by D28. All 59 selected tests passed.
+
+2. **Missing tests**
+   - **Medium, required** — `tests/opening-melody.test.mjs:1621–1635` does not prove that a pending timer keeps its deadline on an existing stopped clock. `suspendedNav()` has no audio context at the 300 ms press, and the interrupted case recovers after either possible deadline. Initialize a suspended context before entry, drag off at 300 ms, then verify recovery at 850 ms plays once and 851 ms stays silent. Separately, interrupt at 200 ms, drag off at 300 ms, recover at 400 ms and assert immediate booking. Main cancels both melodies.
+
+3. **Documentation errors**
+   - **Low** — `js/level-engine.js:57–58` says notes not yet begun are never heard. The new fade test explicitly expects a fragment when clicking at 664 ms before the 670 ms attack. Only attacks at or beyond the fade’s end are suppressed.
+   - **Low** — `DESIGN.md:197` and `README.md:150` should specify that postponement requires both a pending timer and a running audio clock.
+   - **Low** — `tests/opening-melody.test.mjs:1650` overstates “before the melody the field only.” Its own 100 ms drag-off and 500 ms Play case expects both copies before the first automatic attack at 570 ms. Main gives only the field for that gesture. This is the accepted D28 outcome.
+
+Changes requested at ccb551c6a6e8caa2575d9063b8485fb7f06cdf94
+
+### My answers — all agreed; fixed in the commit after ccb551c
+
+- **Missing test (Medium, required).** Added, both halves, under both resume modes. GPT is right that the clock check was tested only with no
+  audio context at all. A mutation that restarts the pause whenever a context exists, running or not, survived before and fails the new test.
+- **The code comment, the two docs and the test title (Low).** Corrected in GPT's sense.

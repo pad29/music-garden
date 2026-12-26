@@ -1626,6 +1626,19 @@ for (const [mode, pendingResume] of RESUME_MODES) {
     }
   });
 
+  check("a pending pause on a clock that exists but stands still keeps its deadline through a press dragged off (GPT, PR review round 1)", async () => {
+    for (const [starts, plays] of [[850, true], [851, false]]) {   // suspended before the entry: due at 350, the wait's end 850
+      const t = pageLoad({ progress: progressOn("intro", 0), pendingResume }); t.timers.fire(); await settle(); t.g.initAudio();
+      t.page.gesture(); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD); t.page.expire(); withClock(t);
+      assert.equal(t.ctx.state, "suspended");
+      await t.at(300); t.press(); await t.at(starts); t.silent("suspended"); t.page.gesture(); t.g.actx.resume(); await settle();
+      if (plays) onceRunning(t.g, t.notes, t.g.curCall()); else t.silent("the wait ran out");
+      await t.at(9000); assert.equal(copies(t.g, t.notes, t.g.curCall()), plays ? 1 : 0);
+    }
+    const t = await entered(); await t.at(200); t.ctx.interrupt(); await t.at(300); t.press();   // due at 350 still
+    await t.at(400); t.silent("interrupted"); t.ctx.recover(); await settle(); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
   check("an interruption (iOS), before the deadline or inside the wait, with presses dragged off during it: once, when it ends", async () => {
     let t = await entered(); await t.at(200); t.ctx.interrupt(); await t.at(300); t.press();
     await t.at(2000); t.press(); t.silent("interrupted"); t.ctx.recover(); await settle(); onceRunning(t.g, t.notes, t.g.curCall());
@@ -1647,7 +1660,7 @@ for (const [mode, pendingResume] of RESUME_MODES) {
     onceRunning(t.g, t.notes, t.g.curCall());
   });
 
-  check("▶ Play fades nothing, as on main: before the melody the field only; after it began, both (TUN-169)", async () => {
+  check("▶ Play fades nothing, as on main: clicked before the melody is booked, the field only; after, both (TUN-169)", async () => {
     for (const [down, clicked, total] of [[null, 340, 4], [100, 440, 4], [null, 500, 8], [100, 500, 8]]) {
       const t = await entered();
       try {
