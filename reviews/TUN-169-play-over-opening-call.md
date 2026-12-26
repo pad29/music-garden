@@ -75,3 +75,66 @@ lands 20 to 40 ms late, so they are what the page saw.
 - An echo level, Play clicked at 719: the phrase plays on, whole.
 
 Not checked: sound by ear, a real phone, Safari, Firefox, the cloud-move cases (tests only).
+
+## PR review — round 1 of 4 (gpt-6.3-astra, through `ask.sh`), on 43ccea9
+
+Run before the pull request exists, on the diff against PR #253's head (5ced767), which is what the pull request will contain.
+
+<details><summary>GPT's review, verbatim</summary>
+
+## 1. Changes required before merge
+
+1. **High — A same-stage cloud redraw can silence both copies.** Enter Q&A 6/9, press Play at 360 ms, click at 400 ms, cloud redraw onto the same stage at 410 ms. Play fades the automatic copy by 415 ms. `resetTransient()` stops the field before its first attack at 430 ms. `openingFor()` preserves the spent entry. **HEAD gives zero notes, base gives four.** See `js/playback.js:370`, `js/level-engine.js:40,80`.
+2. **Medium — Moving the cursor during a press can lose the opening.** Press Play at 300 ms, pin column 8 with another finger at 380 ms, click at 400 ms. The press postponed the opening, but the click spends it despite starting beyond the call. HEAD gives zero notes, base gives four. See `js/playback.js:370,392`.
+3. **Medium — A context without `state` loses its booked call.** On the legacy context explicitly supported by `clockRuns()`, press at 360 ms and click at 400 ms. The automatic copy fades, but `pump()` requires `state==="running"` and never books the field. HEAD gives zero notes, base gives four. See `js/playback.js:212,370`.
+
+## 2. Missing tests
+
+- **Required:** Each sequence above under both resume behaviours.
+- **Required:** Assert zero automatic bookings before the 340→360 ms click. The current audible-note assertion alone passes if postponement is removed but fading remains.
+- **Optional:** Enable Loop, pin column 15, click at 400 ms. The wrap plays the whole call over the automatic copy. I measured eight notes on both revisions. This is an existing exception to the chosen first-column rule.
+
+## 3. Documentation errors
+
+`DESIGN.md:197` and `README.md:150` overstate that Play otherwise leaves the automatic melody alone. It still spends pending openings unconditionally. The review record also overlooks the same-stage redraw after the click.
+
+I agree that D28 and the private gain justify retiring the prohibition on silencing booked notes when the replacement actually plays.
+
+## 4. Verification
+
+All 27 selected tests passed. In-memory comparisons against `5ced767` reproduced all three regressions under both resume behaviours and confirmed the ticket’s 340→360 ms case improves from eight notes to four. I found no disagreement between `startCol()` and the initial transport column on shipped Q&A levels.
+
+No files changed. No full suite, browser or audible playback checks performed.
+
+Changes requested at 43ccea96c4afbcadfcec7544719baa9523effdc7
+
+</details>
+
+### My answers — finding 3, the missing test and the docs fixed; **I disagree that 1 and 2 need a change**
+
+I reproduced all three, and ran the nearest sequences on 5ced767 as well. Notes heard:
+
+| | 5ced767 | 43ccea9 |
+|---|---:|---:|
+| 1. Play clicked at 400, the same stage redrawn at 410 | 4 | 0 |
+| the same, clicked at 340, redrawn at 350 | **0** | 0 |
+| 2. Play pressed at 300, cursor pinned at 380, clicked at 400 | 4 | 0 |
+| the same with the first press on Listen, dragged off | **0** | 0 |
+| the same, Play pressed at 200, pinned at 250, clicked at 300 | **0** | 0 |
+| 3. No `state`: Play pressed at 360, clicked at 400 | 4 | 0 |
+
+1. **High, a same-stage redraw after the click can silence both. The fact is right; I disagree with the severity and that it must change.** ▶ Play
+   spends the call, and a redraw of the same stage stops the field and does not give a spent call back: that is TUN-132's rule, and the base already
+   gives nothing when the click comes before 350 ms. This change makes a click after 350 ms follow the same rule. Total silence needs a cloud load
+   to land within 30 ms of the click (later, part of the call is heard), and Listen and Play both still work. Giving the call back would mean
+   remembering what a stopped sweep had sounded, against that rule.
+2. **Medium, pinning the cursor during the press. The fact is right; I disagree that it must change.** Any ▶ Play click spends a call that has not
+   begun, wherever the cursor is (TUN-125), and the base loses it the same way in the two neighbouring rows. It needs a second finger on the cursor
+   during the press. Avoiding it means remembering which press postponed the call, which is the tracking that came out of PR #253.
+3. **Medium, a context without `state`. Agreed, fixed.** ▶ Play never sounds on such a context at all (`pump()`), so Play does not take the call over
+   there. Tested in both forms, booked and still pending at the press.
+
+**Missing tests.** Finding 3's sequence and the count of automatic bookings before the click are added; 1 and 2 are not, for the reasons above. The optional
+Loop case (eight notes before and after this change) stays as it is: the sweep does not start at the call.
+
+**Docs. Agreed, corrected:** Play leaves a *booked* melody alone and spends one still pending.

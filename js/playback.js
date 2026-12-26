@@ -366,7 +366,8 @@ function stop(){ cancelCompletionSession("stop"); playing=false; Transport.end()
 }
 // ▶ takes a Question & Answer call over when its own sweep will play all of it: from the first column, every note still on
 // the field (TUN-169). An echo phrase is not on the field, so ▶ is no copy of it: fading that one could leave silence.
-const playHasCall=()=> curCall().length>0 && startCol()===0 && curCall().every(([r,c])=>grid[r] && grid[r][c]);
+// Nor on a context too old to report a state: pump() books nothing there, so the automatic copy is the only one heard.
+const playHasCall=()=> !(actx && actx.state===undefined) && curCall().length>0 && startCol()===0 && curCall().every(([r,c])=>grid[r] && grid[r][c]);
 playBtn.onclick=()=>{ if(playing) stop(); else { if(playHasCall()) hushOpening(); spendOpening(); start({countIn:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125), and a call that has begun gives way to the field's
 document.getElementById("undoBtn").onclick=undoEdit;
 document.getElementById("redoBtn").onclick=redoEdit;

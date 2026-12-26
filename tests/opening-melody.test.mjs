@@ -1710,8 +1710,9 @@ for (const [mode, pendingResume] of RESUME_MODES) {
   checkPlay("pressed just before the call is due, released just after: once, from the field (the ticket's case)", async () => {
     // Inside the pause; across the call's own 350 ms; the last ms of the press's pause; booked but not begun (690, first note 810).
     for (const [down, click] of [[100, 200], [340, 360], [340, 689], [340, 690], [340, 780]]) {
-      const t = await entered(), call = t.g.curCall(); await t.at(down); pressPlay(t); await sweep(t, click);
-      hears(t, fieldAt(t, call, click), `${down} to ${click}`);
+      const t = await entered(), call = t.g.curCall(); await t.at(down); pressPlay(t);
+      await t.at(click); assert.equal(t.notes.length, click < down + 350 ? 0 : 4, `${down} to ${click}: the press postponed the automatic copy, so an ordinary click finds none booked`);
+      await sweep(t, click); hears(t, fieldAt(t, call, click), `${down} to ${click}`);
       const n = t.notes.length; await t.at(9000); assert.equal(t.notes.length, n, "nothing later");
     }
   });
@@ -1765,6 +1766,14 @@ for (const [mode, pendingResume] of RESUME_MODES) {
       await t.at(340); pressPlay(t); await t.at(349); t.silent(what); await sweep(t, click);
       hears(t, [...phraseAt(t, phrase, 350), ...fieldAt(t, field, click)], `${what}, ▶ at ${click}`);
       for (const n of t.notes.slice(0, phrase.length)) assert.deepEqual(n.bus.writes, [], `${what}: nothing faded`);
+    }
+  });
+
+  checkPlay("a context too old to report a state: ▶ books nothing on it, so the call is left to play once, at its own time (GPT, PR review round 1)", async () => {
+    for (const [down, click] of [[360, 400], [300, 400]]) {
+      const t = pageLoad({ progress: progressOn("intro", 0), pendingResume }); await t.played(); delete t.page.contexts[0].state;
+      withClock(t); t.g.openPkg(QA, CALM_BOLD); await t.at(down); pressPlay(t); await sweep(t, click);
+      hears(t, phraseAt(t, t.g.curCall(), 350), `${down} to ${click}`);
     }
   });
 
