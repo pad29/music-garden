@@ -328,6 +328,8 @@ document.addEventListener("visibilitychange",()=>{            // spike: hidden t
   if(document.hidden){ if(paintRaf){ cancelAnimationFrame(paintRaf); paintRaf=0; } camStop(); }   // …and drop any camera tween: it cannot advance while hidden
   else if(!paintRaf) paintRaf=requestAnimationFrame(paintLoop);
   pump(); });
+// Where ▶ starts: the chosen bars' first column, else a deliberately placed cursor, else the loop's start (start() says why).
+const startCol=()=> rangeOn() ? loopA() : Math.max(0,Math.min(COLS-1, cursorPinned?cursorCol:loopStart));
 function start(opts){ initAudio(); actx.resume(); stopSpeech(); clearFamousTimers(); playing=true;   // hush narration & any famous-tune flashes so they don't collide with the main sweep
   // ▶ starts at the cursor only if it was put there DELIBERATELY; otherwise at the loop's start. This replaces
   // 2d's `if(growPkg() && cursorCol!==0) setCursor(0)` walk-home, which is deleted rather than generalized:
@@ -335,7 +337,7 @@ function start(opts){ initAudio(); actx.resume(); stopSpeech(); clearFamousTimer
   // started at column 0 — the "it grew an old seed" the owner reported. ▶ no longer moves the cursor at all.
   // A deliberately chosen bar range OVERRIDES the cursor pin — you asked to hear those bars, so ▶ starts
   // at their first column. Unreachable without a meter, so no shipped level's ▶ changes.
-  step = rangeOn() ? loopA() : Math.max(0,Math.min(COLS-1, cursorPinned?cursorCol:loopStart));
+  step = startCol();
   const fromTop=step===0;                                                      // capture BEFORE tick() advances the step
   playBtn.textContent="■ Stop"; playhead.classList.add("on");
   playhead.style.left=(10+step*38)+"px";   // AT the start column: paintCol is its only other writer and it
@@ -362,7 +364,11 @@ function stop(){ cancelCompletionSession("stop"); playing=false; Transport.end()
   document.querySelectorAll(".col-playing").forEach(e=>e.classList.remove("col-playing"));
   if(revealRestore) revealRestore();                  // a reveal just finished (or was interrupted) — restore state
 }
-playBtn.onclick=()=>{ if(playing) stop(); else { spendOpening(); start({countIn:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125)
+// ▶ takes a Question & Answer call over when its own sweep will play all of it: from the first column, every note still on
+// the field (TUN-169). An echo phrase is not on the field, so ▶ is no copy of it: fading that one could leave silence.
+// Nor on a context too old to report a state: pump() books nothing there, so the automatic copy is the only one heard.
+const playHasCall=()=> !(actx && actx.state===undefined) && curCall().length>0 && startCol()===0 && curCall().every(([r,c])=>grid[r] && grid[r][c]);
+playBtn.onclick=()=>{ if(playing) stop(); else { if(playHasCall()) hushOpening(); spendOpening(); start({countIn:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125), and a call that has begun gives way to the field's
 document.getElementById("undoBtn").onclick=undoEdit;
 document.getElementById("redoBtn").onclick=redoEdit;
 loopBtn.onclick=()=>{ looping=!looping; loopBtn.classList.toggle("on",looping); };
@@ -380,9 +386,11 @@ listenBtn.addEventListener("keydown",e=>{ if(e.key===" ") openingKeyPress(); });
 listenBtn.addEventListener("keyup",e=>{ if(e.key===" ") openingKeyUp(); });
 listenBtn.addEventListener("blur",()=>openingKeyGone());
 // ▶ pressed while Space holds Listen (its mousedown takes the focus): cancelled from the press, so its click plays the
-// field, call and all, and nothing else (PR review rounds 1–3). Dragged off, it is lost (the owner, TUN-132 D12). ▶ fades
-// nothing: the automatic copy and the field can still sound together (TUN-169).
-playBtn.addEventListener("pointerdown",e=>{ if(e.button===0 && openingKeyDown && !playing) cancelOpening(); });   // ■ Stop starts nothing: no cancel (round 4)
+// field, call and all, and nothing else (PR review rounds 1–3). Dragged off, it is lost (the owner, TUN-132 D12). With no
+// Space down, a press whose click would take the call over restarts the pause, as Listen's does, and one dragged off still
+// leaves the call to play (TUN-169). ■ Stop starts nothing: no cancel (round 4), no restart.
+playBtn.addEventListener("pointerdown",e=>{ if(e.button!==0 || playing) return;
+  if(openingKeyDown) cancelOpening(); else if(playHasCall()) openingPress(); });
 function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice too
   tempoEl.value=GROOVES[grooveIdx].bpm;
   Transport.retime(); }

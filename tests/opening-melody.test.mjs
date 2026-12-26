@@ -1304,12 +1304,12 @@ test("TUN-132 rounds 1–3: Space held on Listen, then ▶ Play pressed (its mou
   }
 });
 
-test("TUN-132 round 3: ▶ Play pressed with no Space press on Listen, then dragged off: the opening keeps its own deadline, once", async () => {
+test("TUN-132 round 3: ▶ Play pressed with no Space press on Listen, then dragged off: the opening once, 350 ms after the press (TUN-169; at its own deadline before it)", async () => {
   const { g, timers, notes, play, played } = pageLoad({ progress: progressOn("intro", 0) });
   await played();
   g.openPkg(QA, CALM_BOLD);
-  timers.advance(200); play.fire("pointerdown"); timers.advance(149); await settle();
-  assert.deepEqual(notes, [], "nothing before 350 ms");
+  timers.advance(200); play.fire("pointerdown"); timers.advance(349); await settle();
+  assert.deepEqual(notes, [], "nothing before 550 ms");
   timers.advance(1); await settle();
   onceRunning(g, notes, g.curCall());
 });
@@ -1447,9 +1447,9 @@ for (const [mode, pendingResume] of RESUME_MODES) {
     const t = pageLoad({ progress: progressOn("intro", 0), pendingResume });
     await t.played(); withClock(t); t.g.openPkg(pkg, lvl); return t; };
   /** 6/9 entered while a signed-in boot's cloud pull is still out: `lands(pkg, lvl)` lets it land there. */
-  const enteredEarly = async () => {
-    const t = pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, pendingResume });
-    await settle(); t.tap(); await settle(); withClock(t); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD);
+  const enteredEarly = async (from = QA, at = CALM_BOLD) => {
+    const t = pageLoad({ progress: progressOn(from, at), session: true, pendingResume });
+    await settle(); t.tap(); await settle(); withClock(t); t.home.onclick(); t.g.openPkg(from, at);
     t.lands = async (pkg, lvl) => { t.cloud.resolve(progressOn(pkg, lvl, { updatedAt: 2 })); await settle(); assert.equal(t.g.levelIdx, lvl); };
     return t; };
   /** The notes of a phrase booked at `ms`, as `starts()` gives them. */
@@ -1660,19 +1660,6 @@ for (const [mode, pendingResume] of RESUME_MODES) {
     onceRunning(t.g, t.notes, t.g.curCall());
   });
 
-  check("▶ Play fades nothing, as on main: clicked before the melody is booked, the field only; after, both (TUN-169)", async () => {
-    for (const [down, clicked, total] of [[null, 340, 4], [100, 440, 4], [null, 500, 8], [100, 500, 8]]) {
-      const t = await entered();
-      try {
-        if (down !== null) { await t.at(down); t.press(); }
-        await t.at(clicked); const auto = t.notes.slice(); assert.equal(auto.length, total - 4);
-        t.play.onclick(); await t.at(clicked + 1000); t.ctx.currentTime += 30; t.g.pump(); t.g.stop();
-        assert.equal(copies(t.g, t.notes, t.g.curCall()), total / 4, `press ${down}, Play ${clicked}`);
-        for (const n of auto) assert.deepEqual(n.bus.writes, [], "nothing written to the automatic copy's gain");
-      } finally { if (t.g.playing) t.g.stop(); }
-    }
-  });
-
   check("the fade: 15 ms on the copy's own clock, from the click — just before a note, during one, and on a clock that stands still", async () => {
     for (const [click, frozen] of [[664, false], [700, false], [900, true]]) {   // booked at 550, first note 670
       const t = await entered(); await t.at(200); t.press(); await t.at(700 < click ? 700 : click);
@@ -1706,6 +1693,134 @@ for (const [mode, pendingResume] of RESUME_MODES) {
     const t = await entered(); await t.at(400); const gain = t.notes[0].bus, was = t.g.actx;
     t.g.actx = { currentTime: 99 }; t.g.hushOpening(); t.g.actx = was;
     assert.deepEqual(gain.writes, []);
+  });
+
+  // ---- TUN-169: ▶ Play takes a call over when its own sweep plays all of it; again no press is followed ----
+  const checkPlay = (name, run) => test(`TUN-169 ${name} [${mode}]`, run);
+  const pressPlay = (t, props = {}) => t.play.fire("pointerdown", props);
+  /** ▶ clicked (at `ms`), and its whole field swept; the transport is stopped however this ends. */
+  const sweep = async (t, ms) => { if (ms !== undefined) await t.at(ms);
+    try { t.play.onclick(); assert.equal(t.g.playing, true, "▶ started the field"); if (t.ctx.state === "interrupted") { t.ctx.recover(); await settle(); }
+      t.ctx.currentTime += 30; t.g.pump(); } finally { if (t.g.playing) t.g.stop(); } };
+  /** The notes of a phrase swept by a ▶ clicked at `ms`, as `starts()` gives them. */
+  const fieldAt = (t, phrase, ms) => phraseAt(t, phrase, ms - 90);   // the transport's lead is 30 ms, a phrase's 120
+  const inOrder = notes => notes.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const hears = (t, want, why) => assert.deepEqual(inOrder(t.starts()), inOrder(want), why);
+
+  checkPlay("pressed just before the call is due, released just after: once, from the field (the ticket's case)", async () => {
+    // Inside the pause; across the call's own 350 ms; the last ms of the press's pause; booked but not begun (690, first note 810).
+    for (const [down, click] of [[100, 200], [340, 360], [340, 689], [340, 690], [340, 780]]) {
+      const t = await entered(), call = t.g.curCall(); await t.at(down); pressPlay(t);
+      await t.at(click); assert.equal(t.notes.length, click < down + 350 ? 0 : 4, `${down} to ${click}: the press postponed the automatic copy, so an ordinary click finds none booked`);
+      await sweep(t, click); hears(t, fieldAt(t, call, click), `${down} to ${click}`);
+      const n = t.notes.length; await t.at(9000); assert.equal(t.notes.length, n, "nothing later");
+    }
+  });
+
+  checkPlay("pressed and dragged off, no click: the call once, 350 ms after the press; a right or middle press moves nothing", async () => {
+    for (const [down, button, due] of [[0, 0, 350], [200, 0, 550], [349, 0, 699], [100, 1, 350], [100, 2, 350]]) {
+      const t = await entered(); await t.at(down); pressPlay(t, { button });
+      await t.at(due - 1); t.silent(`button ${button} at ${down}: not yet`);
+      await t.at(9000); onceRunning(t.g, t.notes, t.g.curCall()); hears(t, phraseAt(t, t.g.curCall(), due));
+    }
+  });
+
+  checkPlay("a press on ■ Stop holds nothing, dragged off or clicked: the call at its own 350 ms", async () => {
+    for (const clicked of [false, true]) {
+      const t = await entered(), booked = []; const real = t.g.playPhrase; t.g.playPhrase = n => { booked.push(n); real(n); };
+      try {
+        await t.at(50); t.jam.onclick(); assert.equal(t.g.playing, true, "Jam started the transport");
+        await t.at(200); pressPlay(t); if (clicked) { t.play.onclick(); assert.equal(t.g.playing, false, "■ stopped it"); }
+        await t.at(349); assert.equal(booked.length, 0); await t.at(350); assert.equal(booked.length, 1);
+      } finally { if (t.g.playing) t.g.stop(); }
+      await t.at(5000); assert.equal(booked.length, 1);
+    }
+  });
+
+  checkPlay("clicked once the call has begun: it fades, and the field plays the call whole; after it has finished, two in turn", async () => {
+    // [down (null: a key's click, no press), click, booked at, automatic notes heard first]
+    for (const [down, click, at, cut] of [[null, 400, 350, 0], [null, 500, 350, 1], [200, 700, 550, 1], [200, 1000, 550, 2], [200, 5000, 550, 4]]) {
+      const t = await entered(), call = t.g.curCall(); if (down !== null) { await t.at(down); pressPlay(t); }
+      await sweep(t, click);
+      hears(t, [...phraseAt(t, call, at).slice(0, cut), ...fieldAt(t, call, click)], `${down} to ${click}`);
+    }
+  });
+
+  checkPlay("Listen dragged off, then ▶ Play: the field's call, not two together (TUN-155's cost 3)", async () => {
+    const t = await entered(), call = t.g.curCall(); await t.at(100); t.press(); await sweep(t, 500);
+    hears(t, fieldAt(t, call, 500));
+  });
+
+  checkPlay("the player's answer on the field too: the call is still taken over", async () => {
+    const t = await entered(); await t.at(400); t.g.curStage().hint(); const auto = t.notes.slice(); assert.equal(auto.length, 4);
+    await sweep(t, 420); assert.equal(heard(auto).length, 0); assert.ok(t.notes.length > 8, "call and answer swept");
+  });
+
+  checkPlay("not taken over, as on main: an echo level, a cursor pinned past the start, a call with a note taken out", async () => {
+    const cases = [["echo", ECHO_PKG, ECHO_LVL, () => {}, 99], ["pinned past the call", QA, CALM_BOLD, t => t.g.pinCursor(8), 99],
+      ["pinned inside it", QA, CALM_BOLD, t => t.g.pinCursor(1), 1],
+      ["its last note out", QA, CALM_BOLD, t => { const [r, c] = t.g.curCall()[3]; t.g.setCell(r, c, false); }, 0]];
+    for (const [what, pkg, lvl, change, from] of cases) for (const click of [360, 500]) {
+      const t = await entered(pkg, lvl), phrase = t.g.curStage().echo || t.g.curCall(); change(t);
+      const field = phrase.filter(([r, c]) => c >= from && t.g.grid[r][c]).map(([r, c]) => [r, c - (from === 1 ? 1 : 0)]);
+      await t.at(340); pressPlay(t); await t.at(349); t.silent(what); await sweep(t, click);
+      hears(t, [...phraseAt(t, phrase, 350), ...fieldAt(t, field, click)], `${what}, ▶ at ${click}`);
+      for (const n of t.notes.slice(0, phrase.length)) assert.deepEqual(n.bus.writes, [], `${what}: nothing faded`);
+    }
+  });
+
+  checkPlay("a context too old to report a state: ▶ books nothing on it, so the call is left to play once, at its own time (GPT, PR review round 1)", async () => {
+    for (const [down, click] of [[360, 400], [300, 400]]) {
+      const t = pageLoad({ progress: progressOn("intro", 0), pendingResume }); await t.played(); delete t.page.contexts[0].state;
+      withClock(t); t.g.openPkg(QA, CALM_BOLD); await t.at(down); pressPlay(t); await sweep(t, click);
+      hears(t, phraseAt(t, t.g.curCall(), 350), `${down} to ${click}`);
+    }
+  });
+
+  checkPlay("Jam fades nothing, and neither does ▶ over Listen's own copy: as on main", async () => {
+    let t = await entered(); await t.at(500); const auto = t.notes.slice();
+    try { t.jam.onclick(); } finally { if (t.g.playing) t.g.stop(); }
+    assert.equal(auto.length, 4); for (const n of auto) assert.deepEqual(n.bus.writes, []);
+    t = await entered(); const call = t.g.curCall(); await t.at(100); t.listen.onclick(); await sweep(t, 500);
+    hears(t, [...phraseAt(t, call, 100), ...fieldAt(t, call, 500)]);
+  });
+
+  checkPlay("clicked while an interruption holds a booked call: the field's call only, when the clock is back", async () => {
+    const t = await entered(), call = t.g.curCall(); await t.at(400); t.ctx.interrupt(); await sweep(t, 900);
+    hears(t, fieldAt(t, call, 400), "the clock stood still at 400");
+  });
+
+  checkPlay("■ Stop pressed, and a cloud move turns the button into ▶ Play before the click (the ticket's second case)", async () => {
+    const t = await enteredEarly(ECHO_PKG, ECHO_LVL);
+    try {
+      await t.at(50); t.jam.onclick(); await t.at(100); t.listen.fire("keydown", { key: " " });
+      await t.at(200); assert.equal(t.g.playing, true); pressPlay(t); t.listen.fire("blur");
+      await t.at(250); await t.lands(QA, CALM_BOLD); assert.equal(t.g.playing, false, "the redraw stopped it"); t.notes.length = 0;
+      await sweep(t, 650); hears(t, fieldAt(t, t.g.curCall(), 650));
+    } finally { if (t.g.playing) t.g.stop(); }
+  });
+
+  /** Garden Basics 5/13, the cloud pull still out: Space on Listen at 100 ms, ▶ pressed at 200 (it takes the focus). */
+  const spaceThenPlay = async () => { const t = await enteredEarly(ECHO_PKG, ECHO_LVL);
+    await t.at(100); t.listen.fire("keydown", { key: " " }); await t.at(200); pressPlay(t); t.listen.fire("blur"); return t; };
+
+  checkPlay("Space on Listen, ▶ pressed, a cloud move to a call: clicked, the field's only; dragged off, the new level's own (the third case)", async () => {
+    let t = await spaceThenPlay(); await t.at(250); await t.lands(QA, CALM_BOLD); await sweep(t, 650);
+    hears(t, fieldAt(t, t.g.curCall(), 650));
+    t = await spaceThenPlay(); await t.at(250); await t.lands(QA, CALM_BOLD); await t.at(9000);
+    hears(t, phraseAt(t, t.g.curCall(), 600), "D12 loses the stage it was pressed on, not the next one");
+  });
+
+  checkPlay("…held across 🏠 Home and a navigation: the call has just begun, so it fades", async () => {
+    const t = await spaceThenPlay(); await t.at(400); t.home.onclick(); await t.at(1300); t.g.openPkg(ECHO_PKG, ECHO_LVL);
+    await t.at(1500); await t.lands(QA, CALM_BOLD); const call = t.g.curCall(); await sweep(t, 2000);
+    hears(t, [...phraseAt(t, call, 1850).slice(0, 1), ...fieldAt(t, call, 2000)]);
+  });
+
+  checkPlay("…and the clock interrupted and back before a late click: the field's only", async () => {
+    const t = await spaceThenPlay(); await t.at(250); await t.lands(QA, CALM_BOLD); await t.at(500); t.ctx.interrupt();
+    await t.at(760); t.silent("interrupted"); t.ctx.recover(); await settle(); assert.equal(t.notes.length, 4, "booked when the clock is back");
+    await sweep(t, 800); hears(t, fieldAt(t, t.g.curCall(), 540), "the clock stood still for 260 ms");
   });
 }
 
