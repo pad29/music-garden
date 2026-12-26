@@ -104,7 +104,8 @@ function renderLevel(){   // level-wide setup (unlocks, layout), then render its
   drumBtn.classList.toggle("on",drumsOn);
   showDrumArea(drumsOn); pitchArea.style.display="";
   looping=!!L.rhythm || !!L.loop; loopBtn.classList.toggle("on",looping);
-  if(L.unlock && L.unlock.length) toast("🔓 Unlocked: "+L.unlock.map(featName).join(", "));
+  // Held behind a raised toast, it is dropped if another level has been entered: one with fewer controls may not have these (TUN-156).
+  if(L.unlock && L.unlock.length){ const visit=songLoadToken; toast("🔓 Unlocked: "+L.unlock.map(featName).join(", "), false, ()=>visit===songLoadToken); }
   renderStage(); if(isPackageScope()) savePackageProgress(); renderWorld();   // entry sets the step; render must not reset it, or quest resume dies
   companionStageShown=friendStage(); syncCompanion(); greetRegionFriend();   // show this region's friend; greet new ones
   // entering the goal-less finale IS its completion moment (skipped when opening a shared song)
@@ -197,18 +198,18 @@ function checkLevel(){
 }
 function stageComplete(){ confetti(); const L=currentLevel();
   if(L.steps && !isQuestScope() && lessonStepIdx<L.steps.length-1){
-    toast("🎉 Nice — next one!"); nextBtn.textContent="Next ▶"; nextBtn.style.display="";
+    toast("🎉 Nice — next one!", false, onThisStep()); nextBtn.textContent="Next ▶"; nextBtn.style.display="";
     goalHint.innerHTML="Great! Press <b>Next ▶</b> to continue."; return; }
   levelDone=true; markPackageLevelDone();
   if(levelIdx<activeStages().length-1){
     nextBtn.textContent="Next level ▶"; nextBtn.style.display="";
     goalHint.innerHTML="Great work! Press <b>Next level ▶</b> when you're ready."
       +(L.intent?`<br><span class="intent">✨ ${L.intent}</span>`:""); }
-  else toast("🌟 You did it — the whole garden is awake!");
+  else toast("🌟 You did it — the whole garden is awake!", false, onThisStep());
   pendingReveal=L.reveal||null;                       // surprise reveal fires after the card is claimed
   const fam=(curStage().famous)||L.famous;            // a famous example? reveal it as the reward, after the power card
   if(fam){ pendingFamous=fam; if(!L.power) setTimeout(()=>{ const id=pendingFamous; pendingFamous=null; revealFamous(id); }, 700); }
-  if(L.power) showPower(L.power); else toast("🎉 Level complete!");
+  if(L.power) showPower(L.power); else toast("🎉 Level complete!", false, onThisStep());
   checkEvolve();                                      // arc complete? companion evolves (deferred behind the card)
 }
 // "done" = levels COMPLETED in this package (maxLevel = levels reached) — drives the world strip
@@ -223,7 +224,7 @@ function showPower(p){ document.getElementById("powem").textContent=p.em;
   powoverlay.style.display="flex"; }
 function closePow(){ powoverlay.style.display="none";
   if(pendingEvolve){ pendingEvolve=false; playEvolve(); }                  // companion grows after the card is claimed
-  if(pendingReveal){ const r=pendingReveal, at=curStage(); pendingReveal=null; setTimeout(()=>{ if(curStage()===at) r(); },350); }   // not on a stage drawn since (a cloud load): it would play that field over its opening melody (TUN-125)
+  if(pendingReveal){ const r=pendingReveal, at=curStage(), here=onThisStep(); pendingReveal=null; setTimeout(()=>{ if(curStage()===at) r(here); },350); }   // not on a stage drawn since (a cloud load): it would play that field over its opening melody (TUN-125)
   if(pendingFamous){ const id=pendingFamous; pendingFamous=null; setTimeout(()=>revealFamous(id),450); } }   // famous example plays as the reward, after the card
 document.getElementById("powclose").onclick=closePow;
 powoverlay.onclick=e=>{ if(e.target===powoverlay) closePow(); };

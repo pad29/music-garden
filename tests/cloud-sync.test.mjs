@@ -630,6 +630,41 @@ test("D18: with the load out, the mixer open, then 0.004 and 0.295 loaded, movin
   await action("Reset", () => els.mixReset.onclick(), [1, 1, 1]);
 });
 
+// TUN-165: a gain that sounds below 1% must not read as a mute. The label alone says so: the stored gain stays as it is.
+test("TUN-165: a gain above 0 and below 1% is labelled <1%, a mute 0%, a whole percent itself; opening the mixer or moving another slider keeps it", () => {
+  const slider = () => { const l = []; return { value: "100", addEventListener: (t, f) => { if (t === "input") l.push(f); }, fire() { l.forEach(f => f()); } }; };
+  const open = mix => {
+    const els = { mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(), mixReset: { onclick: null },
+      mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" } };
+    const { g } = cloudGame({ local: { ...clone(LOCAL), settings: { mix } }, elements: els });
+    els.mixer.onclick();
+    return { g, els, labels: () => [els.mixVoiceV, els.mixBandV, els.mixDrumsV].map(e => e.textContent),
+      move(s, v) { els[s].value = v; els[s].fire(); }, live: () => [g.mix.voice, g.mix.band, g.mix.drums],
+      stored: () => { const m = g.Store.get("progress").settings.mix; return [m.voice, m.band, m.drums]; } };
+  };
+  // Each bus in each state, so a label that reads another bus's gain is caught.
+  assert.deepEqual(open({ voice: 0.004, band: 0, drums: 0.3 }).labels(), ["<1%", "0%", "30%"]);
+  assert.deepEqual(open({ voice: 0.3, band: 0.004, drums: 0 }).labels(), ["30%", "<1%", "0%"]);
+  assert.deepEqual(open({ voice: 0, band: 0.3, drums: 0.004 }).labels(), ["0%", "30%", "<1%"]);
+  // The edges: the smallest gain; 0.007 and 0.0099, which round to 1%; exactly 1%; just above it; the top.
+  assert.deepEqual(open({ voice: Number.MIN_VALUE, band: 0.007, drums: 0.0099 }).labels(), ["<1%", "<1%", "<1%"]);
+  assert.deepEqual(open({ voice: 0.01, band: 0.012, drums: 2 }).labels(), ["1%", "1%", "200%"]);
+  // Every whole percent reads as the slider does.
+  const all = open({ voice: 1, band: 1, drums: 1 });
+  for (let n = 0; n <= 200; n++) { all.move("mixVoice", String(n)); assert.equal(all.labels()[0], n + "%"); }
+
+  const m = open({ voice: 0.004, band: 1, drums: 0.007 });
+  assert.deepEqual(m.live(), [0.004, 1, 0.007], "opening the mixer changes no gain"); assert.deepEqual(m.stored(), [0.004, 1, 0.007]);
+  m.move("mixBand", "80");
+  assert.deepEqual(m.labels(), ["<1%", "80%", "<1%"], "another slider's move leaves the label");
+  assert.deepEqual(m.live(), [0.004, 0.8, 0.007], "…and the gain"); assert.deepEqual(m.stored(), [0.004, 0.8, 0.007]);
+  m.move("mixVoice", "1"); assert.equal(m.labels()[0], "1%"); assert.equal(m.live()[0], 0.01);
+  m.move("mixVoice", "0"); assert.equal(m.labels()[0], "0%", "moved to 0: a mute"); assert.equal(m.live()[0], 0);
+  assert.equal(m.labels()[2], "<1%");
+  m.els.mixReset.onclick();
+  assert.deepEqual(m.labels(), ["100%", "100%", "100%"]); assert.deepEqual(m.live(), [1, 1, 1]); assert.deepEqual(m.stored(), [1, 1, 1]);
+});
+
 // D18 (missing test 3, as the design follow-up revised it): boot aligns this device's own tempo with the dial.
 test("D18: boot turns this device's stored tempo into the number the dial plays; sign-up and an explicit-null load send it, the server takes it, and a fresh device loads it", async () => {
   // A plain object converts to text the native range input can't read: it takes its midpoint, 110. An object whose
@@ -842,6 +877,79 @@ test("D18: a push that can't refresh its token while the tempo is still unusable
     offline("ann", false); g.tempoEl.value = 97; g.tempoEl.onchange(); await runSaves();
     assert.equal(puts(net).length, 1, "and a corrected tempo goes up"); assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97);
   }
+});
+
+// TUN-167 (GPT's review 12 of TUN-159, missing test 2): the held line is worked out from the garden's tempo whenever the
+// panel draws, so nothing the corrected save waits for — its delay, a sign-in lookup that stalls — keeps it up.
+test("TUN-167: a held tempo is corrected and the retry's sign-in lookup stalls: Home, reopened, no longer asks for a tempo; then the save goes up, or offline the cloud is resting", async () => {
+  for (const [tempo, way] of [["96", "goes up"], ["96", "offline"], [null, "goes up"], [null, "offline"]]) {
+    const { g, net, runSaves, panel, holdTokens, offline } = cloudGame(); const what = `${tempo}, ${way}`;
+    net.answer = answers(() => reply(200, settingsWith({ tempo })), () => reply(200, { ok: true }));
+    await g.onSignedIn(false); await runSaves();
+    g.openHome(); assert.match(panel(), HELD, `${what}: held, and reopening Home still says so`); g.closeHome();
+    g.tempoEl.value = 97; g.tempoEl.onchange();
+    g.openHome(); assert.doesNotMatch(panel(), HELD, `${what}: gone during the save's short wait`); assert.match(panel(), SYNCS); g.closeHome();
+    const release = holdTokens("ann"), saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
+    g.openHome();
+    assert.equal(puts(net).length, 0, "the lookup is still out");
+    assert.doesNotMatch(panel(), HELD, `${what}: gone while the lookup is out`); assert.match(panel(), SYNCS, "no failure is known yet");
+    if (way === "offline") offline("ann");
+    release(); await saving; for (let i = 0; i < 4; i++) await tick();
+    assert.doesNotMatch(panel(), HELD);
+    if (way === "offline") { assert.equal(puts(net).length, 0); assert.match(panel(), RESTING_SAVE, "the outage is told"); }
+    else { assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97); assert.match(panel(), SYNCS); assert.doesNotMatch(panel(), RESTING_SAVE); }
+  }
+});
+
+test("TUN-167: the slider moved while Home is open redraws the panel at once; a save that leaves the tempo unusable keeps the line; a sign-in form is never drawn over", async () => {
+  const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, queuedSaves, authbox } = cloudGame({ elements: { homeoverlay } });
+  net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })), () => reply(200, { ok: true }));
+  await g.onSignedIn(false); await runSaves(); g.openHome();
+  const row = authbox.kids[0]; g.commitProgress();
+  assert.match(panel(), HELD, "a package save changes no tempo"); assert.ok(authbox.kids[0] === row, "and leaves the panel as drawn");
+  await runSaves(); assert.equal(puts(net).length, 0, "held"); assert.equal(queuedSaves(), 0);
+  g.tempoEl.value = 97; g.tempoEl.onchange();
+  assert.doesNotMatch(panel(), HELD, "gone with the save, before its timer"); assert.match(panel(), SYNCS);
+  assert.equal(queuedSaves(), 1, "the redraw keeps the one save queued"); await runSaves();
+  assert.equal(puts(net).length, 1, "and it goes up"); assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97);
+  // A sign-in form in the panel stays, whatever is saved.
+  g.progress.settings = { ...g.progress.settings, tempo: "96" }; g.renderAuth(); assert.match(panel(), HELD);
+  g.showSignInForm(); const form = authbox.kids[0];
+  g.tempoEl.value = 98; g.tempoEl.onchange(); await runSaves();
+  assert.equal(authbox.kids.length, 1); assert.ok(authbox.kids[0] === form, "the form is untouched");
+});
+
+test("TUN-167: that redraw is the first to find another account, or nobody: sync goes off, the save just queued is dropped, and nothing is sent", async () => {
+  for (const who of ["bea", null]) {
+    const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, queuedSaves, signIn } = cloudGame({ elements: { homeoverlay } });
+    net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })));
+    await g.onSignedIn(false); await runSaves(); g.openHome(); assert.match(panel(), HELD);
+    signIn(who); g.tempoEl.value = 97; g.tempoEl.onchange();
+    assert.equal(g.cloudSync, "off", `${who}: sync is off`); assert.match(panel(), /Playing as a guest/);
+    assert.equal(queuedSaves(), 0, `${who}: the save just queued is dropped`);
+    signIn("ann"); await runSaves(); g.commitProgress(); await runSaves();
+    assert.equal(puts(net).length, 0, `${who}: nothing sent`); assert.equal(g.Store.get("progress").settings.tempo, 97, "kept on this device");
+  }
+});
+
+test("TUN-167: a garden loaded with an unusable tempo says so from the first draw, though its first save's sign-in lookup stalls; after sign-out and a new sign-in the line follows the garden that sign-in loads", async () => {
+  const { g, net, panel, runSaves, holdTokens, signIn } = cloudGame(); let row = settingsWith({ tempo: "96" });
+  net.answer = answers(() => reply(200, clone(row)), () => assert.fail("a PUT of a held tempo"));
+  await g.onSignedIn(false); assert.match(panel(), HELD); assert.doesNotMatch(panel(), SYNCS);
+  const release = holdTokens("ann"), saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
+  g.openHome(); assert.match(panel(), HELD, "the lookup is out: the line already shows"); assert.doesNotMatch(panel(), SYNCS);
+  g.cloudResting = true; g.renderAuth(); assert.match(panel(), HELD, "an outage doesn't hide it"); g.cloudResting = false;
+  release(); await saving; assert.match(panel(), HELD);
+  g.doSignOut(); assert.match(panel(), /Playing as a guest/); assert.doesNotMatch(panel(), HELD);
+  signIn("ann"); row = clone(CLOUD); await g.onSignedIn(false);
+  assert.doesNotMatch(panel(), HELD); assert.match(panel(), SYNCS);
+});
+
+test("TUN-167: a failed load over this device's unusable tempo tells of the load, not the tempo: this tab may not write", async () => {
+  const { g, net, panel } = cloudGame(); g.progress.settings.tempo = 96.5;
+  net.answer = answers(() => reply(503, {}), () => assert.fail("a PUT after a failed load"));
+  await g.onSignedIn(false); assert.equal(g.cloudSync, "unreachable");
+  g.openHome(); assert.doesNotMatch(panel(), HELD); assert.match(panel(), UNREACHABLE);
 });
 
 // GPT's review 10, missing test 5: the check reads the garden as it is when the token comes back, and a new sign-in

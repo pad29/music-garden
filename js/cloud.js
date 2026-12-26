@@ -14,8 +14,10 @@ let _cloudRun=0;   // bumped by every sign-in and sign-out: a load or push begun
 // "ready". The game cannot tell a cloud switched off at the month's budget from a busy one (backend/README.md
 // § The cost switch), so both are "the cloud is resting".
 let cloudResting=false, _callSeq=0, _seenSeq=0;
-// The last progress save was held back for its tempo (cloudPush, D18): not an outage, so cloudResting is left alone.
-// Shown only while signed in; a copy that passes the check clears it, whatever then happens, and so does a new sign-in.
+// The held line's one rule (TUN-167): the signed-in row shows it exactly when this tab may write the cloud copy and the garden's tempo, as
+// it is now, is one the cloud can't take back (tempoHeld, D18). renderAuth works that out each time it draws, so no upload
+// or sign-in lookup still out can keep it up. This flag says only what the panel, as last drawn, shows: a panel on screen
+// is redrawn when that stops being true. It is not an outage, so cloudResting is left alone.
 let _tempoHeld=false;
 const TEMPO_HELD=" — your garden is kept on this device for now: its tempo can't go up to the cloud as it is. Move the Tempo slider, and the game tries again.";
 // Call at the START of a cloud call; call what it returns with true/false when the call ends. A result applies
@@ -182,9 +184,9 @@ async function cloudPush(){ if(cloudSync!=="ready") return false;   // never ove
   // keeps writing, and the panel says the tempo holds the garden on this device until the slider sets one. Checked
   // before the offline answer, so a corrected tempo is never blamed for an outage.
   const copy=cloudCopy(progress);
-  if(tempoHeld(copy)){ if(!_tempoHeld){ _tempoHeld=true; if(_authShowsSignedIn) renderAuth(); } return "held"; }
-  // It passes: the tempo holds nothing back any more, and the panel says so now, before any answer — a failed or
-  // stalled save is cloudResting's to say, as TUN-87 has it, never hidden behind the held line.
+  if(tempoHeld(copy)){ if(!_tempoHeld && _authShowsSignedIn) renderAuth(); return "held"; }
+  // It passes: a panel drawn before the tempo was put right says so now, before any answer — a failed or stalled save
+  // is cloudResting's to say, as TUN-87 has it, never hidden behind the held line.
   // That redraw checks the account too, and ends the run when it finds it gone or replaced: then nothing is sent (TUN-128).
   if(_tempoHeld){ _tempoHeld=false; if(_authShowsSignedIn) renderAuth();
     if(acct.run!==_cloudRun || cloudSync!=="ready") return false; }
@@ -201,7 +203,9 @@ async function cloudPush(){ if(cloudSync!=="ready") return false;   // never ove
 const tempoHeld=c=>{ const s=c && c.settings; if(!s || typeof s!=="object" || !Object.prototype.hasOwnProperty.call(s,"tempo")) return false;
   return !(Number.isInteger(s.tempo) && s.tempo>=40 && s.tempo<=180); };
 let _pushT; function scheduleCloud(){ if(!cloudOn||cloudSync!=="ready") return; _pushSeq++; clearTimeout(_pushT); _pushT=setTimeout(()=>cloudPush(),900);
-  if(_authSaysSaved && _authShowsSignedIn) renderAuth(); }   // newer progress is pending: "saved to cloud" no longer holds (TUN-87)
+  // Newer progress is pending: "saved to cloud" no longer holds (TUN-87). Nor does the held line once this save's tempo is
+  // usable: a panel on screen drops it now (the keyboard reaches the slider behind Home); opening Home redraws anyway.
+  if(_authShowsSignedIn && (_authSaysSaved || (_tempoHeld && homeUp() && !tempoHeld(progress)))) renderAuth(); }
 // ---- Cloud songs (SAVE-SHARE.md P3): store/share creations in DynamoDB via the /songs API ----
 const signedIn = () => !!(userPool && userPool.getCurrentUser());
 // The stored song ({ id, … }); "too big" when the API refuses it for its size (413), "full" when the account
@@ -324,13 +328,13 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
   const saved=ok===true && _pushSeq===push;
   return finish(saved ? "saved to cloud" : undefined, ok==="held" ? { signedIn:true, saved:false, held:true } : { signedIn:true, saved }); }
 const authbox=document.getElementById("authbox");
-function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authShowsSignedIn=false; _authSaysSaved=false; _authForm=null;
+function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authShowsSignedIn=false; _authSaysSaved=false; _tempoHeld=false; _authForm=null;
   if(!cognitoReady()){ const d=document.createElement("div"); d.className="hint";
     d.textContent="Cloud sign-in unavailable right now — your progress is still saved on this device."; authbox.appendChild(d); return; }
   // This tab's sync is shown only while the shared session still names its account (TUN-128). One found gone or
   // replaced here ends, as a save would find it: the row never names another account, and nothing stays writable.
   if(cloudOn && !accountIs(_syncUser,_syncSub)) dropSync();
-  if(cloudOn){ _authShowsSignedIn=true; _authSaysSaved=status==="saved to cloud"; const row=document.createElement("div"); row.className="authrow";
+  if(cloudOn){ _authShowsSignedIn=true; _authSaysSaved=status==="saved to cloud"; _tempoHeld=cloudSync==="ready" && tempoHeld(progress); const row=document.createElement("div"); row.className="authrow";
     row.appendChild(document.createTextNode("☁️ Signed in as ")); const b=document.createElement("b"); b.textContent=gardenDisplayName(_syncUser);
     row.appendChild(b); row.appendChild(document.createTextNode(
       cloudSync==="ready" ? (_tempoHeld ? TEMPO_HELD : cloudResting ? CLOUD_RESTING.save : " — progress syncs across your devices.")

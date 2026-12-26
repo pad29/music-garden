@@ -61,6 +61,10 @@ const colSig = c => { const rows=[]; for(let r=0;r<ROWS;r++) if(grid[r][c]) rows
 function twinTowersCount(){ const set=new Set(ev.towerSigs);
   for(let c=0;c<COLS;c++) if(colStands(c)) set.add(colSig(c)); return set.size; }
 let ev=freshEv();
+// A check for a lesson cue that may wait behind a raised toast (toast's stillTrue, TUN-156): is the step on screen
+// still the one drawn when this was called? ev is new at every drawing (resetTransient) and only then, so Next,
+// another level, a visit elsewhere and back, and a sign-in's redraw all answer no.
+function onThisStep(){ const drawn=ev; return ()=>ev===drawn; }
 
 // hear a tool (block chord) — makes Tower vs Wobbler obvious by ear
 function playChordMidis(midis){ initAudio(); actx.resume(); const t=actx.currentTime+0.01;
