@@ -2,9 +2,9 @@
 
 Branch `orchestrator/listen-drag-melody/root` · Size S · follows TUN-132 (`reviews/TUN-132-opening-melody-gaps.md`)
 
-> **Building this? Start at *Design A — "postpone and yield"*, near the end.** The owner chose it on 2026-12-24 (D28), and
-> nothing of it is built. Everything before that section is the history of the approach it replaces (tracking each press
-> on Listen), which is what the code on this branch still does.
+> **Start at *Design A — "postpone and yield"*, near the end.** The owner chose it on 2026-12-24 (D28); it was built on
+> 2026-12-26, and *Build of design A*, after it, records that. Everything before *Design A* is the history of the approach
+> it replaced (tracking each press on Listen); none of that code is left.
 
 ## Plan (Claude)
 
@@ -777,7 +777,7 @@ does not: it arrives as a `pointermove`. Neither the fuzz nor the Chrome gesture
 
 ---
 
-# Design A — "postpone and yield" (chosen 2026-12-24, D28; not built)
+# Design A — "postpone and yield" (chosen 2026-12-24, D28; built 2026-12-26)
 
 ## The problem, for a reader starting here
 
@@ -1057,3 +1057,69 @@ I would build: A, because its ordinary long-press compromise is predictable and 
     faded on a level change (D28, item 1).
 
 The note under finding 9, on round 1's unrelated-focus delay, is open point (b).
+
+---
+
+# Build of design A (2026-12-26, a fresh session)
+
+The owner's standing delegation (D24) was reused on 2026-12-26, relayed by the coordinator: up to four GPT PR review rounds,
+the first included; stop if round 4 is not clean, if a new High or Blocker appears in round 2 or later, or to change the
+approach. The count starts afresh with this build.
+
+## Before building: GPT's check of the Play measurement (open points a and b)
+
+The measurement was repeated on `main`'s code with the audio clock moving. Question & Answer 6/9, times in ms from the entry, the
+same under both resume modes; "A" is `main` with the one effect design A has on this sequence.
+
+| | Notes | Automatic attacks | Field attacks |
+|---|---:|---|---|
+| 1. `main`, Listen untouched, Play clicked at 400 | 8 | 469, 747, 1025, 1302 | 430, 708, 986, 1263 |
+| 2. `main`, Listen untouched, Play at 500 | 8 | 469, 747, 1025, 1302 | 530, 808, 1086, 1363 |
+| 3. `main`, Listen down 100, dragged off 150, Play at 500 | 4 | none | 530, 808, 1086, 1363 |
+| 4. A, the same gesture as 3 | 8 | 569, 847, 1125, 1402 | 530, 808, 1086, 1363 |
+| 5. `main`, Listen untouched, Play at 340 | 4 | none | 370, 648, 926, 1203 |
+| 6. A, Listen down 100, dragged off 150, Play at 440 | 4 | none | 470, 748, 1026, 1303 |
+
+GPT (`gpt-6.3-astra`, fresh, read-only), verbatim. Its question 3 was whether the form to be built has a Blocker or High the record does
+not list:
+
+> **Q1 — WITHDRAW the High finding.** Verified both `js/` diffs are empty. Reproduced all six rows under both resume modes.
+>
+> The measurement is fair for scheduled notes. It simulates A’s timer restart without assuming the resulting overlap. One minor error: the fake audio clock advances after timer callbacks, making automatic attacks 1 ms early. Correcting that in memory preserved every count and confirmed matching pitches.
+>
+> The identical gesture genuinely changes from four notes to eight. But main already exhibits the same overlap with Listen untouched. D28 explicitly accepts this consequence until TUN-169. **Severity now: informational, no prerequisite to building A.**
+>
+> **Q2 — Confirmed.** Only `bookOpening()` populates `openingReady`, and only while `openingKeyDown` is nonzero. A pointer-only blur therefore cannot restart the timer. The guard concerned A+ exclusively. Keep the regression test.
+>
+> **Q3 — None.** No additional High or Blocker found in the recorded design.
+>
+> Q1: WITHDRAW (informational). Q2: Confirmed, no guard needed. Q3: None.
+
+So its High of the second design review is withdrawn, and nothing had to be settled before the build.
+
+## What was built
+
+- The press tracking is out: `js/level-engine.js`, `js/playback.js` and the docs went back to `main`'s versions first, and `origin/main`
+  was merged in.
+- **Postpone:** `openingPress()`, from Listen's primary `pointerdown`. **A gain per automatic copy:** `bookOpening()`. **Yield:**
+  `hushOpening()`, from Listen's click and from `leaveOpening()`.
+- **Two departures from the text above, both smaller than it.** `js/audio.js` and `js/goal-helpers.js` are untouched: `bookOpening()` borrows
+  `voiceBus` and `reverb` for the length of the booking, as `bookColumn()` does, so every voice follows without a new parameter. And
+  the code is about 20 lines, not 25 to 35.
+- Two comments and two doc sentences said a dragged-off Play press is lost "as Listen's is: TUN-155". Listen's no longer is; they now
+  name the owner's D12.
+
+## Tests
+
+- **The fake audio changed:** its clock moves with the timers, its gain nodes keep what is written to them, and `copies()` counts the notes
+  that are *heard*: booked, and not faded before they begin.
+- **Existing tests whose assertions changed: three.**
+  1. TUN-132 L1, Space down and then a pointer press on Listen, dragged off, then blur: expected silence, because the press cancelled. A press
+     leaves what Space keeps aside, so the call now plays once after the pause.
+  2. TUN-132 (Low), Listen during a live suspended wait: expected nothing *booked* before the click. Now nothing has *sounded* before it, and one
+     phrase is heard.
+  3. "Listen plays the melody every time it is pressed": the last click came while the automatic copy was about to begin, and counted two booked copies.
+     It now comes after the melody.
+- **New:** 27 cases under both resume modes, and two that need one. Of GPT's table in (c): all its rows marked "here", with the row for Play
+  as "books and fades exactly what `main` does". Rows 15 to 19 are TUN-169's.
+- **Mutations:** 24, on every new line. All caught.
