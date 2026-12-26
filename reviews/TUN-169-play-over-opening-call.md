@@ -166,3 +166,14 @@ Approved at dbb2456b14609a94c74542cc1c3f1107bb5a5747
 
 Approved, with nothing required. Both disagreements are settled: GPT moved finding 1 from High to Low, non-blocking, and withdrew finding 2. Its correction to
 this record (the 30 ms is audio-clock time) is made above. The optional tests for 1 and 2 are not added: they would pin a loss nobody wants.
+
+## Round 3: skipped (2026-12-26)
+
+Two of the four rounds are used. After the approval of dbb2456 the branch took in `origin/main` twice, and no code of this ticket's changed:
+
+- **c3f1896 (#253):** the code this was built on. The merge changed no file.
+- **932217a (#258 TUN-158, #259 TUN-160):** merged without conflicts. In the game, #258 changes what a cloud load does to rewards, the power card and Home's map
+  (`rewardLater`, `dropRewards`, `renderPkgs`). It touches neither `js/playback.js` nor the opening melody's clock, booking or fade, nor `openingFor` or
+  `resetTransient`; nothing it adds starts or stops the field or the melody, it only withholds rewards an old garden earned. #259 changes tests alone.
+
+So there is nothing new to review. The Low that stands from round 1 (a same-stage cloud redraw right after the ▶ Play click) is as it was: #258 does not change it.
