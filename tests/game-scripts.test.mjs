@@ -13,22 +13,37 @@ import { loadGame } from "./harness.mjs";
 
 // TUN-160: the suite's one crash that no game state explained. A race can't be replayed on demand, so this pins what
 // removes it: once the harness is imported, V8 never compiles a function with Maglev. A control without the harness
-// proves the same function does reach Maglev, or the check would pass on a V8 whose log it can't read.
+// proves the same function does reach Maglev, or the check would pass on a V8 whose log it can't read. The children
+// compile on the main thread (--no-concurrent-recompilation), so a slow machine can't leave a compile unfinished.
+const compiledBy = (withHarness, ...flags) => {
+  const src = `
+    ${withHarness ? `await import(${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)});` : ""}
+    const vm = (await import("node:vm")).default;
+    const hot = vm.runInContext("function tun160Hot(n){ let s = 0; for (let i = 0; i < n; i++) s += i % 7; return s; } tun160Hot", vm.createContext({}));
+    for (let i = 0; i < 40000; i++) hot(50);`;
+  const r = spawnSync(process.execPath, ["--maglev", "--no-concurrent-recompilation", "--trace-opt", ...flags, "--input-type=module", "-e", src], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stderr);
+  return new Set([...r.stdout.matchAll(/completed compiling.*tun160Hot.*\(target ([A-Z]+)/g)].map((m) => m[1]));
+};
+// Node builds V8 without Maglev on some processors (ppc64le, s390x): nothing to turn off there. A build that has it
+// and shows none in the control has a log this test can't read, which must fail, not skip.
+const maglevCheck = (built, control) => (control.has("MAGLEV") ? "check" : built ? "unreadable" : "skip");
+const MAGLEV_BUILT = Number(process.config.variables.v8_enable_maglev) === 1;
+
 test("importing the harness turns V8's Maglev compiler off, and leaves TurboFan on", (t) => {
-  const compiledBy = (withHarness) => {
-    const src = `
-      ${withHarness ? `await import(${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)});` : ""}
-      const vm = (await import("node:vm")).default;
-      const hot = vm.runInContext("function tun160Hot(n){ let s = 0; for (let i = 0; i < n; i++) s += i % 7; return s; } tun160Hot", vm.createContext({}));
-      for (let round = 0; round < 20; round++) { for (let i = 0; i < 2000; i++) hot(50); await new Promise((r) => setTimeout(r, 5)); }`;
-    const r = spawnSync(process.execPath, ["--maglev", "--trace-opt", "--input-type=module", "-e", src], { encoding: "utf8" });
-    assert.strictEqual(r.status, 0, r.stderr);
-    return new Set([...r.stdout.matchAll(/completed compiling.*tun160Hot.*\(target ([A-Z]+)/g)].map((m) => m[1]));
-  };
-  const control = compiledBy(false);
-  if (!control.has("MAGLEV") && !process.versions.v8.startsWith("13.6.")) return t.skip("this Node's V8 has no Maglev, or logs it differently");
-  assert.ok(control.has("MAGLEV"), "the control reaches Maglev: " + [...control]);
+  const control = compiledBy(false), verdict = maglevCheck(MAGLEV_BUILT, control);
+  if (verdict === "skip") return t.skip("this Node is built without Maglev");
+  assert.strictEqual(verdict, "check", "a Node built with Maglev shows none in its --trace-opt log: " + [...control]);
   assert.deepEqual([...compiledBy(true)], ["TURBOFAN"]);
+});
+
+test("the Maglev check skips only on a Node built without it, and fails on a log it can't read", () => {
+  assert.strictEqual(maglevCheck(false, new Set(["TURBOFAN"])), "skip");
+  assert.strictEqual(maglevCheck(true, new Set(["TURBOFAN"])), "unreadable");
+  assert.strictEqual(maglevCheck(true, new Set()), "unreadable");
+  assert.strictEqual(maglevCheck(true, new Set(["MAGLEV", "TURBOFAN"])), "check");
+  // The log of a real process that never uses Maglev gives the first two their input.
+  assert.deepEqual([...compiledBy(false, "--no-maglev")], ["TURBOFAN"]);
 });
 
 const TEMPO = '<input id="tempo" type="range" min="40" max="200" value="100">';

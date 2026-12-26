@@ -23,7 +23,7 @@ import v8 from "node:v8";
 import vm from "node:vm";
 import { gameScripts, applyPatches, joinScripts } from "./helpers/game-scripts.mjs";
 
-// Maglev, V8's middle compiler, is off for every test that loads the game (TUN-160). In Node 24's V8 (13.6)
+// Maglev, V8's middle compiler, is off for every test that loads the game through this file (TUN-160). In Node 24's V8 (13.6)
 // it can bake a top-level `let` into compiled code as a constant and lose track of it: when the first
 // reassignment lands while the compile runs on its background thread, the code keeps the new value for good.
 // setPalette reassigns ROWS, so a compiled lastCol() once in a while looped over the last palette's 14 rows
