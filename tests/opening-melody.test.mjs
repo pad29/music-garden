@@ -3,8 +3,10 @@
 // fake AudioContext that follows the browser's autoplay rule: a context made before the page has had a user gesture
 // starts suspended, its clock frozen at 0, and resume() starts it only once the page has had one (sticky
 // activation). Notes booked on a frozen clock are not lost: they all sound together the moment it runs. Every note
-// the game books is recorded with the clock's state at booking, and nothing the game booked is ever cancelled, so
-// "heard" is "booked".
+// the game books is recorded with the clock's state at booking. Since TUN-155 a booked note may still never be heard:
+// the automatic copy gives way to 🔊 Listen and to another level. So the fake's gain nodes keep what is written to
+// them, its clock moves with the timers, and `copies` counts the notes that are HEARD: whose attack comes before the
+// gain they are routed through reaches zero.
 //
 // Two browser behaviours are modelled where they differ: `pendingResume` — a resume() called before any gesture
 // stays pending and starts the clock at the next gesture (the Web Audio spec's pending resume promises; Chrome) —
@@ -26,11 +28,23 @@ const any = () => new Proxy(function () {}, {
   get: (t, p) => (p === Symbol.toPrimitive ? () => 0 : p === "then" ? undefined : any()),
   apply: () => any(), construct: () => any(), set: () => true });
 
+/** A gain node that keeps its connections, and in `writes` what is written to its gain: [how, value, time]. */
+class FakeGain {
+  constructor() { this.to = []; const writes = this.writes = [], rec = how => (v, t) => { writes.push([how, v, t]); };
+    this.gain = { value: 1, cancelScheduledValues() {}, setValueAtTime: rec("set"), linearRampToValueAtTime: rec("ramp"),
+      exponentialRampToValueAtTime: rec("exp"), setTargetAtTime: rec("target") }; }
+  connect(node) { if (!this.to.includes(node)) this.to.push(node); }   // the same connection twice is one connection (the spec)
+  disconnect() {}
+  /** When it reaches zero: from then on nothing routed through it is heard. */
+  get silentAt() { const w = this.writes.find(([, v]) => v === 0); return w ? w[2] : Infinity; }
+}
+
 /** The browser's audio, as the autoplay policy has it. `page.gesture()` is a user activation (sticky). */
 function browserAudio(w, { pendingResume, noUserActivation }) {
   const page = { activated: false, contexts: [] };
   class FakeAudioContext {
-    constructor() { this.state = page.activated ? "running" : "suspended"; this.currentTime = 0; this.ls = []; this.wants = false; page.contexts.push(this); }
+    constructor() { this.state = page.activated ? "running" : "suspended"; this.currentTime = 0; this.ls = []; this.wants = false; this.gains = []; page.contexts.push(this); }
+    createGain() { const n = new FakeGain(); this.gains.push(n); return n; }
     run() { this.state = "running"; this.wants = false;
       Promise.resolve().then(() => { for (const fn of this.ls) fn({ type: "statechange" }); }); }
     resume() { if (!("state" in this)) return Promise.resolve();   // a context too old to have a state has no statechange either
@@ -53,17 +67,20 @@ function browserAudio(w, { pendingResume, noUserActivation }) {
 
 /**
  * The 350 ms timers (the opening's, and the power card's reveal), on a clock of their own: `advance(ms)` runs those
- * due by then, in deadline order; `fire()` runs every one, including any a run sets. Other timers run as usual.
+ * due by then, in deadline order; `fire()` runs every one, including any a run sets. Other timers run as usual. A
+ * running audio clock moves with it.
  */
-function openingTimers(w) {
+function openingTimers(w, page) {
   let q = [], now = 0; const real = { set: w.setTimeout, clear: w.clearTimeout };
   w.setTimeout = (fn, ms, ...a) => { if (ms !== 350) return real.set(fn, ms, ...a);
     const t = { fn, a, due: now + ms, live: true }; q.push(t); return t; };
   w.clearTimeout = t => { if (t && q.includes(t)) t.live = false; else real.clear(t); };
+  const moveTo = ms => { for (const c of page.contexts) if (!("state" in c) || c.state === "running") c.currentTime += (ms - now) / 1000;
+    now = ms; };
   const advance = ms => { const end = now + ms;
     for (;;) { const t = q.filter(x => x.live && x.due <= end).sort((x, y) => x.due - y.due)[0];
-      if (!t) break; now = t.due; t.live = false; t.fn(...t.a); }
-    now = end; q = q.filter(x => x.live); };
+      if (!t) break; moveTo(t.due); t.live = false; t.fn(...t.a); }
+    moveTo(end); q = q.filter(x => x.live); };
   w.performance = { now: () => now };   // the game's performance.now() reads this same clock
   return { advance, fire() {   // run each timer due, and any it sets, stopping the clock at the last deadline
     for (let i = 0; i < 20 && q.some(x => x.live); i++) advance(Math.max(...q.filter(x => x.live).map(x => x.due)) - now); } };
@@ -91,7 +108,7 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
   const cloud = deferred(); let page, timers;
   const g = loadGame({ fresh: true, elements: { listen, nextBtn: next, home, loop, play, jam, homeclose, homeoverlay,
     landingUser, landingPass, landingDo }, setup: w => {
-    page = browserAudio(w, { pendingResume, noUserActivation }); timers = openingTimers(w);
+    page = browserAudio(w, { pendingResume, noUserActivation }); timers = openingTimers(w, page);
     w.addEventListener = (type, fn) => { windowLs.push({ type, fn }); };
     w.removeEventListener = (type, fn) => { const i = windowLs.findIndex(l => l.type === type && l.fn === fn); if (i >= 0) windowLs.splice(i, 1); };
     if (progress) w.localStorage.setItem("mg_progress", JSON.stringify(progress));
@@ -109,7 +126,9 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
     }
   } });
   const notes = [];
-  g.voice = (instr, freq, t) => { notes.push({ freq, t, state: g.actx && g.actx.state }); };
+  const realVoice = g.voice;
+  g.voice = (instr, freq, t) => { const n = { freq, t, state: g.actx && g.actx.state };   // …and, out of a failure's printout, its route
+    Object.defineProperty(n, "bus", { value: g.voiceBus }); notes.push(n); };
   const tap = () => { page.gesture(); g.initAudio(); g.actx.resume(); };   // a tap on the field: grid.js's first-gesture unlock
   /** The first tap, and then the opening's pause after the clock starts. */
   const unlock = async () => { tap(); await settle(); timers.fire(); await settle(); };
@@ -124,20 +143,23 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
     preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} };
     for (const l of windowLs.filter(l => l.type === type)) l.fn(e); };
   return { g, page, timers, listen, next, home, loop, play, jam, homeclose, homeoverlay, notes, cloud, tap, unlock, played,
-    landingSignIn, releaseLookup, win };
+    landingSignIn, releaseLookup, win, realVoice };
 }
-/** How many whole copies of `phrase` the booked notes hold (and that they hold nothing else). */
-function copies(g, notes, phrase) {
+/** The notes that are heard: booked, and not faded out before they begin. */
+const heard = notes => notes.filter(n => !(n.bus instanceof FakeGain) || n.t < n.bus.silentAt);
+/** How many whole copies of `phrase` the notes heard hold (and that they hold nothing else). */
+function copies(g, booked, phrase) {
+  const notes = heard(booked);
   const want = phrase.map(([r]) => g.midiToFreq(g.MIDI[r])).sort((a, b) => a - b);
   const got = notes.map(n => n.freq);
   const n = Math.floor(got.length / want.length);
-  assert.equal(got.length, n * want.length, `only whole copies of the phrase were booked (got ${got.length} notes for a ${want.length}-note phrase)`);
+  assert.equal(got.length, n * want.length, `only whole copies of the phrase were heard (got ${got.length} notes for a ${want.length}-note phrase)`);
   const sorted = got.slice().sort((a, b) => a - b), expect = [];
   for (const f of want) for (let i = 0; i < n; i++) expect.push(f);
   assert.deepEqual(sorted, expect.sort((a, b) => a - b), "the notes are the phrase's, nothing else");
   return n;
 }
-/** Exactly one copy, every note of it booked on a running clock. */
+/** Exactly one copy heard, and every note booked on a running clock. */
 function onceRunning(g, notes, phrase) {
   assert.equal(copies(g, notes, phrase), 1);
   assert.deepEqual(notes.filter(n => n.state !== "running"), [], "nothing booked on a clock that was not running");
@@ -491,8 +513,8 @@ test("Listen plays the melody every time it is pressed — after a reload's sile
   notes.length = 0;
   home.onclick(); g.openPkg(QA, CALM_BOLD); timers.fire(); await settle();
   assert.equal(copies(g, notes, g.curCall()), 1, "the opening of the level the player opened");
-  listen.onclick(); await settle();
-  assert.equal(copies(g, notes, g.curCall()), 2, "and Listen on top of it");
+  timers.advance(3000); listen.onclick(); await settle();
+  assert.equal(copies(g, notes, g.curCall()), 2, "and Listen after it (over it, Listen takes its place: TUN-155)");
 });
 
 test("a fresh visitor: nothing plays behind the landing screen and the buddy picker", async () => {
@@ -1037,13 +1059,13 @@ test("TUN-132 L1: an interruption inside the wait, recovered while Space is down
   }
 });
 
-test("TUN-132 L1: Space down, then a primary pointer press on Listen (it cancels), then blur: the blur does not bring back what the press cancelled", async () => {
+test("TUN-132 L1: Space down, then a primary pointer press on Listen, dragged off, then blur: the press leaves what Space keeps aside, the call once after the pause (TUN-155)", async () => {
   const { timers, notes, listen, played, g } = pageLoad({ progress: progressOn("intro", 0) });
   await played();
   g.openPkg(QA, CALM_BOLD);
   timers.advance(340); listen.fire("keydown", { key: " " }); timers.advance(30);   // kept aside at 350
-  listen.fire("pointerdown"); listen.fire("blur"); await settle(); timers.fire(); await settle();
-  assert.deepEqual(notes, []);
+  listen.fire("pointerdown"); listen.fire("blur");
+  await afterPause(timers, notes, () => onceRunning(g, notes, g.curCall()));
 });
 
 test("TUN-132 L1: Space down on Listen while 🏠 Home comes up over the deadline, then blur: nothing through the blur; once after Close's pause", async () => {
@@ -1086,8 +1108,8 @@ test("TUN-132 (Low): 🔊 Listen during a live half-second wait, the clock's run
     timers.advance(100);
     listen.fire("pointerdown"); page.gesture(); g.actx.resume(); await settle();   // the press starts the clock
     assert.equal(page.contexts[0].state, "running");
-    assert.deepEqual(notes, [], `${label}: nothing before the click`);
-    timers.advance(30); listen.onclick(); timers.fire(); await settle(); timers.advance(1000); await settle();
+    timers.advance(30); assert.deepEqual(heard(notes).filter(n => n.t <= g.actx.currentTime), [], `${label}: nothing has sounded before the click`);
+    listen.onclick(); timers.fire(); await settle(); timers.advance(1000); await settle();
     onceRunning(g, notes, g.curCall());
   }
 });
@@ -1404,4 +1426,311 @@ test("TUN-132 round 4: Space held, an early right-press on ▶ Play blurs Listen
   onceRunning(g, notes, g.curCall());
   timers.advance(50); win("pointerup", { target: play, button: 2 }); await realTurn(); timers.fire(); await settle();
   onceRunning(g, notes, g.curCall());
+});
+
+// ---- TUN-155: the automatic melody is a guest — it gives way to Listen, and no pointer press is followed -----------
+
+for (const [mode, pendingResume] of RESUME_MODES) {
+  const check = (name, run) => test(`TUN-155 ${name} [${mode}]`, run);
+  /** `at(ms)` moves to that time after the entry; `press()` is a primary pointerdown on Listen (a press dragged off is
+   *  that and nothing more: no click ever comes); `starts()` is each note heard, in order: when it begins, in ms after
+   *  the entry, and its pitch. */
+  const withClock = t => { let now = 0; const t0 = t.page.contexts[0]?.currentTime ?? 0;
+    Object.defineProperty(t, "ctx", { get: () => t.page.contexts[0] });
+    t.at = async ms => { t.timers.advance(ms - now); now = ms; await settle(); };
+    t.press = (props = {}) => t.listen.fire("pointerdown", props);
+    t.starts = () => heard(t.notes).map(n => [Math.round((n.t - t0) * 1000), n.freq]);
+    t.silent = why => assert.deepEqual(t.notes, [], why);
+    return t; };
+  /** 6/9 (or `lvl` of `pkg`) entered from Home on a running clock. */
+  const entered = async (pkg = QA, lvl = CALM_BOLD) => {
+    const t = pageLoad({ progress: progressOn("intro", 0), pendingResume });
+    await t.played(); withClock(t); t.g.openPkg(pkg, lvl); return t; };
+  /** 6/9 entered while a signed-in boot's cloud pull is still out: `lands(pkg, lvl)` lets it land there. */
+  const enteredEarly = async () => {
+    const t = pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, pendingResume });
+    await settle(); t.tap(); await settle(); withClock(t); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD);
+    t.lands = async (pkg, lvl) => { t.cloud.resolve(progressOn(pkg, lvl, { updatedAt: 2 })); await settle(); assert.equal(t.g.levelIdx, lvl); };
+    return t; };
+  /** The notes of a phrase booked at `ms`, as `starts()` gives them. */
+  const phraseAt = (t, phrase, ms) => Array.from(phrase, ([r, c]) => [Math.round(ms + 120 + c * t.g.stepDur()), t.g.midiToFreq(t.g.MIDI[r])]);
+
+  check("pressed on Listen inside the pause and dragged off: the melody once, 350 ms after the press", async () => {
+    for (const [pkg, lvl] of [[QA, CALM_BOLD], [ECHO_PKG, ECHO_LVL]]) for (const down of [0, 100, 349]) {
+      const t = await entered(pkg, lvl), phrase = t.g.curStage().call ? t.g.curCall() : t.g.curStage().echo;
+      await t.at(down); t.press();
+      await t.at(down + 349); t.silent(`down at ${down}: nothing before the pause is over`);
+      await t.at(down + 350); onceRunning(t.g, t.notes, phrase);
+      await t.at(8000); onceRunning(t.g, t.notes, phrase);
+      assert.deepEqual(t.starts(), phraseAt(t, phrase, down + 350));
+    }
+  });
+
+  check("three presses, each dragged off: once, 350 ms after the last; a press once the melody has begun changes nothing", async () => {
+    const t = await entered();
+    for (const ms of [300, 600, 900]) { await t.at(ms); t.press(); }
+    await t.at(1249); t.silent("the last press's pause"); await t.at(1250); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.at(1500); t.press(); await t.at(8000); onceRunning(t.g, t.notes, t.g.curCall());
+    assert.deepEqual(t.starts(), phraseAt(t, t.g.curCall(), 1250));
+  });
+
+  check("a right or middle press on Listen: the call at its own 350 ms", async () => {
+    for (const button of [1, 2]) {
+      const t = await entered(); await t.at(100); t.press({ button });
+      await t.at(350); onceRunning(t.g, t.notes, t.g.curCall());
+    }
+  });
+
+  check("dragged off Listen, then Tab away before the melody (no Space): its time does not move (open point b)", async () => {
+    const t = await entered(); await t.at(300); t.press(); await t.at(500); t.listen.fire("blur");
+    await t.at(649); t.silent("not yet"); await t.at(650); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.at(8000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a completed press, its click inside the pause or before the first note: Listen's copy only, and the next level's plays", async () => {
+    for (const [down, click] of [[100, 150], [340, 370], [300, 649], [0, 350], [200, 550], [200, 650]]) {
+      const t = await entered(); await t.at(down); t.press(); await t.at(click); t.listen.onclick();
+      onceRunning(t.g, t.notes, t.g.curCall());   // right after the click, so no automatic copy passes for Listen's
+      assert.deepEqual(t.starts(), phraseAt(t, t.g.curCall(), click));
+      await t.at(8000); onceRunning(t.g, t.notes, t.g.curCall());
+      t.notes.length = 0; t.g.openPkg(ECHO_PKG, ECHO_LVL); await t.at(8349); t.silent(); await t.at(8350);
+      await t.at(15000); onceRunning(t.g, t.notes, t.g.curStage().echo);
+    }
+  });
+
+  check("a late or slow press: the melody begins, and Listen's click fades it and plays the whole phrase (D28)", async () => {
+    // [down, click, how many automatic notes were heard first]. Booked at 550: attacks at 670, 948, 1226, 1503.
+    for (const [down, click, cut] of [[200, 700, 1], [200, 1000, 2], [200, 1600, 4]]) {
+      const t = await entered(), call = t.g.curCall(); await t.at(down); t.press();
+      await t.at(click); t.listen.onclick(); await t.at(8000);
+      assert.deepEqual(t.starts(), [...phraseAt(t, call, 550).slice(0, cut), ...phraseAt(t, call, click)]);
+      const fades = new Set(t.notes.slice(0, 4).map(n => n.bus));
+      assert.equal(fades.size, 1, "one gain for the whole automatic copy");
+      assert.deepEqual([...fades][0].writes.map(([how, v]) => [how, v]), [["set", 1], ["ramp", 0]]);
+      assert.equal(t.notes[4].bus, t.g.voiceBus, "Listen's own copy is on the melody bus, as ever");
+    }
+  });
+
+  check("a press held until the melody has finished plays it again on release: two whole copies, in turn (D28)", async () => {
+    const t = await entered(), call = t.g.curCall(); await t.at(200); t.press();
+    await t.at(5000); t.listen.onclick(); await t.at(9000);
+    assert.equal(copies(t.g, t.notes, call), 2);
+    assert.deepEqual(t.starts(), [...phraseAt(t, call, 550), ...phraseAt(t, call, 5000)]);
+  });
+
+  check("every click on Listen plays, with a second mouse button held (its press comes as a move: no pointerdown) or not", async () => {
+    const t = await entered(); await t.at(200); t.press();   // dragged off with the right button down, too
+    await t.at(4000); assert.equal(copies(t.g, t.notes, t.g.curCall()), 1);
+    t.listen.onclick(); assert.equal(copies(t.g, t.notes, t.g.curCall()), 2);
+    await t.at(8000); t.listen.onclick(); assert.equal(copies(t.g, t.notes, t.g.curCall()), 3);
+    t.listen.onclick(); assert.equal(copies(t.g, t.notes, t.g.curCall()), 4, "Listen's own copies are never faded, as on main");
+  });
+
+  check("Space or Enter on Listen while the melody sounds: it fades and the phrase plays whole", async () => {
+    for (const key of [" ", "Enter"]) {
+      const t = await entered(), call = t.g.curCall(); await t.at(600); t.listen.fire("keydown", { key });
+      if (key === " ") { await t.at(650); t.listen.fire("keyup", { key }); }
+      await t.at(650); t.listen.onclick(); await realTurn(); await t.at(8000);
+      assert.deepEqual(t.starts(), [...phraseAt(t, call, 350).slice(0, 1), ...phraseAt(t, call, 650)]);
+    }
+  });
+
+  check("Space keeps the melody aside, then a completed pointer press: Listen's copy only", async () => {
+    const t = await entered(); await t.at(340); t.listen.fire("keydown", { key: " " }); await t.at(400); t.press();
+    await t.at(450); t.listen.onclick(); t.listen.fire("keyup", { key: " " }); await realTurn();
+    await t.at(8000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a cloud move to another melody level while Listen is held (the ticket's second case)", async () => {
+    for (const [click, copiesHeard] of [[null, 1], [640, 1], [700, 1], [6000, 2]]) {   // the new level's melody: booked at 650, first note 770
+      const t = await enteredEarly(); await t.at(300); t.press(); await t.lands(ECHO_PKG, ECHO_LVL);
+      const echo = t.g.curStage().echo;
+      await t.at(click === 640 ? 640 : 649); t.silent("the new level's own pause");
+      if (click) { await t.at(click); t.listen.onclick(); }
+      await t.at(12000); assert.equal(copies(t.g, t.notes, echo), copiesHeard, `click at ${click}`);
+      assert.deepEqual(t.starts(), [...(click === null || click === 6000 ? phraseAt(t, echo, 650) : []), ...(click ? phraseAt(t, echo, click) : [])]);
+    }
+  });
+
+  check("a cloud move after the melody began: it fades, and only the new level's plays from there", async () => {
+    const t = await enteredEarly(), call = t.g.curCall(); await t.at(500); await t.lands(ECHO_PKG, ECHO_LVL);
+    await t.at(8000);
+    assert.deepEqual(t.starts(), [...phraseAt(t, call, 350).slice(0, 1), ...phraseAt(t, t.g.curStage().echo, 850)]);
+  });
+
+  check("…and booked but not begun, it is never heard: over the new level's, or in a level with no melody", async () => {
+    let t = await enteredEarly(); await t.at(400); await t.lands(ECHO_PKG, ECHO_LVL); await t.at(8000);
+    onceRunning(t.g, t.notes, t.g.curStage().echo);
+    t = await enteredEarly(); await t.at(400); await t.lands("intro", 0); await t.at(8000);
+    assert.equal(t.notes.length, 4); assert.deepEqual(t.starts(), []);
+  });
+
+  check("a redraw of the same stage (the cloud load lands on it) fades nothing: before, during and after the melody, once", async () => {
+    for (const ms of [200, 400, 900, 4000]) {
+      const t = await enteredEarly(); await t.at(ms); await t.lands(QA, CALM_BOLD); await t.at(8000);
+      onceRunning(t.g, t.notes, t.g.curCall()); assert.deepEqual(t.starts(), phraseAt(t, t.g.curCall(), 350));
+    }
+  });
+
+  check("a redraw of the same stage keeps the copy within reach: Listen's click after it still fades it", async () => {
+    const t = await enteredEarly(), call = t.g.curCall(); await t.at(400); await t.lands(QA, CALM_BOLD);
+    await t.at(700); t.listen.onclick(); await t.at(8000);
+    assert.deepEqual(t.starts(), [...phraseAt(t, call, 350).slice(0, 1), ...phraseAt(t, call, 700)]);
+  });
+
+  check("the same level entered again from Home, Next, or a level with no melody, while the melody sounds: it fades", async () => {
+    let t = await entered(); const call = t.g.curCall();
+    await t.at(700); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD); await t.at(8000);
+    assert.deepEqual(t.starts(), [...phraseAt(t, call, 350).slice(0, 1), ...phraseAt(t, call, 1050)], "a fresh entry");
+
+    t = await entered(); await t.at(700); t.g.openPkg("intro", 0); await t.at(8000);
+    assert.deepEqual(t.starts(), phraseAt(t, call, 350).slice(0, 1), "a level with no melody");
+
+    t = await entered(); await t.at(700); const auto = t.notes.slice(); finishStep(t.g, t.next, t.notes, t.play); t.next.onclick();
+    assert.equal(heard(auto).length, 1, "Next"); await t.at(8000); assert.equal(t.g.lessonStepIdx, 1);
+    onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("🏠 Home opened and closed with Listen held: Home's fresh pause, then the click (rounds 1 and 2)", async () => {
+    for (const [click, cut] of [[1400, 0], [1600, 1]]) {   // booked at 1350, first note 1470
+      const t = await entered(), call = t.g.curCall(); await t.at(200); t.press();
+      await t.at(400); t.home.onclick(); await t.at(1000); t.silent("behind Home"); t.homeclose.onclick();
+      await t.at(1349); t.silent("Close's pause");
+      await t.at(click); t.listen.onclick(); await t.at(8000);
+      assert.deepEqual(t.starts(), [...phraseAt(t, call, 1350).slice(0, cut), ...phraseAt(t, call, click)]);
+    }
+  });
+
+  check("🏠 Home over a melody that has begun does not fade it, and Close plays nothing more: once", async () => {
+    const t = await entered(); await t.at(500); t.home.onclick(); await t.at(700); t.homeclose.onclick();
+    await t.at(8000); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a live suspended wait keeps its end, 850 ms, through any number of presses, and through 🏠 Home", async () => {
+    for (const home of [false, true]) for (const [starts, plays] of [[850, true], [851, false]]) {
+      const t = withClock(await suspendedNav(pendingResume)), what = `clock at ${starts}${home ? ", Home" : ""}`;
+      await t.at(400); t.press(); await t.at(800); t.press();
+      if (home) { await t.at(820); t.home.onclick(); }
+      await t.at(starts); t.press(); t.silent(what); t.clockStarts(); await settle();
+      if (home) { t.silent(`${what}: held behind Home`); t.homeclose.onclick(); await t.at(starts + 349); t.silent(what); await t.at(starts + 350); }
+      if (plays) onceRunning(t.g, t.notes, t.g.curCall()); else t.silent(what);
+      await t.at(9000); if (plays) onceRunning(t.g, t.notes, t.g.curCall()); else t.silent(what);
+    }
+  });
+
+  check("the clock suspended from the entry, Listen pressed at 300 ms and dragged off, an unrelated tap: the press moves no time", async () => {
+    for (const [tap, plays] of [[850, true], [851, false], [1000, false]]) {
+      const t = withClock(await suspendedNav(pendingResume)); await t.at(300); t.press();
+      await t.at(tap); t.clockStarts(); await settle(); await t.at(9000);
+      if (plays) onceRunning(t.g, t.notes, t.g.curCall()); else t.silent(`a tap at ${tap}`);
+    }
+  });
+
+  check("a pending pause on a clock that exists but stands still keeps its deadline through a press dragged off (GPT, PR review round 1)", async () => {
+    for (const [starts, plays] of [[850, true], [851, false]]) {   // suspended before the entry: due at 350, the wait's end 850
+      const t = pageLoad({ progress: progressOn("intro", 0), pendingResume }); t.timers.fire(); await settle(); t.g.initAudio();
+      t.page.gesture(); t.home.onclick(); t.g.openPkg(QA, CALM_BOLD); t.page.expire(); withClock(t);
+      assert.equal(t.ctx.state, "suspended");
+      await t.at(300); t.press(); await t.at(starts); t.silent("suspended"); t.page.gesture(); t.g.actx.resume(); await settle();
+      if (plays) onceRunning(t.g, t.notes, t.g.curCall()); else t.silent("the wait ran out");
+      await t.at(9000); assert.equal(copies(t.g, t.notes, t.g.curCall()), plays ? 1 : 0);
+    }
+    const t = await entered(); await t.at(200); t.ctx.interrupt(); await t.at(300); t.press();   // due at 350 still
+    await t.at(400); t.silent("interrupted"); t.ctx.recover(); await settle(); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("an interruption (iOS), before the deadline or inside the wait, with presses dragged off during it: once, when it ends", async () => {
+    let t = await entered(); await t.at(200); t.ctx.interrupt(); await t.at(300); t.press();
+    await t.at(2000); t.press(); t.silent("interrupted"); t.ctx.recover(); await settle(); onceRunning(t.g, t.notes, t.g.curCall());
+    await t.at(8000); onceRunning(t.g, t.notes, t.g.curCall());
+
+    t = withClock(await suspendedEntry(pendingResume)); await t.at(100); t.press(); await t.at(200); t.ctx.interrupt();
+    await t.at(3000); t.press(); t.ctx.recover(); await settle(); onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("a context too old to report a state counts as running: a press dragged off restarts the pause", async () => {
+    const t = pageLoad({ progress: progressOn("intro", 0), pendingResume }); await t.played(); delete t.page.contexts[0].state;
+    withClock(t); t.g.openPkg(QA, CALM_BOLD); await t.at(300); t.press();
+    await t.at(649); t.silent("restarted"); await t.at(650); assert.equal(copies(t.g, t.notes, t.g.curCall()), 1);
+  });
+
+  check("after a reload, a press on Listen dragged off gives nothing back: silent (D7); its click plays", async () => {
+    const t = pageLoad({ progress: progressOn(QA, CALM_BOLD), pendingResume }); t.timers.fire(); t.tap(); await settle(); withClock(t);
+    t.press(); await t.at(3000); t.silent("silent until Listen"); t.press(); t.listen.onclick(); await t.at(8000);
+    onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  check("▶ Play fades nothing, as on main: clicked before the melody is booked, the field only; after, both (TUN-169)", async () => {
+    for (const [down, clicked, total] of [[null, 340, 4], [100, 440, 4], [null, 500, 8], [100, 500, 8]]) {
+      const t = await entered();
+      try {
+        if (down !== null) { await t.at(down); t.press(); }
+        await t.at(clicked); const auto = t.notes.slice(); assert.equal(auto.length, total - 4);
+        t.play.onclick(); await t.at(clicked + 1000); t.ctx.currentTime += 30; t.g.pump(); t.g.stop();
+        assert.equal(copies(t.g, t.notes, t.g.curCall()), total / 4, `press ${down}, Play ${clicked}`);
+        for (const n of auto) assert.deepEqual(n.bus.writes, [], "nothing written to the automatic copy's gain");
+      } finally { if (t.g.playing) t.g.stop(); }
+    }
+  });
+
+  check("the fade: 15 ms on the copy's own clock, from the click — just before a note, during one, and on a clock that stands still", async () => {
+    for (const [click, frozen] of [[664, false], [700, false], [900, true]]) {   // booked at 550, first note 670
+      const t = await entered(); await t.at(200); t.press(); await t.at(700 < click ? 700 : click);
+      if (frozen) { t.ctx.interrupt(); await t.at(click); }
+      const now = t.ctx.currentTime, gain = t.notes[0].bus; t.listen.onclick();
+      assert.deepEqual(gain.writes, [["set", 1, now], ["ramp", 0, now + 0.015]]);
+      assert.equal(heard(t.notes.slice(0, 4)).length, 1, "a note that begins inside the fade is a fragment; the later ones are not heard");
+      t.g.hushOpening(); assert.equal(gain.writes.length, 2, "faded once, then forgotten");
+      if (frozen) { t.ctx.recover(); await settle(); }
+      const at = frozen ? 700 : click;   // where the clock stands
+      assert.deepEqual(t.starts().slice(1), phraseAt(t, t.g.curCall(), at), "Listen's phrase, whole, even on a clock that stands still");
+    }
+  });
+
+  check("an interruption after the melody was booked, and a cloud move before it ends: only the new level's plays (GPT's test pass)", async () => {
+    const t = await enteredEarly(); await t.at(400); t.ctx.interrupt(); await t.at(450); await t.lands(ECHO_PKG, ECHO_LVL);
+    await t.at(1000); t.ctx.recover(); await settle(); await t.at(9000);
+    assert.deepEqual(t.starts(), phraseAt(t, t.g.curStage().echo, 400), "the clock stood still at 400; the new level's was waiting for it");
+  });
+
+  check("Space keeps a resumed call aside, a blur releases it, a drag postpones it, and Enter takes over on a frozen clock (GPT's test pass)", async () => {
+    const t = withClock(await suspendedNav(pendingResume)), call = t.g.curCall();
+    await t.at(340); t.listen.fire("keydown", { key: " " }); await t.at(400); t.press(); await t.at(425); t.clockStarts(); await settle();   // the audio clock starts here: 425 behind
+    await t.at(450); t.listen.fire("blur"); await t.at(775); t.press();   // before the blur's own 350 ms are up
+    await t.at(1124); t.silent("postponed"); await t.at(1125); assert.deepEqual(t.starts(), phraseAt(t, call, 700));
+    await t.at(1155); t.ctx.interrupt(); await t.at(1300); t.listen.fire("keydown", { key: "Enter" }); t.listen.onclick();
+    await t.at(1500); t.ctx.recover(); await settle(); await t.at(9000); assert.deepEqual(t.starts(), phraseAt(t, call, 730));
+  });
+
+  check("a copy booked on another audio context is left alone", async () => {
+    const t = await entered(); await t.at(400); const gain = t.notes[0].bus, was = t.g.actx;
+    t.g.actx = { currentTime: 99 }; t.g.hushOpening(); t.g.actx = was;
+    assert.deepEqual(gain.writes, []);
+  });
+}
+
+test("TUN-155: every voice of the automatic copy — synth, decoded sample, loading fallback — reaches the melody bus and the reverb only through its one gain", async () => {
+  for (const [what, instr, bank] of [["music box", "musicbox"], ["piano, decoded", "piano", { ready: true, buffers: { 60: { duration: 3 } } }],
+    ["piano, still loading", "piano"], ["guitar, still loading (its pluck)", "guitar"], ["marimba, still loading", "marimba"]]) {
+    const t = pageLoad({ progress: progressOn("intro", 0) }); await t.played(); const { g } = t, ctx = t.page.contexts[0], V = g.voiceBus, R = g.reverb;
+    g.voice = (_, ...a) => t.realVoice(instr, ...a);   // the harness's #instr has no value of its own
+    let sampled = 0; const sample = g.sampleVoice; g.sampleVoice = (...a) => { const r = sample(...a); if (r) sampled++; return r; };
+    g.openPkg(QA, CALM_BOLD); if (bank) g.sampleBank[instr] = bank;
+    const before = ctx.gains.length; t.timers.fire(); await settle();
+    const made = ctx.gains.slice(before), direct = made.filter(n => n.to.includes(V) || n.to.includes(R));
+    assert.equal(direct.length, 1, `${what}: one gain reaches the buses`);
+    assert.deepEqual([direct[0].to.length, direct[0].to[0] === V, direct[0].to[1] === R], [2, true, true], `${what}: the dry sound and the reverb`);
+    assert.equal(made.filter(n => n.to.includes(direct[0])).length, 4, `${what}: all four notes go through it`);
+    assert.equal(sampled, bank ? 4 : 0, what);
+    assert.ok(g.voiceBus === V && g.reverb === R, `${what}: the buses are back`);
+    const mid = ctx.gains.length; t.listen.onclick();
+    assert.equal(ctx.gains.slice(mid).filter(n => n.to.includes(V) && n.to.includes(R)).length, 4, `${what}: Listen's notes go straight to the buses`);
+  }
+});
+
+test("TUN-155: a booking that throws gives the buses back", async () => {
+  const t = pageLoad({ progress: progressOn("intro", 0) }); await t.played();
+  const { g } = t, V = g.voiceBus, R = g.reverb; g.playPhrase = () => { throw new Error("no phrase"); };
+  assert.throws(() => g.bookOpening([[0, 0]]), /no phrase/);
+  assert.ok(g.voiceBus === V && g.reverb === R);
 });

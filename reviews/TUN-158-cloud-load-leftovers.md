@@ -151,3 +151,12 @@ other reveals stop at the load.
 
 **Round 2: skipped.** The delta since the approved head is that sentence and this record; no code or test changed. The
 owner's standing delegation (reused 2026-12-26) allows skipping a re-review. Rounds used: 1 of 4.
+
+### After taking in `main` (TUN-155, `c3f1896`)
+
+**GPT re-review: skipped.** The merge had no conflicts, and its files, this note aside, are exactly those of the trial merge
+tested beforehand (git tree `aa6113d`), so there was nothing new to review. Rounds used: still 1 of 4.
+
+**Tests on this merge.** The two slow tooling files, `tests/gpt-lock-extra.test.mjs` and `tests/workflow-scripts.test.mjs`,
+are left to CI this time, which runs every file; the other 96 also run locally. On the trial merge the two ran locally:
+99 passed, 5 skipped, and one timed out starting a process, then passed when run alone.
