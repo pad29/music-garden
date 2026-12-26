@@ -220,7 +220,7 @@ function stageComplete(){ confetti(); const L=currentLevel();
   else toast("🌟 You did it — the whole garden is awake!", false, onThisStep());
   pendingReveal=L.reveal||null;                       // surprise reveal fires after the card is claimed
   const fam=(curStage().famous)||L.famous;            // a famous example? reveal it as the reward, after the power card
-  if(fam){ pendingFamous=fam; if(!L.power) setTimeout(()=>{ const id=pendingFamous; pendingFamous=null; revealFamous(id); }, 700); }
+  if(fam){ pendingFamous=fam; if(!L.power) rewardLater(()=>{ const id=pendingFamous; pendingFamous=null; revealFamous(id); }, 700); }
   if(L.power) showPower(L.power); else toast("🎉 Level complete!", false, onThisStep());
   checkEvolve();                                      // arc complete? companion evolves (deferred behind the card)
 }
@@ -228,6 +228,13 @@ function stageComplete(){ confetti(); const L=currentLevel();
 function markPackageLevelDone(){ if(!isPackageScope()) return;   // the Studio and quests have no package to advance
   const pp=pkgProg(requirePackageId());
   if((pp.done||0)<levelIdx+1){ pp.done=levelIdx+1; savePackageProgress(); renderWorld(true); } }
+// A reward belongs to the garden that earned it (TUN-158). A cloud load puts another in its place (signedInRun gives
+// `progress` a new object, and nothing else does while the game runs): a reward still on its timer then does nothing, on
+// the same stage too, which the catalog shares. A redraw of the same garden keeps it.
+function rewardLater(fn,ms){ const earned=progress; setTimeout(()=>{ if(progress===earned) fn(); },ms); }
+// …and what waited behind a card goes, with the power card itself: closed later, it would claim the loaded garden's own
+// evolution. applyProgress calls this before it draws, so a card the loaded garden raises keeps what it holds.
+function dropRewards(){ pendingReveal=pendingFamous=null; pendingEvolve=false; powoverlay.style.display="none"; }
 // power card: each completed level awards a named "power" (unlocks re-framed as abilities)
 const powoverlay=document.getElementById("powoverlay");
 function showPower(p){ document.getElementById("powem").textContent=p.em;
@@ -236,8 +243,8 @@ function showPower(p){ document.getElementById("powem").textContent=p.em;
   powoverlay.style.display="flex"; }
 function closePow(){ powoverlay.style.display="none";
   if(pendingEvolve){ pendingEvolve=false; playEvolve(); }                  // companion grows after the card is claimed
-  if(pendingReveal){ const r=pendingReveal, at=curStage(), here=onThisStep(); pendingReveal=null; setTimeout(()=>{ if(curStage()===at) r(here); },350); }   // not on a stage drawn since (a cloud load): it would play that field over its opening melody (TUN-125)
-  if(pendingFamous){ const id=pendingFamous; pendingFamous=null; setTimeout(()=>revealFamous(id),450); } }   // famous example plays as the reward, after the card
+  if(pendingReveal){ const r=pendingReveal, at=curStage(), here=onThisStep(); pendingReveal=null; rewardLater(()=>{ if(curStage()===at) r(here); },350); }   // not on another stage (the player moved on): it would play that field over its opening melody (TUN-125)
+  if(pendingFamous){ const id=pendingFamous; pendingFamous=null; rewardLater(()=>revealFamous(id),450); } }   // famous example plays as the reward, after the card
 document.getElementById("powclose").onclick=closePow;
 powoverlay.onclick=e=>{ if(e.target===powoverlay) closePow(); };
 // package-complete congrats (shown on the goal-less free-play finale): names newly unlocked packages
@@ -254,7 +261,7 @@ function showCongrats(pkgId, finalPower){
     : "This whole path is yours to wander now. More gardens are growing — check back soon! 🌱";
   congratsoverlay.style.display="flex"; }
 function dismissCongrats(goHome){ congratsoverlay.style.display="none";
-  if(pendingEvolve){ pendingEvolve=false; setTimeout(playEvolve,250); }
+  if(pendingEvolve){ pendingEvolve=false; rewardLater(playEvolve,250); }
   if(goHome) openHome(); }
 document.getElementById("congratsHome").onclick=()=>dismissCongrats(true);
 document.getElementById("congratsStay").onclick=()=>dismissCongrats(false);
