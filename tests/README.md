@@ -13,7 +13,8 @@ suite needs Node 22.15+ or 23.5+, for `node:module`'s `registerHooks`. So a
 test must pass on Linux as well as on the owner's Windows machine: no Windows paths or CRLF assumptions,
 and a test that only means something on one OS says so in its `skip` reason, which the run prints — today
 the GPT lock's busy-directory test, Windows-only, and its tests that need POSIX permissions, `ulimit -f` or
-a tab in a file name, Linux/macOS-only (`workflow-scripts.test.mjs`, `gpt-lock-extra.test.mjs`). They run the workflow scripts under
+a tab in a file name, Linux/macOS-only (`workflow-scripts.test.mjs`, `gpt-lock-extra.test.mjs`), with one test
+for each side in `bash-helper.test.mjs`. The first two run the workflow scripts under
 the runner's own `bash`, with fake `ao`, `gh`, `sleep` and `codex` first on PATH: no real one is needed.
 
 **On Windows** a session runs the whole suite, those two files included: about five and a half minutes on the

@@ -18,8 +18,7 @@ measured 0.1–0.3 s per start or fork, averaged over short loops, while using a
 - `usr/bin/sh.exe`, the same bytes in the same folder, is not slow either. So the slowdown goes with that one
   path on this machine; something in how the runtime treats that path is not excluded. **The cause is not known**: no
   compatibility flag or per-program setting was found, and the virus scanner was not shown to be it.
-- The delays mostly queue: eight starts at once took 3.6 s against 1.1 s for one. So parallel sessions do
-  slow each other, but the tests share no lock, folder or fake tool, and one session alone is slow too.
+- Starts slow each other: eight at once took 3.6 s, against 1.1 s for one. So parallel sessions do too, but the tests share no lock, folder or fake tool, and one session alone is slow too.
 - The scripts themselves pay it: `gpt-lock.sh status` took 1.3–1.6 s, `acquire` 2.5–2.9 s.
 
 ## Plan (Claude)
@@ -96,3 +95,43 @@ I made no changes and ran no test suite, timing loop, or lock command.
 5. **Low — claims beyond the evidence. Agreed; reworded** here and in `tests/README.md`.
 
 Two mutants — `BASH_ENV` kept, and the nested bash taken from PATH — each fail two of the new tests.
+
+### Round 2 — head `f551528`, 2026-12-26: changes requested (no High, no Blocker)
+
+<details><summary>GPT's findings, verbatim</summary>
+
+**Changes requested** on `f551528b05296dccff7dedf1a48ac1791e68fc13`.
+
+1. **Medium — `tests/helpers/bash.mjs:29–43`.** `GIT_BASH` bypasses the twin check and the layout rule does not establish Git ownership. An override pointing at an unrelated MSYS2 `usr/bin/bash.exe` passes because the required sibling is the executable itself. An override pointing at `usr/bin/sh.exe` can also bypass byte equality. The probe accepts any successful command with nonempty stdout. Restrict overrides to recognized Git Bash executables and verify Bash identity before accepting them. The claim at `reviews/TUN-170-slow-lock-tests-on-windows.md:91–93` is consequently too broad.
+
+2. **Medium — `tests/bash-helper.test.mjs:90–100`.** The integration test assumes that a working twin implies an available `bin/bash.exe` wrapper. With identical `usr/bin` executables and a missing wrapper, discovery correctly selects the twin, but the second iteration demands the missing wrapper and fails. Exercise the direct executable independently and condition the wrapper assertion on its availability.
+
+3. **Low — `tests/bash-helper.test.mjs:114–118`.** The generated shell scripts interpolate temporary paths inside unescaped single quotes. A Windows profile or temporary directory containing an apostrophe breaks the sentinel fixture. Pass these paths through environment variables or quote them safely.
+
+4. **Low — `reviews/TUN-170-slow-lock-tests-on-windows.md:21–22`.** Eight concurrent starts taking 3.6 seconds versus 1.1 seconds for one demonstrates contention. It does not establish that the delays *mostly queue*. Report the observed contention without assigning a mechanism.
+
+**Missing tests**
+
+1. Supply a non-Git `usr/bin/bash.exe`, an unequal `usr/bin/sh.exe` override, and a non-Bash executable beside Git Bash. Verify rejection and fallback, recording which candidates are probed.
+2. Exercise a working twin and direct Bash with no wrapper. Verify that the integration test accepts this supported installation.
+3. With a competing Bash first on PATH, exercise a fake's `#!/usr/bin/env bash` and a bare `bash` command. The current absolute-path assertions can pass if PATH prepending is removed while `TEST_BASH` remains pinned.
+4. Make the noisy startup file leave a marker and assert that discovery never reads it. Moving `BASH_ENV` deletion until after discovery can currently escape the noisy-file test.
+5. On Linux, count discovery invocations in a fresh process and require exactly one. Restoring the double probe currently escapes the new tests.
+
+The inherited startup-file fix, direct fallback, unreadable-twin handling and single Linux probe are present. I found no recursion in the nested test run or reduction in CI race coverage. The README's revised timing and POSIX qualifications are supported.
+
+Read-only review throughout. I ran no tests, timing loops or lock commands.
+
+</details>
+
+**My answers — all four agreed, all five tests added:**
+
+1. **Medium — `GIT_BASH` took any program. Agreed; fixed**, though it concerns only a path set by hand: it
+   must now be a `bash.exe` in a folder that also has Git for Windows' `cmd/git.exe`, and every candidate must
+   report a bash version. Anything else is passed over without being started. This narrows my round 1 answer 2.
+2. **Medium — a test demanded the `bin/bash.exe` wrapper. Agreed; fixed:** it uses the wrapper only if present.
+3. **Low — temporary paths inside quoted shell text. Agreed; fixed:** they travel as environment variables.
+4. **Low — "mostly queue" named a mechanism. Agreed; reworded.**
+
+Three more mutants are caught: `BASH_ENV` removed only after the search for bash, `usr/bin` not put first on
+PATH, and any `GIT_BASH` accepted. The single-start test is skipped on Windows, so only CI runs it.

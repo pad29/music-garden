@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,7 +54,11 @@ test("bash helper: sh.exe stands in for bash.exe only when it is there, readable
 test("bash helper: on Windows the choice falls back in order, and never to a bash outside a Git", t => {
   const dir = scratch(t), root = join(dir, "My Git"), usrBin = join(root, "usr", "bin");
   const direct = join(usrBin, "bash.exe"), twin = join(usrBin, "sh.exe"), wrapper = join(root, "bin", "bash.exe");
-  const choose = (gitBash, broken = []) => chooseWindowsBash({ gitBash, roots: [join(dir, "no Git here"), root], works: e => !broken.includes(e) });
+  let tried;
+  const choose = (gitBash, broken = []) => {
+    tried = [];
+    return chooseWindowsBash({ gitBash, roots: [join(dir, "no Git here"), root], works: e => { tried.push(e); return !broken.includes(e); } });
+  };
   const is = (got, exe, image, why) => assert.deepEqual(got, exe && { exe, usrBin, image }, why);
   is(choose(), null, null, "no Git at all");
   mkdirSync(usrBin, { recursive: true });
@@ -62,6 +66,9 @@ test("bash helper: on Windows the choice falls back in order, and never to a bas
   is(choose(), direct, "/usr/bin/bash", "no wrapper and no sh.exe");
   writeFileSync(twin, "another sh");
   is(choose(), direct, "/usr/bin/bash", "no wrapper, sh.exe another program");
+  writeFileSync(twin, "bash");
+  is(choose(), twin, "/usr/bin/sh", "the twin with no wrapper");
+  writeFileSync(twin, "another sh");
   mkdirSync(dirname(wrapper));
   writeFileSync(wrapper, "wrapper");
   is(choose(), wrapper, "/usr/bin/bash", "the wrapper before the direct one");
@@ -69,7 +76,18 @@ test("bash helper: on Windows the choice falls back in order, and never to a bas
   writeFileSync(twin, "bash");
   is(choose(), twin, "/usr/bin/sh", "the twin first");
   is(choose(undefined, [twin]), wrapper, "/usr/bin/bash", "a twin that does not start");
+  is(choose(direct), twin, "/usr/bin/sh", "a GIT_BASH in a folder with no cmd/git.exe, as MSYS2's");
+  assert.deepEqual(tried, [twin], "it is not even started");
+  mkdirSync(join(root, "cmd"));
+  writeFileSync(join(root, "cmd", "git.exe"), "git");
   is(choose(direct), direct, "/usr/bin/bash", "GIT_BASH before the twin");
+  writeFileSync(join(usrBin, "true.exe"), "true");
+  writeFileSync(twin, "another sh");
+  for (const other of [twin, join(usrBin, "true.exe")]) {
+    is(choose(other), wrapper, "/usr/bin/bash", "a GIT_BASH that is not a bash.exe: " + other);
+    assert.deepEqual(tried, [wrapper]);
+  }
+  writeFileSync(twin, "bash");
   is(choose(join(dir, "gone.exe")), twin, "/usr/bin/sh", "a GIT_BASH that is not there");
   const wsl = join(dir, "System32", "bash.exe");
   mkdirSync(dirname(wsl));
@@ -92,31 +110,47 @@ test("bash helper: GIT_BASH picks the bash to run, also under a script, whatever
 }, t => {
   const dir = scratch(t), usrBin = dirname(bash);
   writeFileSync(join(dir, "bash"), `#!/usr/bin/sh\necho a competing bash ran\n`);
-  for (const own of [join(usrBin, "bash.exe"), join(usrBin, "..", "..", "bin", "bash.exe")]) {
+  writeFileSync(join(dir, "fake"), "#!/usr/bin/env bash\necho \"$BASH_VERSION\"\n");
+  const version = runBash(["-c", 'echo "$BASH_VERSION"'], { encoding: "utf8" }).stdout.trim();
+  const wrapper = join(usrBin, "..", "..", "bin", "bash.exe");   // not every Git has one
+  for (const own of [join(usrBin, "bash.exe"), wrapper].filter(p => existsSync(p))) {
     const got = load({ GIT_BASH: own, PATH: dir + delimiter + process.env.PATH }, `
-      const id = 'x=$(readlink /proc/$$/exe); echo $x', run = c => m.runBash(["-c", c], { encoding: "utf8" }).stdout.trim();
-      console.log(JSON.stringify([m.bash, m.usesTwin, m.shebang, run(id), run(m.execBash + " -c '" + id + "'")]));`);
-    assert.deepEqual(got, [own, false, "#!/usr/bin/env bash", "/usr/bin/bash", "/usr/bin/bash"]);
+      const id = 'x=$(readlink /proc/$$/exe); echo $x', run = c => m.runBash(["-c", c], { cwd: ${JSON.stringify(dir)}, encoding: "utf8" }).stdout.trim();
+      console.log(JSON.stringify([m.bash, m.usesTwin, m.shebang, run(id), run(m.execBash + " -c '" + id + "'"),
+        run("./fake"), run("bash -c 'echo $BASH_VERSION'")]));`);
+    assert.deepEqual(got, [own, false, "#!/usr/bin/env bash", "/usr/bin/bash", "/usr/bin/bash", version, version]);
   }
 });
 
 test("bash helper: a BASH_ENV startup file is not read, so one that prints does not hide bash", { skip }, t => {
-  const dir = scratch(t), noisy = join(dir, "noisy.sh");
-  writeFileSync(noisy, "echo a banner\n");
-  assert.deepEqual(load({ BASH_ENV: noisy.replaceAll("\\", "/") },
+  const dir = scratch(t), noisy = join(dir, "noisy.sh"), slash = p => p.replaceAll("\\", "/"), mark = join(dir, "read");
+  writeFileSync(noisy, 'echo a banner; echo read >> "$NOISY_MARK"\n');
+  assert.deepEqual(load({ BASH_ENV: slash(noisy), NOISY_MARK: slash(mark) },
     'console.log(JSON.stringify([m.bash, m.runBash(["-c", "echo hello"], { encoding: "utf8" }).stdout]))'), [bash, "hello\n"]);
+  assert.equal(existsSync(mark), false, "it was read, by the search for bash or after it");
+});
+
+test("bash helper: off Windows, finding bash starts it once", {
+  skip: skip || (process.platform === "win32" && "Windows looks for Git's bash, not PATH's"),
+}, t => {
+  const dir = scratch(t), count = join(dir, "count");
+  writeFileSync(join(dir, "bash"), '#!/bin/sh\necho start >> "$BASH_COUNT"\nexec "$REAL_BASH" "$@"\n');
+  chmodSync(join(dir, "bash"), 0o755);
+  const env = { PATH: dir + delimiter + process.env.PATH, BASH_COUNT: count, REAL_BASH: process.env.TEST_BASH };
+  assert.equal(load(env, "console.log(JSON.stringify(m.bash))"), "bash");
+  assert.equal(readFileSync(count, "utf8"), "start\n");
 });
 
 test("workflow tests: an inherited BASH_ENV that puts other tools first on PATH reaches neither ao nor codex", { skip }, t => {
   const dir = scratch(t), bin = join(dir, "bin"), hit = join(dir, "hit"), slash = p => p.replaceAll("\\", "/");
   mkdirSync(bin);
   for (const name of ["ao", "codex"]) {
-    writeFileSync(join(bin, name), `${shebang}\necho "${name} $*" >> '${slash(hit)}'\n`);
+    writeFileSync(join(bin, name), `${shebang}\necho "${name} $*" >> "$TRAP_HIT"\n`);
     chmodSync(join(bin, name), 0o755);
   }
   const posixBin = process.platform === "win32" ? runBash(["-c", 'cygpath -u "$1"', "_", bin], { encoding: "utf8" }).stdout.trim() : bin;
-  writeFileSync(join(dir, "env.sh"), `PATH='${posixBin}':"$PATH"\n`);
-  const env = { ...process.env, BASH_ENV: slash(join(dir, "env.sh")) };
+  writeFileSync(join(dir, "env.sh"), 'PATH="$TRAP_BIN:$PATH"\n');
+  const env = { ...process.env, BASH_ENV: slash(join(dir, "env.sh")), TRAP_BIN: posixBin, TRAP_HIT: slash(hit) };
   // the trap works: a bash that does read the file finds these tools first
   assert.equal(runBash(["-c", 'PATH="/usr/bin:$PATH"; ' + execBash + " -c 'command -v codex'"], { env, encoding: "utf8" }).stdout.trim(), posixBin + "/codex");
   delete env.NODE_TEST_CONTEXT;                        // a test run inside a test run

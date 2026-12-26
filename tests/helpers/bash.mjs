@@ -7,7 +7,8 @@
 // found), which made these tests take 40 minutes under load. So where the two files are identical the
 // tests run sh.exe under the name `bash`: bash decides by that name (argv[0]) whether to be sh, so this
 // is bash in bash mode (tests/bash-helper.test.mjs).
-// GIT_BASH=<path to a Git's bash.exe> runs that one instead, exactly as it is.
+// GIT_BASH=<path to a Git for Windows' bash.exe> runs that one instead, exactly as it is; any other
+// program there is passed over.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -22,25 +23,27 @@ export function twinOf(usrBin) {
   try { return readFileSync(sh).equals(readFileSync(join(usrBin, "bash.exe"))) ? sh : null; } catch { return null; }
 }
 
-// The first of these that works, as { exe, usrBin, image }: GIT_BASH, then for each Git its twin, its
-// bin/bash.exe and its usr/bin/bash.exe. `usrBin` goes first on PATH, and `image` is what a script under it
-// runs as bash — by its full path inside the same Git, so nothing on PATH can stand in for it. WSL's
-// bash.exe has no usr/bin beside it, so it is never taken. works(exe) starts one.
+// The first of these that works, as { exe, usrBin, image }: GIT_BASH, if it is a bash.exe with that Git's
+// cmd/git.exe in place (MSYS2's and WSL's have none), then for each Git its twin, its bin/bash.exe and its
+// usr/bin/bash.exe. `usrBin` goes first on PATH, and `image` is what a script under it
+// runs as bash — by its full path inside the same Git, so nothing on PATH can stand in for it.
+// works(exe) starts one.
 export function chooseWindowsBash({ gitBash, roots, works }) {
   const all = [gitBash, ...roots.flatMap(r => [twinOf(join(r, "usr", "bin")), join(r, "bin", "bash.exe"), join(r, "usr", "bin", "bash.exe")])];
   for (const exe of all.filter(Boolean)) {
     const direct = /[\\/]usr[\\/]bin$/i.test(dirname(exe));
     const usrBin = direct ? dirname(exe) : join(dirname(exe), "..", "usr", "bin");
+    if (exe === gitBash && !(basename(exe).toLowerCase() === "bash.exe" && existsSync(join(usrBin, "..", "..", "cmd", "git.exe")))) continue;
     if (!existsSync(exe) || !existsSync(join(usrBin, "bash.exe")) || !works(exe)) continue;
     return { exe, usrBin, image: "/usr/bin/" + (direct ? basename(exe).replace(/\.exe$/i, "") : "bash") };
   }
   return null;
 }
 
-// What `$BASH` is in the bash that `exe` starts, or null if it does not start.
+// What `$BASH` is in the bash that `exe` starts, or null if it does not start or is not bash.
 function probe(exe) {
-  const r = spawnSync(exe, ["-c", 'echo "$BASH"'], { encoding: "utf8", argv0: "bash" });
-  return r.status === 0 && r.stdout.trim() || null;
+  const r = spawnSync(exe, ["-c", 'echo "$BASH_VERSION|$BASH"'], { encoding: "utf8", argv0: "bash" });
+  return r.status === 0 && r.stdout.match(/^\d+\.\d+[^|\n]*\|(.+?)\r?\n$/)?.[1] || null;
 }
 
 function find() {
