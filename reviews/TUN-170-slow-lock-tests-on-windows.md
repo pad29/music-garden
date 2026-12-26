@@ -191,15 +191,20 @@ Read-only review throughout. I ran no tests, timing loops or lock commands.
 
 </details>
 
-**My answer — agreed, not fixed yet.** A relative `GIT_BASH` typed by hand can pass the check and then not be
-found from a sandbox's folder. The fix is to keep the resolved path (`exe: resolve(gitBash)` in
-`chooseWindowsBash`), with the test GPT names. Round 4 was the last of the four the owner delegated for this
-ticket, and it was not clean, so the work stopped here without pushing the fix.
+**My answer — agreed; fixed after the owner's decision below.** A relative `GIT_BASH` typed by hand can pass the check and then not be
+found from a sandbox's folder. `chooseWindowsBash` now keeps the resolved path, with the test GPT names: on
+stand-in files everywhere, and on Windows by starting the real one from another folder. Round 4 was the last of the four the owner delegated for this
+ticket, and it was not clean, so the work stopped until the owner answered.
 
-Rounds run: 4. Reviews skipped: none.
+### Round 5 — skipped
+
+The owner's decision (D31, below): the fix is the one GPT asked for and touches only a path set by hand.
+So GPT has not reviewed any commit after `cef5c72`.
+
+Rounds run: 4. Reviews skipped: 1.
 
 ## Owner's decisions
 
-1. **Open** (2026-12-26) — how to finish after round 4: **A)** make the one-line fix with its test and skip a
+1. *How to finish after round 4* — **A**: the owner, relayed by the coordinator (D31), 2026-12-26. The options: **A)** make the one-line fix with its test and skip a
    fifth review, since the fix is what GPT asked for and only touches a hand-set override; **B)** the same,
-   then a fifth GPT round on that change alone; **C)** leave the finding unfixed. Claude's pick: **A**.
+   then a fifth GPT round on that change alone; **C)** leave the finding unfixed. Claude's pick was **A**.

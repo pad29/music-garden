@@ -39,7 +39,8 @@ function gitOf(gitBash) {
 // PATH can stand in for it. works(exe) starts one.
 export function chooseWindowsBash({ gitBash, roots, works }) {
   const own = gitBash && gitOf(gitBash);
-  const candidates = [own && { root: own, exe: gitBash }, ...roots.flatMap(root => [
+  const candidates = [own && { root: own, exe: resolve(gitBash) },   // absolute: tests start it from other folders
+    ...roots.flatMap(root => [
     { root, exe: twinOf(join(root, "usr", "bin")) },
     { root, exe: join(root, "bin", "bash.exe") },
     { root, exe: join(root, "usr", "bin", "bash.exe") }])];

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bash, chooseWindowsBash, execBash, probe, runBash, shebang, twinOf, usesTwin } from "./helpers/bash.mjs";
 
@@ -82,6 +82,8 @@ test("bash helper: on Windows the choice falls back in order, and never to a bas
   writeFileSync(join(root, "cmd", "git.exe"), "git");
   is(choose(direct), direct, "/usr/bin/bash", "GIT_BASH before the twin");
   is(choose(wrapper), wrapper, "/usr/bin/bash", "or its wrapper");
+  is(choose(relative(process.cwd(), direct)), direct, "/usr/bin/bash", "a relative GIT_BASH, made absolute");
+  assert.deepEqual(tried, [direct], "before it is started");
   is(choose(twin), twin, "/usr/bin/sh", "a GIT_BASH naming the twin is no override, and the search still finds the twin");
   const other = join(root, "other", "bash.exe");
   mkdirSync(dirname(other));
@@ -146,8 +148,11 @@ test("bash helper: GIT_BASH picks the bash to run, also under a script, whatever
   writeFileSync(join(dir, "bash"), `#!/usr/bin/sh\necho a competing bash ran\n`);
   writeFileSync(join(dir, "fake"), "#!/usr/bin/env bash\necho \"$BASH_VERSION\"\n");
   const version = runBash(["-c", 'echo "$BASH_VERSION"'], { encoding: "utf8" }).stdout.trim();
-  for (const own of bashesOf(usrBin)) {
-    const got = load({ GIT_BASH: own, PATH: dir + delimiter + process.env.PATH }, `
+  // each by its full path, and one by a relative path, which must still start from another folder (`dir`)
+  const cases = bashesOf(usrBin).map(own => [own, own]);
+  cases.push([relative(process.cwd(), cases[0][0]), cases[0][0]]);
+  for (const [given, own] of cases) {
+    const got = load({ GIT_BASH: given, PATH: dir + delimiter + process.env.PATH }, `
       const id = 'x=$(readlink /proc/$$/exe); echo $x', run = c => m.runBash(["-c", c], { cwd: ${JSON.stringify(dir)}, encoding: "utf8" }).stdout.trim();
       console.log(JSON.stringify([m.bash, m.usesTwin, m.shebang, run(id), run(m.execBash + " -c '" + id + "'"),
         run("./fake"), run("bash -c 'echo $BASH_VERSION'")]));`);
