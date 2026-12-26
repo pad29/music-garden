@@ -240,6 +240,7 @@ async function cloudSongDelete(id){ const done=cloudCall(); const t=await freshT
   try{ const r=await fetch(AUTH.apiUrl+"/songs/"+encodeURIComponent(id),{method:"DELETE",headers:{Authorization:"Bearer "+t}});
     const gone=r.ok || await songGone(r); done(gone); return gone; }catch(e){ done(false); return false; } }
 function applyProgress(){   // re-apply the progress object to the running game
+  dropRewards();   // the garden it replaces: nothing it earned lands in this one (TUN-158)
   ensureInstruments();   // cloud progress may predate the gradual reveal — derive/refresh the unlocked set
   // An explicitly empty voice is one older games could save (a song's voice with no option emptied the select): it is
   // the music box, as setVoice falls back, never this device's voice left playing (TUN-159).
@@ -258,7 +259,8 @@ function applyProgress(){   // re-apply the progress object to the running game
   toolbox.length=0; toolboxOwner=null;   // force a per-scope toolbox reload on the renderLevel below
   restoreLastPackage();
   renderBag(); renderLevel(); updateTitle();     // renderLevel now syncs the region companion
-  renderQuestHome(); }   // …and Home may still be open behind the pull: the card reads package completion
+  renderQuestHome();   // …and Home may still be open behind the pull: the card reads package completion
+  if(homeUp()) renderPkgs(); }   // …and so does its map: a box left open would offer the old garden's Continue (TUN-158). The account panel is not its to draw
 // uploadLocal=true on sign-UP (push guest progress up); false on sign-IN/reload (pull cloud down).
 // A failed load (TUN-106) pushes nothing — not now, not on a later save — and the player plays on this device's
 // progress; the next onSignedIn (the next page load or sign-in) tries the load again. Each call is a new run

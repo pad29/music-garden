@@ -148,6 +148,11 @@ account, an offline lookup whose account then changes, and a loss only the final
 `FakeIdToken` and `signedInSession` in `harness.mjs`); one test reads it through the vendored library itself, in
 storage of its own — the key, the decoding, an expired token, an offline refresh and a refused one that clears it.
 
+**What a cloud load leaves behind (TUN-158).** `cloud-load-leftovers.test.mjs` boots a stored session on a fake
+clock with its `GET /progress` held, claims a reward or opens the map through the real buttons, then answers. It
+reads the field, the notes handed to `voice()`, the toasts, and which buttons are still on the map; each case
+that expects nothing has a control in which the same reward does arrive.
+
 **Garden names and the garden card (TUN-93).** `garden-words.test.mjs` enumerates every one of the 323,189
 garden names (in the game's and the backend's copies of the rule, which must hold identical lists), checks
 every list word and every adjective–noun join against a blocklist, and every one of the 65,536 ordered pairs
@@ -427,7 +432,8 @@ contour. Use it instead of poking `g.grid` directly.
   *heard*, and when, installs its own in `setup`. `opening-melody.test.mjs` (TUN-125) has one that follows
   the autoplay rule. It is suspended with its clock frozen until the page's first gesture, can report that
   gesture through `navigator.userActivation` (or lack the API), and can be interrupted as iOS does. It records each note `voice()` books, with the clock's state at the moment of
-  booking. Its `pageLoad({ holdLookup: true })` holds a signed-in boot's session lookup until `releaseLookup()`
+  booking. Its clock moves with the timers, and its gain nodes keep what is written to them, so
+  `copies()` counts what is *heard*: booked, and not faded out before it begins (TUN-155). Its `pageLoad({ holdLookup: true })` holds a signed-in boot's session lookup until `releaseLookup()`
   (TUN-132), as `cloud-sync.test.mjs`'s `holdBoot` does.
 - **`fetch`/`XMLHttpRequest` are deliberately absent from the harness.** `index.html` must never
   use them for local assets (AGENTS.md hard invariant). If a test dies on a missing `fetch`,

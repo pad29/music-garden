@@ -30,9 +30,9 @@ function structureReveal(here=onThisStep()){
   tower.midis.forEach(m=>voice(instrEl.value, midiToFreq(m), t0+tb));                // …then stands as one
   setStatus("✨ Your chord rises — a structure strong enough to stand!");
   bigRise("🏛️", tower.midis.length*0.28*1000);
-  setTimeout(()=>{ settle(); revealToast("🤩 You built that!", here); }, (tb+0.3)*1000);
+  rewardLater(()=>{ settle(); revealToast("🤩 You built that!", here); }, (tb+0.3)*1000);
 }
-function bigRise(em,delay){ setTimeout(()=>{ const d=document.createElement("div"); d.className="bigrise";
+function bigRise(em,delay){ rewardLater(()=>{ const d=document.createElement("div"); d.className="bigrise";
   d.textContent=em; document.body.appendChild(d); setTimeout(()=>d.remove(),2600); }, delay||0); }
 // PACKAGES: a flat catalog keyed by STABLE string id; dependencies form a DAG via `requires`.
 // (node shape: { id, name, topic, desc, requires:[ids], version, author?, levels:[…content…] })

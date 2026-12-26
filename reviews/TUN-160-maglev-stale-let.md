@@ -109,3 +109,13 @@ CHANGES REQUESTED
 fails with the harness's line commented out; *the Maglev check skips only on a Node built without it, and fails on a log
 it can't read* covers the decision. Run by hand on Node 24.15.0, 24.22.3 and 26.0.0 (both pass) and 22.15.0, whose
 official Windows build has no Maglev (the first skips, the second passes).
+
+### Round 2 (`gpt-6.3-astra`, `ask.sh`, on `3c39e6f`, the changes since `8a8cfc9`) — approved
+No findings and no missing tests; the verdict, verbatim, is in PR #259's description.
+
+### Round 3 — skipped, after merging `main`
+`origin/main` moved to `64a33bb` (PR #253, TUN-155, and PR #258, TUN-158), so the approved head is no longer the branch's
+latest. The merge had no conflicts. One of this branch's four files changed on both sides: `tests/README.md`, where `main`
+edited the TUN-158 and TUN-155 paragraphs and this branch adds a separate bullet; both read as written. The other three
+are byte for byte what GPT approved, and both test files `main` brings load the game through the harness. Skipped under
+the owner's standing delegation: 2 rounds run, 1 skipped, cap 4.
