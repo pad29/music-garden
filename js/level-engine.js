@@ -6,7 +6,11 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // silenced. A redraw of that same stage (a sign-in's cloud load landing on the level the player is on, early or
 // late) keeps it as it is; drawing another stage frees it. 🔊 Listen and the ▶ Play button spend it — heard, so a
 // sign-in onto the same stage does not give it back (TUN-132) — and a scripted start() (a reveal, Jam) does not.
-// Listen's primary pointerdown cancels what is pending. A Space press on Listen only DEFERS the booking (TUN-132):
+// The automatic copy is a GUEST: it gives way to Listen, and no pointer press is followed (TUN-155). A primary
+// pointerdown on Listen restarts a pause that is running, on a running clock, and changes nothing else, so a press
+// dragged off (no click) still leaves the melody to play. The copy is booked through a gain of its own (openingCopy): Listen's click fades
+// what it finds playing and then always plays its phrase, and entering another stage fades it too. ▶ Play fades nothing
+// (TUN-169). A Space press on Listen DEFERS the booking (TUN-132):
 // a phrase due while the key is down is kept aside (openingReady); the click spends it, and a press that goes nowhere
 // (focus moved away, or a release with no click) gives what was kept aside the 350 ms pause (nothing else: a timer
 // still pending keeps its time, and a wait keeps its half-second).
@@ -21,16 +25,17 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // the melody WAITS: a suspended clock gets resume() and half a second — after that it would arrive with some
 // unrelated later tap, so it is dropped for good (TUN-132: Home does not revive it) and Listen is how it is heard; an
 // interrupted clock (iOS) — at the deadline or during that half-second — waits for the system to give it back.
-// Behind 🏠 Home it is held, and leaving Home (any way) starts the 350 ms pause afresh, which a Listen press cancels.
-// (Notes already booked on a running clock are left to finish.)
+// Behind 🏠 Home it is held, and leaving Home (any way) starts the 350 ms pause afresh.
 let openingTimer=null, openingNotes=null, openingWaits=null, openingUntil=0, openingHooked=null,
-  openingStage=null, openingSilenced=false, openingQuiet=true, openingKeyDown=0, openingKeyPresses=0, openingReady=null;   // openingKeyDown: the Space press now down (its number), or 0
-function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // Listen's press; leaving
+  openingStage=null, openingSilenced=false, openingQuiet=true, openingKeyDown=0, openingKeyPresses=0, openingReady=null, openingCopy=null;   // openingKeyDown: the Space press now down (its number), or 0
+function cancelOpening(){ clearTimeout(openingTimer); openingTimer=null; openingNotes=null; openingWaits=null; openingReady=null; }   // ▶ Play pressed over a Space press; leaving
 function spendOpening(){ openingKeyDown=0; cancelOpening(); openingSilenced=false; }   // heard: Listen's click (which ends a Space press too: Enter's, mid-Space, leaves Space no click), ▶ Play
-function leaveOpening(){ cancelOpening(); openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
+function leaveOpening(){ hushOpening(); cancelOpening(); openingStage=null; openingSilenced=false; }   // left: the next entry plays anew
 function playerEnters(){ openingQuiet=false; leaveOpening(); }   // the player's own navigation: a package, the Studio, Next, a quest
 function openingSoon(notes){ clearTimeout(openingTimer); openingNotes=notes;
   openingTimer=setTimeout(()=>{ openingTimer=null; openingNotes=null; openingDue(notes); }, 350); }
+const clockRuns=()=>!!actx && (actx.state===undefined || actx.state==="running");   // (an old context with no state: it runs)
+function openingPress(){ if(openingTimer && clockRuns()) openingSoon(openingNotes); }   // Listen's primary pointerdown: the pause starts again, so an ordinary click comes first
 function openingFor(st,notes){
   if(st===openingStage && !(openingSilenced && authBusy)) return;   // a redraw of the entered stage: as it was
   leaveOpening(); if(!notes || !notes.length) return;
@@ -41,11 +46,18 @@ const homeUp=()=>homeoverlay.style.display==="flex";
 function openingDue(notes){ initAudio();
   if(actx.state==="closed") return;
   if(homeUp()){ openingWaits=notes; openingUntil=Infinity; return; }   // behind Home: held until it is left
-  if(actx.state===undefined || actx.state==="running"){ bookOpening(notes); return; }   // (an old context with no state: it runs)
+  if(clockRuns()){ bookOpening(notes); return; }
   openingWaits=notes; openingUntil = actx.state==="suspended" ? performance.now()+500 : Infinity;
   if(openingHooked!==actx){ openingHooked=actx; actx.addEventListener("statechange",clockStarted); }
   if(actx.state==="suspended") actx.resume(); }   // the page has had a click (a navigation, a sign-in): this starts it
-function bookOpening(notes){ if(openingKeyDown){ openingReady=notes; return; } playPhrase(notes); }   // Space down on Listen: kept aside
+function bookOpening(notes){ if(openingKeyDown){ openingReady=notes; return; }   // Space down on Listen: kept aside
+  const V=voiceBus, R=reverb, g=actx.createGain(); g.connect(V); g.connect(R);   // the buses borrowed for one booking, as bookColumn does
+  voiceBus=reverb=g; openingCopy={ctx:actx, gain:g.gain};
+  try{ playPhrase(notes); } finally{ voiceBus=V; reverb=R; } }
+// The automatic copy gives way: a 15 ms fade on its own clock (a frozen clock runs it when the notes run). Notes due
+// after it are never heard; one that begins during it may leave a fragment, and the reverb of what was heard stays.
+function hushOpening(){ const c=openingCopy; openingCopy=null; if(!c || c.ctx!==actx) return;
+  const t=actx.currentTime; c.gain.setValueAtTime(1,t); c.gain.linearRampToValueAtTime(0,t+0.015); }
 function clockStarted(){ if(!openingWaits) return;
   if(performance.now()>openingUntil){ openingWaits=null; return; }   // too late: it would come with an unrelated tap — dropped, Home or not
   if(actx.state==="interrupted"){ openingUntil=Infinity; return; }   // the system took the clock inside the wait: it waits for the system
