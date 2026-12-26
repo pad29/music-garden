@@ -19,13 +19,15 @@ the runner's own `bash`, with fake `ao`, `gh`, `sleep` and `codex` first on PATH
 **On Windows** a session runs the whole suite, those two files included: about five and a half minutes on the
 owner's machine with no other suite running (2026-12-26), the two files alone about one and three minutes, or five and a half for the
 pair when a second session runs them too.
-They start bash hundreds of times, and there every start or fork of Git's `usr/bin/bash.exe` is held for
-0.1–0.3 s, for a cause not found; when they ran it, the pair took 40 minutes (TUN-170). So
+They start bash hundreds of times, and there starting and forking Git's `usr/bin/bash.exe` measured many times
+slower than the same program under another name, for a cause not found; when they ran it, the pair took 40
+minutes with other sessions' work also running (TUN-170). So
 `helpers/bash.mjs`, which finds and starts bash for both, runs `usr/bin/sh.exe` under the name `bash` where it
 is byte for byte the same program: Git's own bash, in bash mode (`bash-helper.test.mjs`). A test in these
 files starts bash with its `runBash` or `startBash`, never `spawn`; inside a script it writes `${execBash}`, not
 `exec "$BASH"`; and a fake command begins with `${shebang}`. If the files are slow again, compare the two:
-`GIT_BASH=<Git's bin/bash.exe>` makes the tests run that one.
+`GIT_BASH=<Git's bin/bash.exe>` makes the tests run that one. The helper also drops an inherited `BASH_ENV`, which
+could put real tools ahead of the fakes.
 
 ## What this can and can't test
 

@@ -1,13 +1,13 @@
 # TUN-170 — Find why two workflow-script test files don't finish on the Windows development machine
 
-Branch `orchestrator/windows-test-hang/root` · size S
+Branch `orchestrator/windows-test-hang/root` · PR #260 · size S
 
 ## What it is (measured 2026-12-26)
 
 **Slowness, not a hang.** One wrapped run of `gpt-lock-extra.test.mjs` kept advancing until it was stopped,
 and another session's run of the two files alone finished in 40 minutes. The time goes into *starting
-bash*: a lock command starts or forks bash many times, and on this machine every start or fork of Git's
-`usr/bin/bash.exe` is held for about 0.1–0.3 s while using almost no processor time.
+bash*: a lock command starts or forks bash many times, and on this machine Git's `usr/bin/bash.exe`
+measured 0.1–0.3 s per start or fork, averaged over short loops, while using almost no processor time.
 
 | Start + 5 forks, no other suite running, processor at 4% | Time |
 |---|---|
@@ -15,10 +15,10 @@ bash*: a lock command starts or forks bash many times, and on this machine every
 | the same bytes in a temporary folder, also named `bash.exe` | 0.07–0.08 s |
 | `usr/bin/dash.exe` (same folder, same Cygwin runtime) | 0.05 s |
 
-- `usr/bin/sh.exe`, the same bytes in the same folder, is not held either. So the cause belongs to that one
-  path on this machine, not to Cygwin, the tests or the scripts. **What holds it is not known**: no
+- `usr/bin/sh.exe`, the same bytes in the same folder, is not slow either. So the slowdown goes with that one
+  path on this machine; something in how the runtime treats that path is not excluded. **The cause is not known**: no
   compatibility flag or per-program setting was found, and the virus scanner was not shown to be it.
-- The holds mostly queue: eight starts at once took 3.6 s against 1.1 s for one. So parallel sessions do
+- The delays mostly queue: eight starts at once took 3.6 s against 1.1 s for one. So parallel sessions do
   slow each other, but the tests share no lock, folder or fake tool, and one session alone is slow too.
 - The scripts themselves pay it: `gpt-lock.sh status` took 1.3–1.6 s, `acquire` 2.5–2.9 s.
 
@@ -45,9 +45,54 @@ bash*: a lock command starts or forks bash many times, and on this machine every
 | the whole suite, one session | did not finish | 5 min 20 s: 1,690 tests, 1,685 passed, 5 skipped, 0 failed |
 
 - The one test that took 58 s under load ("one waiter survives two lost links…") takes about 4.5 s.
-- The same 105 tests run in the two files as on `main`; the skips are the five that need Linux.
+- The same 105 tests run in the two files as on `main`; the five skipped need POSIX behaviour
+  (permissions, `ulimit -f`, a tab in a file name).
 - `tests/README.md` § Tests says how long a Windows run takes, why, and how to check it if it is slow
   again. `AGENTS.md` § Commands needs no Windows exception: a session runs the whole suite.
-- Not found, and outside the repository: what holds `usr/bin/bash.exe` on this machine. It also slows
+- Not found, and outside the repository: what slows `usr/bin/bash.exe` on this machine. It also slows
   every session's own shell and each real lock command.
 
+## PR review (`gpt-6.3-astra`, `ask.sh` fresh read-only)
+
+### Round 1 — head `b10e996`, 2026-12-26: changes requested
+
+<details><summary>GPT's findings, verbatim</summary>
+
+**Changes requested** on `b10e996bafccdb5e98b054880b96394bcb92b6b4`.
+
+1. **High — `tests/workflow-scripts.test.mjs:53–66, 73, 1043–1057`**. The sandbox inherits `BASH_ENV`. A startup file that prepends a directory containing real tools to PATH can defeat the fake-tool check. The prelude puts the fakes first, the check passes, then `execBash` starts another Bash that reads `BASH_ENV` again. `ask.sh` can consequently invoke real Codex, and the lock script can invoke real AO. This exposure predates the PR, but violates the explicit isolation requirement. Clear `BASH_ENV` throughout the workflow sandbox, including discovery and setup probes. Keep the helper’s deliberate startup-file test separate.
+
+2. **High — `tests/helpers/bash.mjs:26–38, 48–49`**. A direct `GIT_BASH` override pointing at Git’s `usr/bin/bash.exe` can select a different executable for nested commands. Forcing `argv[0]` to `bash` makes `$BASH` depend on PATH, and the helper saves that result as `TEST_BASH`. I confirmed with a standalone shell probe that the same executable reported `/usr/bin/bash` normally and `/bin/bash` with the forced name and a different PATH. With WSL’s Bash first, this risks executing WSL. Pin nested execution to the selected Git installation and establish its PATH before probing.
+
+3. **Medium — `tests/helpers/bash.mjs:18–20, 34–40`**. Discovery drops the previous workflow helper’s explicit `gitRoot/usr/bin/bash.exe` fallback. If the wrapper is unavailable and `sh.exe` is missing or different, a usable Git Bash can now be reported absent, silently skipping the shell tests. Additionally, an unreadable twin throws during import instead of falling back. Restore the direct Bash candidate and treat a failed byte comparison as an unavailable optimization.
+
+4. **Medium — `tests/helpers/bash.mjs:26–30`**. The discovery probe inherits `BASH_ENV` and requires stdout to start with `ok `. A startup file printing a banner can therefore make installed Bash disappear from both files. This weakens `gpt-lock-extra` compared with its previous `--version` discovery. Linux also runs the probe twice, allowing the second result to disagree with the first. Use one clean probe and retain its result.
+
+5. **Low — `reviews/TUN-170-slow-lock-tests-on-windows.md:9–22, 44–48` and `tests/README.md:22–25`**. The recorded measurements support a substantial path-dependent slowdown. They do not establish that *every* fork incurs the quoted delay or conclusively exclude runtime interaction. Qualify those conclusions and identify the 40-minute comparison as under load in the README. The five skipped tests require POSIX behavior, not specifically Linux.
+
+**Missing tests**
+
+1. Inherit a `BASH_ENV` that prepends a second temporary bin containing sentinel `ao` and `codex` executables. Verify that neither sentinel runs, including during nested execution.
+2. Select Git’s direct `usr/bin/bash.exe` through `GIT_BASH`, with a competing Bash earlier on PATH. Verify both direct and nested interpreter identity.
+3. Exercise discovery with a nonstandard Git root, no wrapper, and missing or unequal `sh.exe`. Verify that direct Git Bash is selected.
+4. Exercise an unreadable twin, an invalid override, and genuine absence of Git Bash. Verify fallback or the appropriate skip without launching PATH’s Windows Bash.
+5. Supply a noisy inherited `BASH_ENV` and verify that discovery still finds Bash on Windows and Linux.
+
+The staged probes retain their exit-status handling, including `set -e` and `|| rc=$?`. The fail-closed gate remains intact, and I found no reduction in the configured CI race rounds.
+
+I made no changes and ran no test suite, timing loop, or lock command.
+
+</details>
+
+**My answers — all five agreed, all five tests added** (`tests/bash-helper.test.mjs`):
+
+1. **High — inherited `BASH_ENV`. Agreed; fixed.** The helper removes it from the test process, which every
+   sandbox copies. The new test sets the trap GPT describes and runs two real tests from the file under it.
+2. **High — `GIT_BASH` could nest another bash. Agreed; fixed.** Nested runs use the full path
+   (`/usr/bin/bash` or `/usr/bin/sh`) inside the chosen Git, whose `usr/bin` goes first on PATH; a
+   `GIT_BASH` outside a Git, such as WSL's, is passed over.
+3. **Medium — the lost `usr/bin/bash.exe` fallback, and a throw on an unreadable twin. Agreed; fixed.**
+4. **Medium — a noisy startup file hid bash, and Linux probed twice. Agreed; fixed.** One probe, after 1.
+5. **Low — claims beyond the evidence. Agreed; reworded** here and in `tests/README.md`.
+
+Two mutants — `BASH_ENV` kept, and the nested bash taken from PATH — each fail two of the new tests.
