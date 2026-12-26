@@ -11,6 +11,26 @@ import { spawnSync } from "node:child_process";
 import { gameScripts, applyPatches, countAcross, joinScripts, checkSyntax, vendoredSources, ROOT } from "./helpers/game-scripts.mjs";
 import { loadGame } from "./harness.mjs";
 
+// TUN-160: the suite's one crash that no game state explained. A race can't be replayed on demand, so this pins what
+// removes it: once the harness is imported, V8 never compiles a function with Maglev. A control without the harness
+// proves the same function does reach Maglev, or the check would pass on a V8 whose log it can't read.
+test("importing the harness turns V8's Maglev compiler off, and leaves TurboFan on", (t) => {
+  const compiledBy = (withHarness) => {
+    const src = `
+      ${withHarness ? `await import(${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)});` : ""}
+      const vm = (await import("node:vm")).default;
+      const hot = vm.runInContext("function tun160Hot(n){ let s = 0; for (let i = 0; i < n; i++) s += i % 7; return s; } tun160Hot", vm.createContext({}));
+      for (let round = 0; round < 20; round++) { for (let i = 0; i < 2000; i++) hot(50); await new Promise((r) => setTimeout(r, 5)); }`;
+    const r = spawnSync(process.execPath, ["--maglev", "--trace-opt", "--input-type=module", "-e", src], { encoding: "utf8" });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return new Set([...r.stdout.matchAll(/completed compiling.*tun160Hot.*\(target ([A-Z]+)/g)].map((m) => m[1]));
+  };
+  const control = compiledBy(false);
+  if (!control.has("MAGLEV") && !process.versions.v8.startsWith("13.6.")) return t.skip("this Node's V8 has no Maglev, or logs it differently");
+  assert.ok(control.has("MAGLEV"), "the control reaches Maglev: " + [...control]);
+  assert.deepEqual([...compiledBy(true)], ["TURBOFAN"]);
+});
+
 const TEMPO = '<input id="tempo" type="range" min="40" max="200" value="100">';
 
 /** A temp directory holding index.html plus the given files; removed after `fn`. */

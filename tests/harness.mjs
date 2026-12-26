@@ -19,8 +19,17 @@
 
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import v8 from "node:v8";
 import vm from "node:vm";
 import { gameScripts, applyPatches, joinScripts } from "./helpers/game-scripts.mjs";
+
+// Maglev, V8's middle compiler, is off for every test that loads the game (TUN-160). In Node 24's V8 (13.6)
+// it can bake a top-level `let` into compiled code as a constant and lose track of it: when the first
+// reassignment lands while the compile runs on its background thread, the code keeps the new value for good.
+// setPalette reassigns ROWS, so a compiled lastCol() once in a while looped over the last palette's 14 rows
+// on a 10-row field and threw, with every variable right. The interpreter, Sparkplug and TurboFan stay on.
+// V8 13.7 rewrote that code (so Node 26 is clear of it): drop this line once the suite no longer runs on Node 24.
+v8.setFlagsFromString("--no-maglev");
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
