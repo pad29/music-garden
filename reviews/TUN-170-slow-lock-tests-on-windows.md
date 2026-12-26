@@ -172,3 +172,34 @@ Read-only review throughout. I ran no tests, timing loops or lock commands.
 3. **Low — three statements beyond the facts. Agreed; corrected** in the plan and in my round 2 answers.
 
 Five more mutants are caught, one for each test.
+
+### Round 4 — head `cef5c72`, 2026-12-26: changes requested (one Low, one missing test)
+
+<details><summary>GPT's findings, verbatim</summary>
+
+**Changes requested** on `cef5c7253dd69b7daf5c16a11e929ea5eba64960`.
+
+1. **Low — `tests/helpers/bash.mjs:31–42, 48–49`.** `gitOf` validates an absolute, normalized path, but the selected executable retains the original `GIT_BASH` string. A relative override such as `..\Git\usr\bin\.\bash.exe` can pass discovery and then fail when `gpt-lock-extra.test.mjs:65` starts Bash from a temporary directory. [Windows libuv resolves relative executable paths against the child’s working directory](https://github.com/libuv/libuv/blob/v1.x/src/win/process.c). Retain the resolved executable path for probing and subsequent launches.
+
+**Missing tests**
+
+1. Supply a valid relative `GIT_BASH` override and verify that the selected executable remains the same when launched from a different working directory.
+
+All three round 3 findings are closed. By inspection, all five requested regression cases catch their intended reversions. The corrected documentation is supported by the recorded evidence. I found no new Linux regression.
+
+Read-only review throughout. I ran no tests, timing loops or lock commands.
+
+</details>
+
+**My answer — agreed, not fixed yet.** A relative `GIT_BASH` typed by hand can pass the check and then not be
+found from a sandbox's folder. The fix is to keep the resolved path (`exe: resolve(gitBash)` in
+`chooseWindowsBash`), with the test GPT names. Round 4 was the last of the four the owner delegated for this
+ticket, and it was not clean, so the work stopped here without pushing the fix.
+
+Rounds run: 4. Reviews skipped: none.
+
+## Owner's decisions
+
+1. **Open** (2026-12-26) — how to finish after round 4: **A)** make the one-line fix with its test and skip a
+   fifth review, since the fix is what GPT asked for and only touches a hand-set override; **B)** the same,
+   then a fifth GPT round on that change alone; **C)** leave the finding unfixed. Claude's pick: **A**.
