@@ -177,3 +177,6 @@ Two of the four rounds are used. After the approval of dbb2456 the branch took i
   `resetTransient`; nothing it adds starts or stops the field or the melody, it only withholds rewards an old garden earned. #259 changes tests alone.
 
 So there is nothing new to review. The Low that stands from round 1 (a same-stage cloud redraw right after the ▶ Play click) is as it was: #258 does not change it.
+
+**Skipped again after 05534a4 (#260 TUN-170, 2026-12-26).** `origin/main` came in a third time, without conflicts. #260 changes only tests, their helper and
+docs; no game file differs from ae21699, the head before it. Still two of four rounds used.
