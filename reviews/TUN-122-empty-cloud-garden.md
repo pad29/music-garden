@@ -242,6 +242,10 @@ Both: the owner, 2026-12-28 (D37), relayed by the project's coordinating session
    and offer no button; and C, mark the account on the server.)
 2. *With A, is the remaining race acceptable (two devices sending a first garden at almost the same moment)?* —
    **yes**, for now. The server's side is TUN-177, in Backlog.
+3. *PR review round 2 found a new High, which ends the loop. How should the first save be finished?* — **open**.
+   - **A)** Go back to a short design of the first save as **one attempt at a time**, reviewed by GPT before it is
+     built; then PR review round 3, and stop for good if it is not clean. Claude recommends this.
+   - **B)** Patch the seven findings one by one, then round 3 with the same stop.
 
 ## What was built, and where it differs from the revised plan
 
@@ -384,3 +388,103 @@ The note on a short landscape screen: true, and the landing's older screens had 
 **Checked again:** the older tests that expected a sign-up to send without reading now give it an empty account; their
 TUN-128 claims are unchanged. 18 mutants of these fixes: 17 caught (one after a case was added for it), the other named
 in 2. The two-device browser walk, 12 steps with the landscape one, no page errors.
+
+### Round 2 of at most 4 — head `4961c51` — changes requested; the loop stopped here
+
+<details><summary>GPT's findings, verbatim</summary>
+
+## 1. Required changes
+
+1. **High — An overlapping save can bypass the new validation and acknowledgment checks.**  
+   `js/cloud.js:215–227,240–247`
+
+   A first upload fails. Scheduled save A starts a GET and stalls. The player makes another change, and scheduled save B finishes its GET and successfully uploads the current garden. `firstArrived()` clears `_firstSave`. Now A's GET returns a 200 containing unrestorable progress. At line 219, the second `_firstSave` check skips the entire validation block, and A proceeds to PUT.
+
+   The same ordering with A returning the exact current garden causes an unnecessary second PUT. This requires only one device. A first-save read already underway must have its result validated or be discarded when another save settles it.
+
+2. **Medium — A second lost acknowledgment makes the card mistake its own garden for another device's.**  
+   `js/cloud.js:225–226,240–241`, `js/garden-card.js:82–86,157–160`
+
+   Upload level 10 successfully but lose the acknowledgment. Advance to level 11, as the existing test at `tests/garden-card.test.mjs:1555` does, and press **Try again**. GET confirms level 10. `firstArrived()` clears `_firstSave`, so the subsequent level-11 PUT is never recorded in `_firstSent`. Let that PUT commit and lose its acknowledgment too.
+
+   The next **Try again** reads exactly the current level-11 garden, rejects it as unrecognized, enters `found`, and removes the retry button. Preserve evidence of the newer upload across retries, or recognize an exact, restorable current copy without unnecessarily declaring a conflict.
+
+3. **Medium — A successful song request resurrects the incorrect empty-garden message.**  
+   `js/cloud.js:45–47,51,60–62,70,425`
+
+   The phone reads `null`. The laptop subsequently uploads its garden. The phone presses **Use this device's garden**, and its recheck fails. The new uncertainty message correctly appears. Now the phone successfully lists its cloud songs. `cloudCall()` clears `cloudResting`, redraws Home, and `cloudChoice()` again declares “Your garden isn't in the cloud yet.”
+
+   No progress read established that. Keep the outcome of the progress recheck separate from general cloud availability. Also change the first-save messages promising that progress *goes up with your next save*. A successful retry can discover another garden and deliberately send nothing.
+
+4. **Medium — A throwing account lookup can still remove the recovery action or leave write permission behind.**  
+   `js/cloud.js:162–172,185,349–366,386–395,434–437`
+
+   With the waiting row visible, confirm **Use this device's garden**. Let the initial lookup succeed, then have the recheck's `getSession()` throw synchronously once, with the same cached identity available afterward. `freshId()` rejects. Execution skips `backTo()`, the outer catch logs the error, and the final redraw finds `cloudSync==="ready"` with `_firstSave` set. The button disappears and the next scheduled save can upload without another press.
+
+   The analogous failure during **Open the cloud garden** leaves the panel in `loading` with no operation outstanding. Handle rejected lookups as well as callbacks returning `{}`, preserving the retry action when the identity still matches and revoking authority otherwise.
+
+5. **Medium — Landing Sign out still selects the account twice.**  
+   `js/boot.js:145`, `js/cloud.js:138,148–153`
+
+   Ann's landing handler calls `accountIs()` and validates Ann. Another tab selects Bea between that storage read and `doSignOut()`'s independent `getCurrentUser()` read. The second lookup returns Bea, and the handler signs her out.
+
+   Bind the landing action to the identity being signed out and avoid selecting an unchecked user again. This concerns the new landing action specifically. Home's existing Sign out remains TUN-179.
+
+6. **Medium — Two existing TUN-128 tests silently stopped exercising successful uploads.**  
+   `tests/cloud-sync.test.mjs:1994–1999,2157–2160`  
+   `reviews/TUN-122-empty-cloud-garden.md:384–385`
+
+   Both fixtures still answer GET with `assert.fail("no read")`. The new sign-up GET triggers that assertion inside the mocked fetch, where `cloudPull()` catches it as a network error. Neither test reaches its intended successful PUT. Both can nevertheless pass their final account-loss assertions.
+
+   Return `EMPTY()` from those GETs and explicitly assert that the successful PUT occurred before the account changes. Correct the review record's claim that all such fixtures were updated.
+
+7. **Low — The operating documentation still contradicts the new behavior.**  
+   `backend/README.md:517–520,634–635`, `README.md:169`, `DESIGN.md:343`
+
+   After an outage, reload an account whose progress GET returns `null`. Local progress stays in place. The backend documentation still says that successful loads replace local progress “as every load does.” The root README makes the same unconditional claim. The design document also says offline recovery rows say only that the cloud cannot be asked, although the `found` row retains its previous garden description.
+
+   Distinguish a successful load of restorable progress, an explicit `null`, and a failed recheck consistently.
+
+### Notes
+
+- The delayed sign-up overwrite from round one is fixed in the ordinary sequential path.
+- The revised JSON comparison distinguishes arrays from objects. The additional restorability guard deserves an independent test.
+- The background redraw, ordinary offline callback recovery, superseded Home narration, and controlled debounce changes address their original examples.
+- I found no reason to reopen the owner's accepted TUN-177 race or the decision to keep the backend unchanged.
+
+## 2. Missing tests
+
+1. **Overlapping first-save reads.** Hold A's GET, let B successfully upload, then resolve A with unrestorable progress. Assert no additional PUT. Repeat with A returning the exact current garden and assert no redundant PUT.
+2. **Two consecutive lost acknowledgments.** Commit level 10, lose its answer, advance to 11, commit the retry and lose that answer too. The next card retry must report success without entering `found` or sending another PUT.
+3. **Failed recheck followed by a successful song call.** Put another device's garden on the server, fail the waiting button's GET, then successfully list songs. Reopen Home and assert that it still expresses uncertainty and offers the recovery button.
+4. **Rejected lookups during recovery.** For both Use and Open, throw once during each applicable session lookup, then restore the same cached identity. Assert a usable retry, released navigation lock, no unintended write authority, and successful recovery afterward.
+5. **Landing Sign out between storage reads.** Return Ann from the validating lookup and Bea from the next lookup. Assert that Bea's session survives. Repeat with a reused username and different subject.
+6. **Restore the two TUN-128 success fixtures.** Require an observed successful GET–PUT sequence before changing the account between the helper's return and its caller, and before the final redraw.
+7. **Independently exercise `loadableProgress`.** Return an otherwise identical previously sent garden with an own top-level `__proto__` member created through JSON parsing. `restoreProblem` rejects it, while the comparison's `Object.assign` copy can discard that member. Require `unreachable` and zero further PUTs even when the comparison alone would match.
+
+## 3. Verdict
+
+**Changes requested** — `4961c51e33d6ecf2042fd76c93b0a469c3f9e7f2`
+
+Read-only static review of the specified round-two delta. I verified the commit identities and inspected the implementation, tests and documentation. I did not execute the PR's scripts, tests or browser build. No files changed.
+
+</details>
+
+**A new High in round 2, so nothing further was fixed** (this ticket's stop rule). None of the seven is disputed.
+
+**Reproduced by Claude** in a throwaway copy, with the tests' two-device stand-in cloud (none is in the suite yet):
+
+- **Finding 1 (High): reproduced, and wider than written.** Save A's read is held; save B reads `null` and goes up; A's
+  read then answers. A sends in all three cases tried: an answer the game can't restore, this device's own current
+  garden, and **another device's garden, which A then overwrites**. It needs two saves of one tab overlapping while the
+  account's first save is still unsettled, so it is rare; but it is this ticket's own bug.
+- **Findings 2 and 3 (Medium): reproduced.** Finding 4 (Medium): reproduced for *Use this device's garden*, at each of
+  its three lookups; for a throw at the second or third, the tab keeps its right to write.
+- **Finding 6 (Medium): confirmed by reading.** Both tests answer the new read with a failure, so they never reach the
+  upload they are about. The claim under round 1 that the TUN-128 tests' claims are unchanged was wrong for these two.
+- **Findings 5 and 7: agreed on reading**, not reproduced.
+
+**Why a design step, not seven patches (Claude's view).** Findings 1, 2 and 4 are one weakness: the first save's state is
+spread over several flags, and overlapping saves each read and change them. Round 1's fixes patched its examples, and round
+2 found the next ones. One first save at a time, with later saves waiting for its outcome, and one place that decides
+that outcome (arrived, another garden is there, unknown), removes the overlap itself.
