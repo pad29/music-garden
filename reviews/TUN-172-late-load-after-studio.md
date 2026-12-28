@@ -65,3 +65,15 @@ PR #271. **Round 1**, on 7e56030, verbatim:
 
 **Round 2 skipped** (the owner's standing delegation, 2026-12-28): the only commit after 7e56030 adds this section. No code, test or
 other document changes. One round used of four.
+
+## Taking in `main` after TUN-173 (#264), 2026-12-28
+
+- **Conflict:** `README.md` only. TUN-173 changed the Narration line and this branch the Opening melody line just below it. Kept
+  TUN-173's Narration line and this branch's Opening melody line, word for word.
+- **Merged cleanly:** `DESIGN.md` (both entries kept) and every `js/` file. TUN-173 changes when the story is hushed, this branch when
+  the opening melody may play. Neither touches the other's functions, and `js/home.js` and `js/level-engine.js` are only changed here.
+- **GPT not asked again** (the standing delegation): the resolution is one documentation line, and no game logic conflicted. The
+  approval above is on 7e56030, before this merge. Still one round used of four.
+- **Checks on the merged files:** syntax check clean; `opening-melody` and `narration` together 252 of 252; whole suite 1832 pass,
+  6 skipped, 0 fail. The suite took two runs: the first was stopped by a 30-minute limit on a busy machine, inside its last file,
+  `workflow-scripts`, which was then run whole on its own.

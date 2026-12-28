@@ -268,7 +268,7 @@ let famousTimers=[];
 function clearFamousTimers(){ famousTimers.forEach(clearTimeout); famousTimers=[];
   document.querySelectorAll(".col-playing").forEach(e=>e.classList.remove("col-playing")); }   // a reveal lights cells outside the transport — litEls doesn't know about those
 function playFamous(id){ const f=id&&FAMOUS[id]; if(!f) return 0;
-  if(playing) stop(); clearFamousTimers();
+  if(playing) stop(); clearFamousTimers(); stopSpeech();   // a reveal hushes the story, as runReveal's start() does (TUN-173)
   placeFamous(f, FAMOUS_TEMPO[id], famousHolds(id));    // draw the chords + melody on the field (it STAYS — ▶ replays it),
                                                         // at the song's OWN tempo (Taps slow, grooves brisk); ▶ replay inherits it
   setStatus(f.credit);
