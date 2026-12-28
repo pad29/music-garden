@@ -188,6 +188,10 @@ the coordinator, verbatim: *"D40: Q1:B, Q2:B"*.
    used to save that song's tempo as yours, and no longer does. Rejected: **(a)** the player's own songs set it.
 2. *D2, when does a borrowed tempo leave the slider?* **(b): also on entering a level or opening the Studio with no song,**
    where the slider returns to the player's tempo. Rejected: **(a)** as before, only when something else replaced it.
+3. *D3, open (from PR review round 2) — how is a hand-set tempo taken?* **(a)** when the browser commits it (`change`), from the
+   number the hand last set, and the drag tracking is deleted (recommended); **(b)** keep the drag tracking and fix GPT's six
+   findings in it; **(c)** delete the drag tracking and take every `input`, as in round 1's code, leaving the older
+   cancelled-drag faults to a ticket of their own. See *PR review round 2*, *Proposed instead*.
 
 ## The build
 As amended, on `main` at `92ea450` (TUN-173 merged in). Three things the plan did not say:
@@ -270,3 +274,108 @@ run, so the Firefox event order rests on GPT's reading of Firefox's source.
 **Missing tests, all added:** 1–3, 6, 7 and the `?dev` jump of 4 in `tests/own-tempo.test.mjs`; 1's upload in
 `tests/cloud-sync.test.mjs`; 4's successful and failed clears in `tests/quest-leftovers.test.mjs`, which now checks the
 tempo on every way out of a quest; 5 replaces the test's wrong receipt with a real edit, undo, resume and offer.
+
+## PR review round 2 of 4 (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `f870def`) — changes requested (three High)
+Run, not skipped: round 1's two High fixes added new gesture code. New Highs in round 2, so the work **stopped here**; no
+fix has been written or pushed since `f870def`.
+<details><summary>GPT's review, verbatim</summary>
+
+## Findings
+
+1. **High — An unrelated keypress defeats cancellation.** `js/playback.js:431–440`
+
+   Set 108, play Taps, drag to 120, press and release Shift while holding the mouse, then press Escape in Firefox. Shift clears `tempoDrag`. Firefox restores 40 and fires `input`, which now adopts 40. Toggle read-aloud and reload.
+
+   The same problem occurs when dragging back by hand after pressing Shift. Firefox handles [range adjustment keys](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3733-L3798) separately from [drag cancellation](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L4213-L4224).
+
+   **Required change:** Preserve active gesture ownership across unrelated keys. Distinguish actual keyboard adjustments from pointer rollback. The underlying cancellation bug predates this PR.
+
+2. **High — Cancellation does not necessarily produce a restoring `input`.** `js/playback.js:428–440,488–498,513`, `DESIGN.md:195`
+
+   Two concrete sequences expose this.
+
+   - In Firefox, start at 96, drag to 120, let a delayed song restore 96, press Escape, then lift. Firefox [only dispatches `input` when the value changes](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3403-L3425). Cancellation leaves the dial at 96 without another `input`. The fallback saves 120.
+   - On a touchscreen, drag Taps from 40 to 120 and have the operating system interrupt the gesture. [Chromium's touch handler](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/slider_thumb_element.cc#L331-L376) has no equivalent rollback on `touchcancel`. [iOS WebKit](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/shadow/SliderThumbElement.cpp#L327-L375) handles cancellation alongside release and can dispatch `change`. The former leaves 120 available to the next settings save. The latter can save it immediately.
+
+   **Required change:** Handle cancellation explicitly, including cancellation without a restoring event and cancellation followed by native `change`. Preserve intervening cloud or groove choices. The touch vulnerability predates this PR. The fallback saving a cancelled gesture is new.
+
+3. **High — A non-primary finger can still operate the native slider.** `js/playback.js:434–435`
+
+   Play Taps with a preference of 108. Hold one finger elsewhere on the page. With another finger, drag the slider away from 40 and back to 40, then release and toggle read-aloud.
+
+   The second finger fails the `isPrimary` check, but Chromium's native slider checks the number of touches **targeting the slider**, which can be one. Its `input` events therefore adopt 40 without a drag record. See [Chromium's implementation](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/slider_thumb_element.cc#L351-L375) and the [primary-pointer definition](https://www.w3.org/TR/pointerevents3/#the-primary-pointer).
+
+   **Required change:** Track the gesture the range actually accepts. Protect an existing gesture against replacement by another pointer, including a primary pointer of another type. The underlying unwanted adoption predates this PR.
+
+4. **Medium — A completed gesture can save a later gesture twice.** `js/playback.js:439–440,513`
+
+   Under main-thread load, release an ordinary drag at 100. Its native `change` saves 100. Begin another drag to 130 before the first release's timer runs. The old timer sees the new `tempoUnsaved` and saves 130. Releasing the second drag saves 130 again. Cancelling it instead can leave the provisional 130 stored.
+
+   The [HTML event loop](https://html.spec.whatwg.org/multipage/webappapis.html#task-queues) allows user-interaction tasks to take precedence over timers.
+
+   **Required change:** Associate pending saves with a specific gesture and invalidate its fallback on completion or cancellation. A previous release must never consume another gesture's pending choice.
+
+5. **Medium — A release without `change` leaves stale drag ownership.** `js/playback.js:431–440,513`
+
+   Start at 108, borrow 40, drag away and back, then release. Load a song at 41. Use an accessibility slider adjustment to select 40. The old `tempoDrag.dial` still equals 40, so the handler restores 108 instead of accepting the new choice. WebKit supports [direct accessibility value changes](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/accessibility/AccessibilitySlider.cpp#L133-L144) without a preceding keyboard event.
+
+   **Required change:** Retire the gesture even when native `change` never arrives. The new accessibility test at `tests/own-tempo.test.mjs:123–124` exercises a preceding drag that *did* receive `change`.
+
+6. **Medium — An unrelated settings save can preserve a subsequently cancelled choice.** `js/playback.js:10,431–432`, `js/persistence.js:30–32`
+
+   On a hybrid device, drag Taps to 120 with a finger, use the mouse to change another setting while holding the drag, then return the slider to 40 and release. The other setting has already stored 120. Returning to 40 restores 108 in memory, clears `tempoUnsaved`, and can leave 120 on disk.
+
+   **Required change:** Keep provisional drag values out of unrelated persistence, or reliably reconcile any intervening save on rollback. The comment describing `tempoUnsaved` is currently false because `saveUserSettings()` never clears it. The underlying provisional-save problem predates this PR.
+
+## Missing tests
+
+1. **Cancellation after an unrelated key.** Cover Shift followed by Escape, manual return, and delayed-song release. Include genuine arrow-key adjustments during a held drag.
+2. **Cancellation without restoring `input`.** Exercise Firefox's matching delayed song followed by Escape and lift, Chromium touch cancellation without `change`, and WebKit cancellation followed by `change`. Assert ownership, storage, upload, reload, and quest edit count.
+3. **Multiple pointers.** Cover a secondary finger operating the slider and overlapping primary mouse, pen and touch gestures.
+4. **Cross-gesture timer isolation.** Start the second gesture before running the first gesture's queued fallback. Assert exactly one save per committed gesture and none for cancelled choices.
+5. **Stale gesture and intervening save.** Exercise the sequences in findings 5 and 6.
+6. **Quest artifact identity.** `tests/own-tempo.test.mjs:304` accepts any melody at 96. Locate the actual artifact through `meta.localId === run.artifact.artifactId`, matching `js/quest-run.js:303–306`. Include an unrelated saved melody at 96.
+7. **Pending rescue and actual opening playback.** `tests/own-tempo.test.mjs:166–176` uses two empty destinations. Removing the timer cancellation can still pass because `js/doc-model.js:305` skips empty songs. Include a destination with preplaced notes, verify the pending timer existed, and capture actual opening note times instead of replacing `bookOpening` with a `stepDur()` read. Include the lesson-step control under the same conditions.
+
+## Round 1 disposition
+
+The boot reset, stored-value normalization, successful and failed quest clears, snapshot terminology, Jam-on wording, and actual My Melodies round-trip look sound. I accept the deliberate rule that dragging back to the starting number chooses nothing.
+
+Round 1's cancellation and delayed-save findings remain partially open. The added tests cover the intended ordinary sequences, but the claim that all seven missing tests are covered is too strong. The cancellation guarantee in `DESIGN.md:195` and the corresponding review answers also overstate the implementation.
+
+Read-only review of the pinned delta. No files changed, tests run, or PR code executed. Browser findings are based on implementation sources and static event tracing, without a live reproduction.
+
+Changes requested: f870def0c5474b585b764fa6a436e2b232894c16
+
+</details>
+
+### My answers (PR review round 2)
+All six findings and all seven missing tests: **agreed on the facts, none disputed.** By GPT's own account the faults under
+1, 2 (touch), 3 and 6 are older than this pull request; 4, 5 and 2's saving of a cancelled drag came with round 1's fix.
+All six are in one place, the drag tracking (`tempoDrag`, `tempoUnsaved`, the pointer and key listeners, the timer). It
+guesses what the browser is doing with the slider, and each patch leaves another order of events. I would not patch it a
+second time.
+
+### Proposed instead (D3, open): take the tempo when the browser commits it
+`input` only remembers the number the hand put there. `change`, which the browser sends when the player lets go and the
+number has changed, makes that remembered number the player's own and saves it. A cloud garden, a groove or Jam in between
+forgets it. No gesture tracking, key listener, pointer ids or timer; the tracking code is deleted. This replaces amendment 2
+of the plan ("`ownTempo` is written by `oninput`, never by `onchange`") and keeps its reason: the release takes the number
+from the hand, never the one a song put on the slider.
+
+Tried in a throwaway copy, replaying the events GPT describes (not in real Firefox, Safari or on a phone):
+
+| Sequence | `f870def` | Proposed |
+|---|---|---|
+| Escape cancels a drag, with or without Shift (R1.1, R2.1) | wrong when Shift was pressed | right |
+| A late song at the starting number, then Escape (R2.2) | wrong | right |
+| Touch interrupted, Chromium: no more events (R2.2) | wrong | right |
+| Touch interrupted, iOS: `change` arrives, the slider stays at 120 (R2.2) | 120 | 120: the browser commits what the slider shows |
+| A second finger, away and back (R2.3) | wrong | right |
+| Another setting saved mid-drag, then rolled back (R2.6) | wrong | right |
+| Stale timer, stale drag (R2.4, R2.5) | wrong in GPT's orders | the code is gone |
+| A song lands mid-drag at another number, released | right | right |
+| **A song lands mid-drag at exactly the starting number, released (R1.3, Medium)** | right | **the drag is lost; the slider shows the number the player had before it** |
+
+The last row is the cost: a shared link still loading, a drag under way, and the song's tempo equal to the player's old one.
+Existing tests that fire `input` without `change` would send both, as a release does.
