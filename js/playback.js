@@ -330,7 +330,10 @@ document.addEventListener("visibilitychange",()=>{            // spike: hidden t
   pump(); });
 // Where ▶ starts: the chosen bars' first column, else a deliberately placed cursor, else the loop's start (start() says why).
 const startCol=()=> rangeOn() ? loopA() : Math.max(0,Math.min(COLS-1, cursorPinned?cursorCol:loopStart));
-function start(opts){ initAudio(); actx.resume(); stopSpeech(); clearFamousTimers(); playing=true;   // hush narration & any famous-tune flashes so they don't collide with the main sweep
+// ▶ Play leaves the narrator going, at full loudness, as 🔊 Listen does; every other start hushes it (the owner, TUN-173).
+// Passed (`keepVoice`), never inferred, for the reason `countIn` is, below.
+function start(opts){ initAudio(); actx.resume(); if(!(opts&&opts.keepVoice)) stopSpeech();
+  clearFamousTimers(); playing=true;                          // …and no famous-tune flashes, which would collide with the main sweep
   // ▶ starts at the cursor only if it was put there DELIBERATELY; otherwise at the loop's start. This replaces
   // 2d's `if(growPkg() && cursorCol!==0) setCursor(0)` walk-home, which is deleted rather than generalized:
   // that hack had ▶ DRAG the cursor to 0, so planting a seed and pressing 🌿 Grow afterwards grew whatever
@@ -368,7 +371,7 @@ function stop(){ cancelCompletionSession("stop"); playing=false; Transport.end()
 // the field (TUN-169). An echo phrase is not on the field, so ▶ is no copy of it: fading that one could leave silence.
 // Nor on a context too old to report a state: pump() books nothing there, so the automatic copy is the only one heard.
 const playHasCall=()=> !(actx && actx.state===undefined) && curCall().length>0 && startCol()===0 && curCall().every(([r,c])=>grid[r] && grid[r][c]);
-playBtn.onclick=()=>{ if(playing) stop(); else { if(playHasCall()) hushOpening(); spendOpening(); start({countIn:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125), and a call that has begun gives way to the field's
+playBtn.onclick=()=>{ if(playing) stop(); else { if(playHasCall()) hushOpening(); spendOpening(); start({countIn:true, keepVoice:true}); } };   // ▶ plays the field, call and all: the opening melody not yet heard is spent (TUN-125), and a call that has begun gives way to the field's
 document.getElementById("undoBtn").onclick=undoEdit;
 document.getElementById("redoBtn").onclick=redoEdit;
 loopBtn.onclick=()=>{ looping=!looping; loopBtn.classList.toggle("on",looping); };
@@ -396,6 +399,7 @@ function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice
   Transport.retime(); }
 jamBtn.onclick=()=>{ jamMode=!jamMode; jamBtn.classList.toggle("on",jamMode);
   if(jamMode){ initAudio(); actx.resume(); applyGrooveTempo(); ev.jammed=true;
+    stopSpeech();   // the band hushes the story, whether it starts the field or joins one ▶ Play started (TUN-173)
     if(!playing){ looping=true; loopBtn.classList.add("on"); jamStartedPlayback=true; start(); }
     setStatus(`🎸 Jam on — <b>${GROOVES[grooveIdx].name}</b>! Tap the grid to play along; every note fits! 🎶`);
     checkLevel(); }
