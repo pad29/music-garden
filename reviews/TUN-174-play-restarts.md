@@ -33,9 +33,10 @@ a first click does: the same start column, count-in, completion session and open
    - **Always in the row, dimmed when nothing plays, lit while the field plays.** Measured in Chrome: a ■ Stop that appears moves ▶ Play 46 px
      left on a laptop, so a second click at the right of where ▶ was lands on ■ and stops the notes: the fault this ticket is about.
    - Dimmed by `aria-disabled` and style, not `disabled`: a `disabled` button drops the keyboard's focus when the field ends by itself.
-   - **Phone.** The Studio's row must stay on one line at 390 px (292 px of room; today's four buttons take 276). "■ Stop" in words wraps it
-     and costs the field 39 px. So up to 1000 px the button is the ■ alone, 34 px wide, named "Stop" for a screen reader, and the row's
-     side padding goes from 9 to 5 px (about 283 px in all). At 360 px the Studio's row is two lines today and stays two.
+   - **Phone.** The Studio's row must stay on one line where it is one today: at 375 px (277 px of room) and 390 px (292), its four buttons
+     take 275. "■ Stop" in words wraps it and costs the field 39 px. So up to 1000 px the button is the ■ alone, 34 px wide, named "Stop" for
+     a screen reader, and the row's side padding goes from 9 to 4 px and its gap from 5 to 4: measured, 270 px in all, one line at both.
+     (Padding 5 wraps at 375.) At 360 px the Studio's row is two lines today and stays two.
 4. **`pointerdown` on ▶ Play** loses its `playing` guard, which was there because the button could be ■ Stop. ■ Stop gets no listener:
    a press on it holds nothing (TUN-132 round 4, TUN-169).
 
@@ -78,7 +79,7 @@ a first click does: the same start column, count-in, completion session and open
 Existing tests that use a second ▶ click as ■ (`tests/opening-melody.test.mjs`) press ■ Stop instead. In a real browser: the row at 360, 390, 412,
 844 and 1366 px, repeated clicks at one spot, and `file://`.
 
-**Risks.** The 15 ms fade is a judgement for the ear. Five buttons in the phone's pinned row are 4 to 8 px narrower each. Holding Enter on ▶
+**Risks.** The 15 ms fade is a judgement for the ear. The four buttons of the phone's pinned row are 10 px narrower each, and 4 px apart. Holding Enter on ▶
 repeats the click, so the field restarts until the key is up (today it flips between playing and stopped).
 
 ## Choices I made that the owner might overrule
