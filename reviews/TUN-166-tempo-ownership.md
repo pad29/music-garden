@@ -197,6 +197,9 @@ the coordinator, verbatim: *"D40: Q1:B, Q2:B"*.
    inside it, so (a) is not built. **(a)** build it anyway and accept the wider losses; **(b)** as before; **(c)** delete the drag
    tracking and take every movement of the hand at once; **(d)** a new rule that holds songs and cloud loads back while the
    slider is held. **My pick: (c)**, changed from (a) by the replays. See *My answers (design review of D45)*.
+   **D46**, the owner on 2026-12-28, 5:38 PM Central, relayed by the coordinator: option 2, GPT reads (c) and (d) as one design review and
+   nothing is built; the owner then chooses. GPT backs neither. **Still open.** My pick is now **(c) with one added rule**; see
+   *My answers (design review of C and D)*.
 
 ## The build
 As amended, on `main` at `92ea450` (TUN-173 merged in). Three things the plan did not say:
@@ -609,8 +612,268 @@ GPT's missing tests 1 to 8 wait for the answer. 9 (real browsers) cannot be done
 | Cloud 107, then an arrow key to 108, no `change` (4) | **108 lost** | right |
 
 **Why (c).** I picked (a) before, on a shorter table. Every 40 in (c)'s column is one thing: Firefox putting a cancelled drag back
-where it started while a tune has the slider. As I read it the live game does the same. Under (a), ordinary finished choices
+where it started while a tune has the slider. As I read it the live game does the same (**wrong when an undo follows**: see the next review, finding 1). Under (a), ordinary finished choices
 can be lost. (c) is the plan as the first design review settled it (amendment 2), it is the least code, and it needs no
 guess about what the browser is doing. **(d)** would keep a song from landing under the hand, but does not settle 1 or the first
 half of 2, and has to know when the slider is held, which is the tracking that failed in rounds 1 and 2. If (c) is chosen, its Firefox case
 is recorded as accepted and goes to a Backlog ticket, and `DESIGN.md`'s cancelled-drag line is corrected.
+
+## Design review of C and D (D46) (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `222d3f1`) — both not sound; GPT backs neither
+The two proposals, as sent:
+```
+DESIGN C: every movement by hand counts at once. The drag tracking (tempoDrag, tempoUnsaved, the added pointerdown, keydown and
+pointerup listeners, the timer) is deleted.
+  function keepOwnTempo(){ ownTempo=+tempoEl.value; }        // boot, a cloud tempo, a groove, Jam on
+  tempoEl.oninput=()=>{ ownTempo=+tempoEl.value; Transport.retime(); drawTempoTip(); };
+  tempoEl.onchange=()=>{ saveUserSettings(); questCommitSetting("tempo"); };
+Known faults: (i) Firefox puts a cancelled drag back where it started and sends `input`, so while a tune has the slider the
+tune's tempo becomes the player's; (ii) where no `change` comes, the choice is held in memory and stored only by the next
+settings save.
+
+DESIGN D: C, plus one rule: while the slider is held, nothing the game loads in the background may land. Two loads can: a song
+from a slow `#song=` link (js/boot.js) and a cloud garden (js/cloud.js applyProgress). The whole load waits, not only its tempo,
+and lands as it does today once the slider is let go.
+  "Held" starts at `pointerdown` on the slider. It ends at `pointerup` or `pointercancel` anywhere, `lostpointercapture`, or the
+  window losing focus. The waiting load runs in a task after that, so the release's own `input` and `change` come first.
+  The keyboard, a wheel and accessibility tools never count as held: each step is a finished choice, taken at once as in C.
+  A second waiting load of the same kind replaces the first. The loads' own checks (still signed in, still the same place)
+  run when they land, not when they arrive.
+Known: it does nothing about C's fault (i), and it tracks the pointer again, though only to delay a load, never to decide
+whose tempo it is.
+```
+<details><summary>GPT's review, verbatim</summary>
+
+**I would back neither as written.** C is the better starting point. D introduces a second problem, coordinating asynchronous loads with native slider gestures, without fixing the ownership failure that matters most to this ticket.
+
+I reviewed branch `222d3f1` against `origin/main` at `e24ddf7`. I also checked the browser implementation sources. This was a static review. I changed nothing, ran no tests and made no live browser reproductions.
+
+## Disposition of option A's four Highs
+
+| Option A finding | C | D |
+|---|---|---|
+| 1. Firefox cancellation after an arrow key | **Not settled.** The restoring `input` adopts 40 immediately. Plain Escape fails too. | **Not settled.** No load need intervene. |
+| 2. Chromium interrupted touch followed by a motionless tap | **Partly settled.** There is no stale pending pick. The interrupted 120 is already the preference, and the later tap can save it. A subsequent deliberate return to 40 is recognized in memory. | **Partly settled.** Same outcome. Cancellation releases the waiting song and leaves 120 owned. |
+| 3. WebKit loses a completed choice when a different-tempo song arrives | **Partly settled.** Ownership survives in memory. Immediate reload can still lose the choice. | **Partly settled.** The specified link case works if the hold is detected and the release finishes first. Other asynchronous replacements remain possible. |
+| 4. Firefox stationary release reverses a cloud replacement | **Partly settled.** The stationary release still wins. The subsequent keyboard adjustment is recognized in memory, even without `change`. | **Partly settled.** A correctly deferred garden wins over the release. Groove and Jam replacements remain exposed. The keyboard persistence loss remains. |
+
+C and D genuinely remove A's stale-pick mechanism. That does not establish that the resulting preference is correct or durable.
+
+## Findings
+
+### 1. High — Both — A cancelled famous tempo can survive even undoing the reveal
+
+`js/playback.js:7–16,427–440,513`, `js/doc-model.js:206–233`, `js/persistence.js:30–32`
+
+1. Own 108. Reveal Taps at 40.
+2. Drag to 120 and press Escape in Firefox.
+3. Firefox restores 40 and sends `input`. Both designs adopt 40.
+4. Undo the reveal before making another settings save. The slider returns to 108.
+5. Toggle read-aloud and reload. The preference is **40**.
+
+**Main is better in this sequence.** At `origin/main:js/playback.js:8–9,421`, the first movement clears `tempoOnLoan`. Undo then restores 108 at `origin/main:js/doc-model.js:211`. The next settings save reads the live 108.
+
+Claude is right about the simpler case. Without the undo, main also saves 40 after cancellation. This holds for both the Jukebox, which never established a loan, and a reveal, whose loan the first movement cleared.
+
+The broader claim that C's fault is no worse than main is false. The independent preference makes the mistaken adoption survive subsequent playback corrections. It can also carry 40 into the next level.
+
+Firefox's [drag cancellation and value handling](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3374-L3425) establish the restoring event.
+
+**Required change:** A native rollback must not establish ownership of a borrowed number. I would fix this before merging. It is the precise class of corruption the ticket promises to eliminate.
+
+### 2. High — Both — A cancelled drag can overwrite a newer player's choice
+
+`js/playback.js:404–419,431–433`, `js/cloud.js:247–249`, `tests/cloud-sync.test.mjs:786–795`
+
+Own 108, borrow 40, drag to 120, then pick Ballad at 78 using another input device. Firefox cancels the original drag and restores 40. Both designs discard 78.
+
+Under C, substitute a cloud garden at 96 for Ballad. The next settings save can upload 40 over 96. The branch already has a test requiring the opposite outcome.
+
+D protects that cloud sequence only when its hold works. It does nothing for Ballad or Jam-on. A stationary release can also manufacture another `input` from the release coordinates, as Firefox's [release implementation](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3359-L3373) shows.
+
+**Main:** Same underlying fault. The cloud load or groove clears the loan, and the later native input wins.
+
+**Required change:** An intervening explicit preference replacement must invalidate the earlier gesture's authority. A fresh adjustment afterwards may choose again.
+
+### 3. Medium — Both — An interrupted movement can reach disk and the cloud without a completed choice
+
+`js/playback.js:431–433,513`, `js/persistence.js:19–32`, `js/cloud.js:176–195,205`
+
+Drag Taps from 40 to 120. While holding it, change read-aloud with another device. That saves 120 immediately. Hold for longer than the cloud debounce, then cancel or drag back to 40 without `change`.
+
+The local copy and possibly the cloud say 120. Memory says 40. A reload and a level entry can consequently give different answers.
+
+This also explains the Chromium motionless-tap case. The later `change` saves a preference that the first touch already established. Chromium's [touch handler](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/slider_thumb_element.cc#L331-L376) distinguishes touch end from interruption.
+
+**Main:** Same provisional-save exposure.
+
+**Required change:** Keep an unfinished pointer adjustment out of unrelated settings saves. I would accept an interrupted touch retaining a genuinely hand-selected number if the owner explicitly chooses that rule. I would not describe it as cancellation choosing nothing.
+
+### 4. High — D — The list of asynchronous slider writers is incomplete
+
+`js/save-share.js:266–280,196`, `js/home.js:93–95`, `js/level-engine.js:245–248`, `js/famous.js:264,269–271`
+
+There is a third asynchronous **song load**.
+
+1. Open My Melodies and click Load on a cloud song at 150.
+2. Close the list while its GET is outstanding.
+3. Drag from 96 to 120.
+4. The GET completes. Its handler calls `loadSong()` directly.
+5. Release without moving and reload.
+
+D's two proposed waiting points never see this load.
+
+There is also a timed famous reveal. Close the power card for Canyon Resonance (`js/packages.js:730–735`) and begin dragging during the 450 ms before Taps arrives. The reveal writes 40 during the gesture.
+
+WebKit's [script setter](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/HTMLInputElement.cpp#L1153-L1167) and [change comparison](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/HTMLTextFormControlElement.cpp#L264-L273) explain why these assignments can suppress the release save.
+
+**Main:** Both writers already exist. Main can lose the completed choice too. C improves its survival in memory. D offers no additional protection here.
+
+**Required change:** Withdraw D's guarantee or cover every asynchronous replacement, including the cloud row and delayed rewards. The latter substantially expands the ticket.
+
+### 5. High — D — Pointer lifetime is not a reliable native slider transaction boundary
+
+`js/playback.js:434–440,448–506`, `js/load-gate.js:17–21,35–38`
+
+Consider a finger holding the slider while another finger lifts elsewhere. Ending on any `pointerup` releases the waiting load prematurely. Matching one pointer ID avoids that example but leaves simultaneous pointer types and secondary contacts to resolve.
+
+There are further failures:
+
+- A press before the load gate opens can start native interaction. The gate stops propagation and deliberately permits browser defaults. D can miss the press entirely.
+- Capture can transfer while a contact remains down. `lostpointercapture` is evidence about capture, not physical release.
+- Window blur can occur with the mouse still held.
+- A second drag can begin before the first release's queued task runs. That task can land a load under the second drag.
+
+The engines also use different machinery.
+
+| Engine | Relevant native behavior |
+|---|---|
+| Chromium | Mouse dragging uses thumb capture. Touch handling uses target touches and a separate touch-end path. |
+| Firefox | The native drag remembers its starting value and resamples mouse or touch release. Escape can cancel before physical release. |
+| WebKit | Desktop mouse release and iOS touch handling have separate paths. The latter tracks an exclusive touch and handles cancellation alongside release. |
+
+Pen input adds direct manipulation and compatibility mouse handling. The [Pointer Events specification](https://www.w3.org/TR/pointerevents3/#implicit-pointer-capture) permits capture changes and [delayed compatibility mouse events](https://www.w3.org/TR/pointerevents3/#compatibility-mapping-with-mouse-events). The [HTML event loop](https://html.spec.whatwg.org/multipage/webappapis.html#task-queues) does not make a timer a universal boundary after native form processing.
+
+**Main:** No corresponding load-deferral failure.
+
+**Required change:** Do not make successful loading depend on reconstructing native slider lifetime. D can estimate a hold across these engines. It cannot establish the guarantee it claims.
+
+### 6. High — D — Delaying the cloud restoration changes the sync protocol
+
+`js/cloud.js:108,148–149,280–325,391–419`, `js/persistence.js:19–32`
+
+A cloud response arrives during a drag. If the implementation queues `applyProgress()` alone, `cloudSync` is already `"ready"` at line 315 and the cloud row is already stored at line 320. The release can snapshot the previous garden's live controls into the newly loaded garden and schedule an upload.
+
+D explicitly says the whole load waits. Implementing that correctly requires delaying the surrounding `signedInRun()` transaction, including its completion.
+
+Even then, there is a new behavioral difference. Suppose the cloud response contains 96, the player continues dragging from 120 to 130 after it arrives, and then releases. D saves 130 locally during `"loading"` and subsequently replaces it with 96. Main and C can retain the genuine later movement.
+
+**Required change:** Specify the precedence of that later movement. Keep the run non-writable until restoration, recheck the run and cached account immediately before installation, and settle every discarded wait. Never publish success for an unapplied garden.
+
+### 7. High — D — Waiting loads have no complete termination policy
+
+`js/boot.js:68–79,163–165`, `js/level-engine.js:109,131`, `js/cloud.js:108,296–323,404–419`
+
+| Event while waiting | Actual consequence |
+|---|---|
+| Sign-out or account replacement | The garden must be discarded. Check `_cloudRun` first, then account name and `sub`. An obsolete waiter must not revoke a newer run. A public song has no equivalent sign-out guard today. |
+| Level entered | The link's `here()` rejects it through `songLoadToken`. A resumed cloud garden has **no** equivalent location guard. It may still replace the newly entered level. |
+| Page closed | A discarded document loses its queued work. Any local save made while loading can remain on disk. No eventual timer is guaranteed. A cached page needs an explicit restoration policy. |
+| Hold never ends | The song may never arrive. A garden may remain `"loading"` indefinitely, disabling uploads. A waiting form sign-in can also keep `authBusy` elevated. |
+| Another response replaces the first | Discarding a callback without resolving its awaiting operation can strand the older sign-in. Response arrival order alone cannot decide which account owns the load. |
+
+Main already permits an automatic cloud resume to replace a level entered while the request is outstanding. D extends that interval deliberately and potentially without bound. A form sign-in has different navigation guards from boot resume.
+
+**Required change:** Define cancellation, replacement, page lifecycle and bounded recovery before building D. A timeout introduces another owner decision about whether to abandon the load or interrupt the gesture.
+
+### 8. Medium — Both — A redundant quest commit can still falsely block switching paths
+
+`js/quest-shell.js:403–406`, `js/doc-model.js:191–202`, `js/quest-run.js:43–53,467`
+
+Drag quest B to 120. Plant a seed while holding the slider. The seed edit serializes 120 through `currentSong()`. Release. The tempo transaction submits the identical song, the reducer returns `no-change`, and `noteEdit()` records an unsaved edit. Switching paths can now be refused.
+
+**Main:** Same behavior. Claude's decision to separate this issue is reasonable.
+
+**Required change:** Skip redundant quest transactions before cancelling playback credit, while preserving genuine write failures. I accept a separate ticket for this existing defect. A replacement tempo design must not introduce additional duplicate transactions.
+
+## What I would build instead
+
+Keep `ownTempo`, D40's load and navigation decisions, and the branch's boot correction. Leave asynchronous loads on their existing paths.
+
+For hand adjustments, I would separate **controlling a pointer gesture** from **observing a native range gesture**.
+
+- Give pointer interaction an application-controlled drag surface, with one accepted pointer, explicit capture and no competing native drag underneath it. Retain the native range for keyboard and accessibility.
+- During a pointer drag, preview the hand's value through the existing playback control. Keep the preference unchanged until a successful release.
+- On release, commit the last genuine adjustment once. A cancellation or return to the starting number chooses nothing.
+- A song or snapshot replacement may change playback without becoming the preference. A cloud tempo, selected groove or Jam-on supersedes the earlier gesture. A stale release cannot reverse it.
+- Take genuine keyboard and accessibility adjustments directly, including adjustments for which `change` is suppressed. Deduplicate subsequent persistence and quest work.
+
+This requires more control code than C. It also requires real accessibility and touch verification. Its advantage is that the game defines the pointer transaction it must recognize, while cloud restoration remains independent.
+
+If that exceeds the owner's size budget, **C is the smaller compromise**. Its acceptance would need to explicitly include the newly persistent rollback in finding 1, the cloud overwrite in finding 2 and the immediate-reload losses. I would accept the existing quest issue and a narrowly documented interrupted-touch exception. I would not accept saving a cancelled famous tempo over a player's choice.
+
+## Missing tests
+
+1. **The main comparison.** Reveal Taps from 108, drag, Escape, undo, toggle read-aloud. Assert playback, preference, storage, uploaded tempo and reload all return 108. Repeat without undo and with a Jukebox load.
+2. **Mixed cancellation.** Repeat with Shift, ArrowRight, wheel where enabled, manual return, touch cancellation and a later motionless tap. Check that a genuine subsequent choice of 40 remains possible.
+3. **Replacement precedence.** During a drag, apply a valid cloud 96, Ballad 78 and Jam-on independently. Exercise stationary release, cancellation and a genuine fresh adjustment. Include absent, refused and stale cloud loads.
+4. **All late writers.** Exercise `#song=` at both 96 and 150, a cloud My Melodies row after closing its overlay, the timed Taps reward, undo and redo. Verify the song's tempo independently of the saved preference.
+5. **Durability.** Inspect `mg_progress`, the actual PUT body and immediate reload **before** calling `keeps()` at `tests/own-tempo.test.mjs:62–65`. Its extra settings save hides missing persistence.
+6. **Concurrent saves.** Save read-aloud or mixer changes while dragging. Advance beyond the cloud debounce before cancellation. Assert that no provisional preference escaped.
+7. **Pointer isolation.** Exercise a secondary finger, overlapping mouse and touch, pen, capture loss, blur, page hiding, a press spanning the load gate, and two consecutive gestures before queued work runs.
+8. **Quest correctness.** Assert one edit per completed adjustment, no false `questUnsavedEdit`, preserved credit on cancellation, correct draft identity after switching, and the offered artifact's actual tempo.
+9. **Native verification.** Record real event sequences in Chromium, Firefox, desktop Safari and iOS Safari, including physical touch interruption and pen where available. Verify keyboard and assistive adjustments. The harness can prove the game's response to an event sequence. It cannot prove which sequence a browser supplies.
+
+Retain the existing boot normalization, ordinary ownership, reveal undo/redo, groove, navigation, rescue and artifact-identity tests. Do not weaken the cancellation assertions at `tests/own-tempo.test.mjs:111–128` or `tests/cloud-sync.test.mjs:786–795` merely to make either proposal pass.
+
+C: Not sound  
+D: Not sound  
+I would back: neither
+
+</details>
+
+### My answers (design review of C and D)
+I replayed what I could on `main` (`e24ddf7`), C and the addition below, in throwaway copies with the test harness. No real Firefox,
+Safari or phone was used.
+
+1. **High, both, a cancelled famous tempo outlives the undo: agreed, and I was wrong.** I had said C is no worse than the live game.
+   Reveal, drag, Escape, undo, read-aloud: `main` keeps 108, C saves 40. Without the undo both save 40.
+2. **High, both, a cancelled drag beats a newer choice: agreed for the cancel;** reproduced with Ballad, on `main` too.
+   I disagree that a release at 120 after a load is wrong: the player let go there.
+3. **Medium, both, an unfinished move can be saved: agreed,** the same on `main`. I would accept it here: it takes a second input
+   device mid-drag, and the next settings save corrects it if memory is right.
+4. **High, D, the list of late loads is incomplete: agreed.** A cloud row in My Melodies calls `loadSong()` straight from its request, and a
+   famous reward arrives on a timer. This and 6 decide against D for me.
+5. **High, D, "held" cannot be known reliably: agreed** from reading; not tested.
+6. **High, D, delaying a cloud garden changes the sync: agreed.** `cloudSync` is `"ready"` before `applyProgress()` runs.
+7. **High, D, waiting loads have no end: agreed.**
+8. **Medium, both, the false "not saved" in a quest: agreed.** GPT accepts the separate ticket, TUN-181.
+
+**I withdraw D. I no longer back C as written.** GPT's own alternative (the game runs the drag itself; the browser's slider stays
+for keys and accessibility) is the thorough answer, but it is a new control with touch and accessibility checks on real
+devices: a ticket of its own, probably L.
+
+### C with one added rule (GPT has not read this)
+**While a tune has the slider, landing on the tune's own number chooses nothing,** until a move is finished (`change`). Every other
+move by hand counts at once, as in C. The game remembers the number it last put there for a tune, and the player's own from before.
+There is no tracking of pointers, keys or time. GPT accepted the same idea in round 1 ("dragging back to the starting number
+chooses nothing").
+
+What the next settings save stores, the player's own being 108:
+
+| Sequence | `main` | C | C + rule |
+|---|---|---|---|
+| Taps, then read-aloud (this ticket's bug) | **40** | 108 | 108 |
+| Reveal, drag to 120, Escape, undo (1) | 108 | **40** | 108 |
+| Reveal or Jukebox, drag to 120, Escape (1) | **40** | **40** | 108 |
+| The same, then a level | **40** | **40** | 108 |
+| Taps, drag, pick Ballad (78), Escape (2) | **40** | **40** | 78 |
+| Taps, drag to 120, read-aloud, Escape (3) | **40** | **40** | 108; 120 is stored until that save |
+| Song at 150 lands mid-drag at 120, no `change` | **150** | 120 | 120; 108 is stored until that save |
+| Taps, drag, arrow key, Escape, Tab away | **40** | **40** | **40** |
+| Taps, drag, a song at 150 lands, Escape | **40** | **40** | **40** |
+| 40 chosen on purpose: by keys, or after a finished move | 40 | 40 | 40 |
+| Dragged away from 40 and back to it in one drag | 40 | 40 | 108, by the rule |
+
+Trial result: the cloud suite passed; two tests in `tests/own-tempo.test.mjs` failed, both written for the drag tracking. One
+reaches 40 by keys with no `change` in between, and stops there, so its later cases did not run. The other expects a save on
+release when no `change` comes, the gap in the seventh row. GPT asks that such assertions not be weakened merely to pass.
