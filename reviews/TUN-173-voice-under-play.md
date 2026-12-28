@@ -68,7 +68,7 @@ laptop; 🔊 Listen has the same mix there today, so it is a fair preview of 1A.
 ## Build and tests (Claude)
 
 Built as planned: `start()` calls `stopSpeech()` unless it is passed `keepVoice`, and ▶ Play's click passes it. 13 new tests in
-`tests/narration.test.mjs` (22 after PR review round 1), on the real buttons' handlers, with the real `start()`.
+`tests/narration.test.mjs` (25 after PR review round 2), on the real buttons' handlers, with the real `start()`.
 
 - **On `main`'s behaviour** 8 of them fail: every one that presses ▶ Play and expects the voice to go on. The 🔊 Listen tests pass there, as
   they should: nothing covered it before.
@@ -135,9 +135,56 @@ recorded.
    when `start()` was called.
 
 **One GPT did not list, found while checking 3:** the Tower's reveal (`structureReveal()`) also sounds without `start()`. Fixed and tested.
+(Round 2, finding 4: its level is won without ▶ Play, so this overlap was on `main` already.)
 
 **Mutations on the round's changes:** 5, all caught: each of the four new calls taken out, and `keepVoice` given to the Jukebox. The quest
 tests run twice, with the browser's voice (what a quest really uses) and with a baked clip.
 
 **The suite:** the full local run on `4ccdea5` was stopped by its 15-minute limit, on a machine short of memory with other sessions'
-suites running. It showed four failures, in tests that use a time budget or a mutation audit; CI's full run on the same commit passed.
+suites running. It showed four failures, in tests that use a time budget or a mutation audit; CI's full run on the same commit passed. Each of the
+four passed when run on its own.
+
+### Round 2 (`gpt-6.3-astra`, effort high, on `11a6f6c`, the delta): changes requested
+
+Run, not skipped: round 1's fixes touched four more source files. Nothing High or above, so the round goes on under the owner's delegation.
+
+<details><summary>GPT's review, verbatim</summary>
+
+## Required changes
+
+1. **Medium — Jam can still inherit narration after Play.** `js/playback.js:400–404`, `tests/narration.test.mjs:442–450`. Open *Call the Band*, press ▶ Play during the introduction, then turn on Jam before the field finishes. Because `playing` is already true, Jam skips `start()` and therefore `stopSpeech()`. The band joins the field while the narrator continues. Previously Play had already silenced it. Stop narration when Jam is enabled during playback too, without restarting the transport.
+
+2. **Medium — The quest silence assertions accept replacement narration.** `tests/narration.test.mjs:490–496, 513–520`. Replace `leaveQuest()`’s new `stopSpeech()` with `narrate(curStage().intro)`. Both Home cases still pass. The old voice is cancelled and a new clip starts, but `stopped()` checks neither new clips nor the current clip. The fake replacement clip never receives `missing()`, so the browser-voice count also stays unchanged. Assert that Home leaves no current or sounding clip and requests no replacement narration.
+
+3. **Low — The Breathing Grove test can read a cancelled credit.** `tests/narration.test.mjs:468–477`. The fake timer returns `0` for every held callback and ignores cancellation. If the power-card callback called `clearFamousTimers()` immediately after `revealFamous(id)`, the test would still invoke the cancelled credit manually and pass. Use the cancellation-aware clock already implemented at lines 283–294 to advance through the reveal and credit.
+
+4. **Low — The Tower explanation states a false prerequisite.** `tests/narration.test.mjs:464`, `DESIGN.md:207`. *Raise a Chorus* completes through crafting and previewing Towers. Neither step requires Play (`js/packages.js:138–149`). Craft the second Tower during narration and claim the card without ever pressing Play. The new cancellation is consistent with the owner's reveal policy, but describe it accurately as also fixing a pre-existing overlap.
+
+## Missing tests
+
+1. During *Call the Band* narration, press Play, then enable Jam while playback is running. Verify narration stops, Jam engages, and the transport continues without restarting. Cover both baked and fallback voices.
+2. Strengthen the quest Home cases to reject replacement narration after cancellation.
+3. Exercise Breathing Grove’s delayed credit with a clock that honours cancellation. Verify uninterrupted playback produces exactly one credit and pressing Play before it is due suppresses it.
+
+## Notes
+
+- The four round-one findings are addressed in the production code and Jukebox fixture. Successful quest advancement stops speech, refused advancement preserves it, and the famous reveal retains the existing credit eligibility guard.
+- The ordinary-level Home decision is consistent with its overlay behavior. I found no new conflict with TUN-112, TUN-169 or `file://` loading.
+- Read-only source review of the specified delta. I did not execute PR code or independently verify browser audio.
+
+**CHANGES REQUESTED**
+
+</details>
+
+**My answers.** All four agreed, and the three missing tests added.
+
+1. **Medium — Jam joining a field ▶ Play started: agreed, fixed.** Turning Jam on hushes the story itself; the field is not restarted. Every
+   other sound in the game was then checked: what is left is the player's own tap on a choice or a tool, which never touched the voice.
+2. **Medium — "silence" that accepts another reading: agreed.** The quest checks now ask for no current clip, none sounding and none new.
+3. **Low — a cancelled credit read by hand: agreed.** The test runs on TUN-121's clock, now shared (`heldTimers()`), which honours
+   `clearTimeout`; a second case presses ▶ Play before the credit is due, and it is dropped.
+4. **Low — the Tower's level needs no ▶ Play: agreed**, and corrected in `DESIGN.md`, the test and above.
+
+**Mutations:** 6, all caught, GPT's two among them: `leaveQuest()` reading the text again, and the credit cancelled as the reveal begins.
+
+**Filed, not fixed:** a quest's next step is not read aloud at all (TUN-178).

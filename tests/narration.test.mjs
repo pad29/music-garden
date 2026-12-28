@@ -272,16 +272,9 @@ test("a signed-in reload: silent until the cloud answers, then the cloud level's
 // ---- TUN-121: a famous tune's spoken credit. revealFamous books it to speak just after the tune's first play, so
 // Read aloud can change while the tune plays. The reveal runs on a fake clock that honours setTimeout AND
 // clearTimeout, so a toggle that cancelled the tune's timers would show up as a camera that stopped following it.
-function famousGame() {
-  const speak = { onclick: null, textContent: "", title: "", classList: { toggle() {} } };   // the 🔊 button
-  const { g, log } = game({ elements: { speak } });
-  g.voice = () => {};
-  const id = Object.keys(g.FAMOUS).find(k => g.famousOwner(k));
-  const owner = g.famousOwner(id);
-  g.openPkg(owner, g.PACKAGES[owner].levels.findIndex(l => l.famous === id));
-  g.speakOn = true; g.narrateReady = true;
-  // The clock: from here on, every timer the game books waits for advance().
-  const w = g.__window, pending = new Map(); let now = 0, nextId = 1;
+/** From here on, every timer the game books waits for advance(), which honours clearTimeout. */
+function heldTimers(w) {
+  const pending = new Map(); let now = 0, nextId = 1;
   w.setTimeout = (fn, ms = 0) => { const t = nextId++; pending.set(t, { fn, at: now + (+ms || 0), t }); return t; };
   w.clearTimeout = t => { pending.delete(t); };
   const advance = to => {   // run every timer due by `to`, in time order, including ones booked on the way
@@ -292,8 +285,19 @@ function famousGame() {
     }
     now = Math.max(now, to);
   };
+  return { advance, now: () => now };
+}
+function famousGame() {
+  const speak = { onclick: null, textContent: "", title: "", classList: { toggle() {} } };   // the 🔊 button
+  const { g, log } = game({ elements: { speak } });
+  g.voice = () => {};
+  const id = Object.keys(g.FAMOUS).find(k => g.famousOwner(k));
+  const owner = g.famousOwner(id);
+  g.openPkg(owner, g.PACKAGES[owner].levels.findIndex(l => l.famous === id));
+  g.speakOn = true; g.narrateReady = true;
+  const { advance, now } = heldTimers(g.__window);
   const cams = [], realCam = g.camEnsure;
-  g.camEnsure = (c, ...a) => { cams.push({ c, at: now }); return realCam(c, ...a); };
+  g.camEnsure = (c, ...a) => { cams.push({ c, at: now() }); return realCam(c, ...a); };
   const reveal = () => {
     log.clips.length = 0; log.spoken.length = 0;   // what opening the level read is not under test
     g.revealFamous(id);
@@ -301,7 +305,7 @@ function famousGame() {
   };
   const clips = () => log.clips.map(c => c.src);
   const toEnd = () => advance(1e9);
-  return { g, log, speak, id, reveal, advance, toEnd, cams, clips, now: () => now };
+  return { g, log, speak, id, reveal, advance, toEnd, cams, clips, now };
 }
 /** The camera columns an uninterrupted reveal of the same tune visits, in order. */
 function uninterruptedCams() { const f = famousGame(); f.reveal(); f.toEnd(); return f.cams.map(x => x.c); }
@@ -461,26 +465,43 @@ test("a Jukebox song on the first visit to the Studio stops the guitar's introdu
   assert.equal(r.g.playing, true); assert.deepEqual(sounding(r.log), []);
 });
 
-// Two reveals sound without start(): they relied on ▶ Play, which wins the level, having hushed the story already.
-test("Breathing Grove won during its story: the famous tune stops the story, and its credit is still read", async t => {
-  const r = reading(t, ...find("Breathing Grove")), { g, log } = r, w = g.__window; r.story.start(); await tick();
-  g.voice = () => {};
-  const real = w.setTimeout, held = [];
-  w.setTimeout = (fn, ms, ...a) => ms === 450 || ms > 2000 ? (held.push({ fn, ms }), 0) : real(fn, ms, ...a);
-  t.after(() => g.clearFamousTimers());
-  g.curStage().hint(); r.b.play.onclick(); await tick();
-  assert.equal(g.levelDone, true, "▶ Play won the level"); assert.equal(r.story.paused, false, "with the story still going");
-  g.closePow();
-  const reveal = held.find(x => x.ms === 450); held.length = 0; reveal.fn(); await tick();
-  assert.equal(r.story.paused, true, "the tune has the garden to itself"); assert.deepEqual(sounding(log), []);
-  const credit = held.reduce((a, b) => a.ms > b.ms ? a : b); credit.fn();
-  assert.deepEqual(sounding(log).map(c => c.src), [clipOf(g, g.FAMOUS.charleston.credit)], "the credit, after it");
+for (const spoken of [false, true]) test(`Jam joining a field that ▶ Play started stops the story, read by ${spoken ? "the browser's voice" : "a baked clip"}`, async t => {
+  const r = reading(t, ...find("Call the Band")), { g, log } = r;
+  if (spoken) r.story.missing(); else r.story.start();
+  await tick();
+  r.b.play.onclick(); await tick();
+  if (!spoken) assert.equal(r.story.paused, false, "▶ Play left it going");
+  const cancels = log.cancels, spokenSoFar = log.spoken.length; let starts = 0;
+  const start = g.start, stop = g.stop; g.start = o => { starts++; start(o); }; g.stop = () => { starts++; stop(); };
+  r.b.jam.onclick(); await tick();
+  assert.equal(g.jamMode, true); assert.equal(g.playing, true); assert.equal(starts, 0, "the field was not restarted");
+  assert.ok(log.cancels > cancels); assert.equal(g.curClip, null); assert.deepEqual(sounding(log), []);
+  assert.equal(log.spoken.length, spokenSoFar);
 });
 
+// A famous tune's reveal sounds without start(): it relied on ▶ Play, which wins the level, having hushed the story.
+for (const replay of [false, true]) test(`Breathing Grove won during its story: the famous tune stops the story, and its credit is ${replay ? "dropped by ▶ Play" : "read, once"}`, async t => {
+  const r = reading(t, ...find("Breathing Grove")), { g, log } = r; r.story.start(); await tick();
+  g.voice = () => {};
+  const { advance, now } = heldTimers(g.__window);
+  g.curStage().hint(); r.b.play.onclick();
+  assert.equal(g.levelDone, true, "▶ Play won the level"); assert.equal(r.story.paused, false, "with the story still going");
+  const before = log.clips.length;
+  g.closePow(); advance(now() + 449); assert.equal(r.story.paused, false, "until the tune begins");
+  advance(now() + 1);
+  assert.equal(r.story.paused, true, "the tune has the garden to itself"); assert.deepEqual(sounding(log), []);
+  assert.equal(log.clips.length, before);
+  if (replay) { r.b.play.onclick(); g.stop(); }
+  advance(1e9);
+  assert.deepEqual(log.clips.slice(before).map(c => c.src), replay ? [] : [clipOf(g, g.FAMOUS.charleston.credit)]);
+  assert.deepEqual(log.spoken, []);
+});
+
+// Its level is won by crafting, with no ▶ Play, so the story could talk over this one before TUN-173 too.
 test("the Tower's reveal stops the story", async t => {
   const r = reading(t); r.story.start(); await tick();
   r.g.voice = () => {}; r.g.toolbox.push({ offs: [0, 2, 4], midis: [60, 64, 67] });
-  r.g.structureReveal(); assert.equal(r.story.paused, true);
+  r.g.structureReveal(); assert.equal(r.story.paused, true); assert.equal(r.g.curClip, null);
 });
 
 // A quest's text has no baked clip, so its narrator is the browser's voice; the baked case is run too.
@@ -491,9 +512,11 @@ for (const spoken of [true, false]) {
     if (spoken) story.missing(); else story.start();
     await tick();
     if (spoken) assert.equal(log.spoken.at(-1), g.toSpeech(g.curStage().intro));
-    const cancels = log.cancels, n = log.spoken.length;
+    const cancels = log.cancels, n = log.spoken.length, clips = log.clips.length;
     return { goesOn: what => { assert.equal(log.cancels, cancels, what); assert.equal(log.spoken.length, n, what); if (!spoken) assert.equal(story.paused, false, what); },
-      stopped: what => { assert.ok(log.cancels > cancels, what); assert.equal(log.spoken.length, n, what); if (!spoken) assert.equal(story.paused, true, what); } };
+      // Silence, not another reading: nothing asked for since, nothing current, nothing sounding.
+      stopped: what => { assert.ok(log.cancels > cancels, what); assert.equal(log.spoken.length, n, what); assert.equal(log.clips.length, clips, what);
+        assert.equal(g.curClip, null, what); assert.deepEqual(sounding(log), [], what); } };
   };
   const questReading = async (t, prepare = () => {}) => {
     const b = buttons(), f = launch(t, "firefly-crossing", { elements: b }), { g } = f, log = voices(g.__window);

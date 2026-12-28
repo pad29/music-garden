@@ -399,6 +399,7 @@ function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice
   Transport.retime(); }
 jamBtn.onclick=()=>{ jamMode=!jamMode; jamBtn.classList.toggle("on",jamMode);
   if(jamMode){ initAudio(); actx.resume(); applyGrooveTempo(); ev.jammed=true;
+    stopSpeech();   // the band hushes the story, whether it starts the field or joins one ▶ Play started (TUN-173)
     if(!playing){ looping=true; loopBtn.classList.add("on"); jamStartedPlayback=true; start(); }
     setStatus(`🎸 Jam on — <b>${GROOVES[grooveIdx].name}</b>! Tap the grid to play along; every note fits! 🎶`);
     checkLevel(); }
