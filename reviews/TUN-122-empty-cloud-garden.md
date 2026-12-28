@@ -862,3 +862,162 @@ as an attempt settles, with no newer play). Cases were added, and all three are 
 shared the machine. Its file passed alone straight after, 23 of 23. A two-device walk in headless Edge, with sign-in and
 the cloud stood in for: every step passed, no page errors, a press with the cloud down and a save after it included.
 Not checked: the real cloud, a real phone, `file://`.
+
+### PR review round 3 of at most 4 — head `d3b6160` — changes requested; the loop stopped for good
+
+`gpt-6.3-astra`, effort high, through `ask.sh`. Four High, one Medium, one Low, six missing tests. By the owner's stop rule
+(D42) nothing below is fixed.
+
+<details><summary>GPT's findings, verbatim</summary>
+
+## 1. Required changes
+
+1. **High — A timed-out first PUT can strand newer progress.**  
+   `js/cloud.js:226–231,264–282,290–291,311–316`
+
+   - Send level 10 and hold its PUT beyond 20 seconds.
+   - Save level 11 while level 10 is outstanding. The save joins the attempt.
+   - The first attempt times out. Its successor waits for the outstanding PUT and also times out.
+   - Level 10 now commits successfully. Make no further edits and reload.
+
+   Level 10 replaces level 11. The successor consumed the pending save without ever attempting to send it. The late completion merely removes the entry from `_sends`.
+
+   **Require** retaining pending newer progress across the wait for a known outstanding send. When that send finishes, resume the checked save if the run and account still own it. Release interactive callers independently of that pending work.
+
+   This requires neither a broken connection nor another device.
+
+2. **High — The first save's internal follow-up can race a newer save.**  
+   `js/cloud.js:242–255,267–274,324–327`
+
+   - A first PUT of level 10 is outstanding. Level 11 joins it.
+   - Level 10 succeeds. `firstRun` clears `_first` and starts `sendProgress(f)` for level 11.
+   - Hold that follow-up PUT. Advance to level 12 and let its debounce fire. It now takes the ordinary save path.
+   - Commit level 12 first, then level 11. Reload.
+
+   The cloud contains level 11. The first-save operation was still awaiting its own follow-up when it allowed the competing writer.
+
+   There is also a duplicate-send ordering. Hold the follow-up's token lookup, queue level 12, then release the lookup before its debounce fires. The follow-up includes level 12, but its timer subsequently sends level 12 again.
+
+   **Require** keeping ownership of pending progress through the internal continuation, including its token lookup and PUT. Consume queued work covered by the confirmed copy and preserve anything newer. A timed-out continuation must not subsequently initiate an unchecked duplicate PUT when its token arrives.
+
+3. **High — Timeout paths can forget an account loss.**  
+   `js/cloud.js:201–214,258–266,286–303`
+
+   - Ann's first-save GET stalls and the attempt times out. The sign-up run remains eligible to retry.
+   - Another tab selects Bea.
+   - The old GET returns. `cloudPull` observes Bea and returns `{ lost:true }`. Its `Promise.race` already finished, so nobody consumes that result.
+   - Ann returns to shared storage. The next scheduled save can read and upload without a fresh sign-in.
+
+   A related gap exists while waiting for `_sends`. A new attempt can spend its entire deadline waiting at line 291 and report an outage without checking the cached account. If the cloud was already marked resting, there need not even be a validating redraw.
+
+   **Require** checking ownership before and after the outstanding-send wait, including timeout, and preserving an observed account loss from a late lookup or read while its original run remains current. Never revoke a replacement run.
+
+4. **High — Interactive authentication and ordinary sign-in can still hold the interface indefinitely.**  
+   `js/garden-card.js:57,64,72,141–145`; `js/cloud.js:423–424,442,567–582`
+
+   - Fail a card upload. Press **Try again**.
+   - `createGarden` reauthenticates because the failed upload cleared `a.signedIn`.
+   - Let `cogSignIn` never settle. The 20-second protection is never reached. The modal remains busy and Done remains disabled.
+
+   Similarly, submit Home's sign-in form and let authentication, the initial session lookup, or the GET body never finish. Ordinary sign-in uses `p=>p` at line 423. Even superseding that run does not settle the old promise or release its contribution to `authBusy`.
+
+   These unbounded waits predate parts of this delta, but the agreed interactive-operation guarantee remains incomplete.
+
+   **Require** bounded interactive waiting through authentication and progress loading, with guarded late completions and release of superseded callers. Preserve the card's existing uncertain-sign-up recovery semantics.
+
+5. **Medium — A failed retry after a held tempo leaves Home displaying the wrong action.**  
+   `js/cloud.js:279–282,296–303,439–440,481–484`
+
+   - Press **Use this device's garden** with a held tempo. The operation returns `held`, retaining `_first` and its original `asked` value.
+   - Correct the tempo with Home visible. Let the scheduled retry's GET fail.
+   - `cloudCall` redraws the still-ready row. Line 280 subsequently changes the state to `waiting`, clears `_first` and returns without redrawing.
+
+   Home can now promise another automatic attempt while `scheduleCloud` refuses every later save. The recovery button is absent until another redraw.
+
+   **Require** publishing the waiting transition wherever it occurs, including background retries following a held outcome. The displayed explanation and available button must match the resulting write permission immediately.
+
+6. **Low — The operating documentation still misstates two first-save outcomes.**  
+   `backend/README.md:503–513`; `DESIGN.md:343`
+
+   A read finding this tab's previous level-10 copy can require a level-11 PUT, which can fail. The backend document describes that read simply as “saved.” A Use PUT that receives no answer can also leave retry authority intact, despite the documentation saying an unanswered press sends nothing and retains its button.
+
+   **Require** distinguishing confirmation of an older copy from confirmation of current progress, and a failed check before sending from an unconfirmed PUT.
+
+### Notes — no separate change required
+
+- I found no remaining bypass of restorability checking in the original overlapping-GET scenario.
+- The landing action now validates and signs out the same user object. The previously documented Cognito storage limitation remains.
+- I have excluded the settled TUN-177, TUN-179 and TUN-149 cases.
+- This was a read-only static review of both specified diffs at the requested head. I did not execute PR code or rerun the suite.
+
+## 2. Previous findings
+
+### Round 2
+
+| # | Finding | Assessment |
+|---|---|---|
+| 1 | Overlapping first-save reads | **Resolved.** Concurrent saves join the outstanding decision. |
+| 2 | Two lost acknowledgments | **Resolved.** Ordinary follow-up copies are recorded and recognized. |
+| 3 | Song success restores false empty message | **Resolved.** `_askFailed` survives unrelated cloud calls. |
+| 4 | Throwing recovery lookup | **Resolved.** Synchronous and deferred callback exceptions are handled. |
+| 5 | Landing Sign out selects twice | **Resolved.** One selected user object is used. |
+| 6 | Broken TUN-128 success fixtures | **Resolved.** Both now require successful uploads before the switch. |
+| 7 | Contradictory operating documentation | **Not fully resolved.** Ordinary loads are corrected. Required change 6 remains. |
+
+### First-save design review
+
+| # | Finding | Assessment |
+|---|---|---|
+| 1 | Account change while joining | **Resolved.** Joining checks the cached identity synchronously. |
+| 2 | Failed Use retried without another press | **Resolved.** The unsent failure rolls back before processing joined work. |
+| 3 | Arrival versus current garden saved | **Resolved.** The card awaits the newer upload and compares confirmed content. |
+| 4 | Indefinite waits and late completions | **Not resolved.** Required changes 1, 3 and 4. |
+| 5 | Known outstanding first PUT across runs | **Resolved.** Replacement first attempts wait for same-subject sends. |
+| 6 | Follow-up ownership and debounce accounting | **Not resolved.** Required changes 1 and 2. |
+| 7 | Failure before the progress read | **Resolved.** Initial lookup failures persist independently of song availability. |
+| 8 | Account and tempo precedence | **Not fully resolved.** The second tempo check works. Required changes 3 and 5 remain. |
+| 9 | Documentation of distinct recovery outcomes | **Not resolved.** Required change 6. |
+
+## 3. Missing tests
+
+1. **Late successful PUT after both deadlines.** Hold level 10, join level 11, expire both waits, then complete level 10. Make no additional edit. Require level 11 to reach the cloud and survive reload. The existing test at `tests/garden-card.test.mjs:1885–1889` makes another edit that masks this case.
+2. **Third save during the internal follow-up.** Hold the level-11 follow-up, fire level 12's debounce, and attempt reverse completion. Require level 12 on reload.
+3. **Follow-up token lookup and debounce.** Queue a newer garden during that lookup. Exercise the timer before and after lookup completion, including a late lookup after timeout. Require exactly one PUT of that garden.
+4. **Account loss after timeout.** Let a timed-out GET observe nobody, Bea, or a replacement subject. Restore Ann before the next save. Require revoked authority and zero subsequent PUTs. Repeat during the outstanding-send wait.
+5. **Interactive operations that never settle.** Hold card reauthentication, Home authentication, ordinary sign-in's session lookup and GET body individually. Verify released controls, `authBusy`, supersession and harmless late answers.
+6. **Held Use followed by failed correction.** Keep Home open, correct the tempo, fail the checked retry, and inspect the existing panel without reopening it. Require the uncertainty message, operational Use button and zero automatic writes until reconfirmation.
+
+## 4. Verdict
+
+Changes requested d3b61605e2f6ed576c5baa73f35390d83bab585f
+
+</details>
+
+**My answers.** I agree with all six; none disputed. I ran 1 to 5 against the build in a throwaway copy, and each happens:
+
+| # | What I saw |
+|---|---|
+| 1 | Level 10's send took over 20 s, level 11 was never sent, the cloud kept 10. A reload would bring 10 back. |
+| 2 | Level 12 landed, then the held level 11 landed over it: cloud 11, device 12. |
+| 3 | After the timeout the account changed and came back; the run stayed allowed to write, and the next save went up (after a read of the cloud). |
+| 4 | The card's *Try again* with a sign-in that never answers: *Done* stays disabled. Home's sign-in with a read that never answers: Home can't be left. |
+| 5 | The run is back to waiting, but the row still says the game tries again with the next save, and has no button. |
+
+In none of the five did a garden from another device get replaced. 1 and 2 can cost this device's newest play. **Which are
+new:** 1 is (before this PR every save went out at once). The race in 2 is in the live game for any two saves, by reading
+`cloudPush` on `main`: nothing there orders them. GPT says parts of 4 predate this delta.
+
+**Rounds:** 3 used, none skipped.
+
+### Open question for the owner (after round 3)
+
+Findings 1 and 2 are one weakness: only the first save is taken one at a time, and ordinary saves aren't. How should this go on?
+
+- **A)** A new ticket, size L, that GPT designs: one queue for all of a device's progress saves, the first one included. This
+  PR stays a draft until then, and takes that queue in place of its own first save. **My pick:** two rounds in a row found
+  a new High in timing between saves, and a narrower fix leaves the ordinary saves racing.
+- **B)** Fix the six findings here, then round 4, the last one allowed.
+- **C)** Merge this as it is and file the six findings as tickets. It already stops the loss the ticket is about, but adds
+  finding 1.
+
+**Open.**
