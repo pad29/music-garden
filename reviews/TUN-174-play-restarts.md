@@ -44,7 +44,7 @@ a first click does: the same start column, count-in, completion session and open
 
 - **Jam:** a click on ▶ Play restarts the field with the band; Jam and Loop stay on, and turning off a Jam that started the playback still
   stops it, as after ■ then ▶ today.
-- **A scripted reveal:** `stop()` runs `revealRestore`, so the restart is a plain ▶ Play with the player's own Loop and Jam, as two clicks
+- **A scripted reveal** (`runReveal()`; other rewards play outside the transport: finding 6)**:** `stop()` runs `revealRestore`, so the restart is a plain ▶ Play with the player's own Loop and Jam, as two clicks
   give today.
 - **Listening goals:** `ev.played` is set when playback starts from the first column, as today; a restart from a pinned cursor or later bars
   earns none. A quest's pass needs the whole span in one session, and a restart opens a new one: half of one run and half of the next is no pass.
@@ -54,7 +54,7 @@ a first click does: the same start column, count-in, completion session and open
   Whichever pull request merges second keeps `countIn` and `keepVoice` on that one call, and adds the test: ▶ Play clicked twice while a
   story is being read leaves the voice going.
 
-**If the owner answers otherwise**
+**If the owner answers otherwise** (1B is corrected by finding 8)
 
 - **1B** (one button; a click restarts on levels only): no `#stop` and no row change. The click is `if(playing && isStudioScope()) stop()`, else
   the restart above; the label turns to ■ Stop in the Studio only. A level then has no direct way to stop: Loop off and wait, or Jam off. That
@@ -89,4 +89,58 @@ repeats the click, so the field restarts until the key is up (today it flips bet
 
 - ■ Stop is always there, dimmed when nothing plays, so that ▶ Play never moves under the finger.
 - On a phone it is the ■ alone.
-- A restart cuts the old notes (15 ms fade); ■ Stop still lets them ring out.
+- A restart cuts the old notes (15 ms fade); their reverb still dies away over the new start. ■ Stop still lets them ring out.
+- While a card or Home covers the row, ■ Stop is covered too, as today's button is.
+
+## Design review (gpt-6.3-astra, through `ask.sh`), on ec8cb32
+
+Verdict: "Plan sound with changes".
+
+<details><summary>GPT's findings, verbatim</summary>
+
+1. **High — A completed quest pass can still be lost on restart.** `reviews/TUN-174-play-restarts.md:22–23`, `js/playback.js:213–233`, `js/completion.js:15–25`. At 120 BPM, suppose the last column has been booked, the pass ends at 4.030 s, and the last pump ran at 3.900 s. Its horizon was 4.020 s, so it booked no boundary. The main thread stalls, and Play's click runs at 4.040 s before the next pump. The proposed `clock` dispatch drains an empty queue, then `stop()` cancels a fully heard pass. Handle a due boundary whose final column was already booked. Avoid blindly calling `pump()` to catch up, since it can book overdue, unheard columns. Test both sides of this distinction.
+
+2. **High — The separate Stop can be inaccessible while playback continues.** `reviews/TUN-174-play-restarts.md:32–39`, `js/level-engine.js:205–225`, `index.html:88,412,978–986`, `js/home.js:7–21`. Complete a looping level's last goal by pressing Play. `checkLevel()` immediately raises the power card over the transport. Alternatively, start a Studio loop and open Home. The overlay intercepts taps, and the loop continues. The player must dismiss the overlay before reaching Stop. This is inherited behavior, but the proposed layout cannot establish the ticket's “at any moment” guarantee. Explicitly resolve overlay behavior or record the exception for the owner.
+
+3. **High — A failed quest edit can credit music the player never heard.** `reviews/TUN-174-play-restarts.md:49–50,79`, `js/doc-model.js:190–201`, `js/completion.js:145–161`, `js/quest-run.js:56–63`. During playback, edit a note without changing the song length and have the storage write fail. The edit cancels the old session, but the live field retains the change. Press Play again and let it finish after storage recovers. The replacement session uses the stored version's revision and checks only its span. It can credit the old song and describe it to the child. The existing unsaved-edit guard protects advancement, but does not prevent this false receipt. Test the restart with an outstanding edit and refuse evidence for that version until it is saved.
+
+4. **Medium — The plan treats the audio clock and the count-in display as synchronized.** `reviews/TUN-174-play-restarts.md:19,74–77`, `js/playback.js:141–158,209–213,299–302`. Interrupt audio on a phone, then restart a metered Studio song with count-in enabled. `bookCountIn()` schedules the clicks on the frozen audio clock and the numbers on wall-clock timers. Wait through the count, then recover audio. The display has already counted to four before the first audible click. Stop during that interval also leaves the last counting message on screen. Test interruption, delayed resume, restart during the count, and Stop during the replacement count.
+
+5. **Medium — The fade does not guarantee the literal no-overlap requirement.** `reviews/TUN-174-play-restarts.md:25–31,72–73`, `js/audio.js:35–40,151–152`, `js/playback.js:189–206`. Restart immediately after a loud chord. Zeroing its five column gains stops further input, but the shared convolver can continue emitting the old chord through its 1.6-second impulse response. The proposed gain assertions all pass while that sound overlaps the restart. The plan acknowledges this intentionally. Record it as an owner-visible exception to the acceptance criterion and include a listening check with a loud sustained chord followed by a quiet or empty beginning.
+
+6. **Medium — The scripted-reveal claim covers only one playback mechanism.** `reviews/TUN-174-play-restarts.md:47–48,78`, `js/packages.js:11–33`, `js/famous.js:267–295,301–309`. Claim a famous-tune reward and press Play during its automatic sweep. `playFamous()` has booked the entire arrangement directly, outside `Transport`, with `playing` false. Play clears its visual timers and starts the field while the original notes continue. `structureReveal()` likewise schedules outside the transport. Distinguish these existing exceptions from `runReveal()` in the plan and acceptance tests. Otherwise a passing reveal test gives misleading assurance.
+
+7. **Medium — The opening-melody migration needs a different cloud-move assertion.** `reviews/TUN-174-play-restarts.md:40–41,80–82`, `tests/opening-melody.test.mjs:1357–1378,1728–1737,1793–1800`. Press Stop during Jam, let a cloud move redraw onto Question & Answer, then release over Stop. With separate controls, that click must remain an idle Stop and leave the new automatic call alone. The existing test expects the same physical button to become Play and start the field. Simply substituting Stop for the second click cannot preserve that expectation. Also test a Play press during Jam with Space held on Listen, including dragging off. That newly reaches the cancellation branch.
+
+8. **Medium — Option B is described incorrectly for quests.** `reviews/TUN-174-play-restarts.md:59–61`, `js/play-scope.js:35–37`, `js/save-share.js:196–200`, `js/playback.js:397–403`. Start a looping quest and press the proposed single button again. `isStudioScope()` is false, so the quest restarts and has no direct Stop. “Levels only” would require distinguishing package scope from quest scope. The Jukebox correctly resolves to Studio. Also, switching Jam off stops playback only when Jam originally started it. Option C's description is accurate.
+
+9. **Medium — The verification plan omits the required scheduler goldens.** `reviews/TUN-174-play-restarts.md:67–83`, `AGENTS.md:133–134`, `tools/goldens/README.md:18–43`. Implement the proposed changes to `Transport.end()`, run the listed tests and browser checks, and the required before-and-after scheduler comparison is still missing. Add it explicitly. The goldens cover booking behavior, so retain the separate gain and audible-cut tests too.
+
+10. **Low — The phone verification skips its most sensitive measured width.** `reviews/TUN-174-play-restarts.md:36–39,82–86`, `index.html:87–100,128–130`. A 375 px phone has only seven pixels of measured spare width under the proposal, yet the browser matrix jumps from 360 to 390. Test 375, increased text size, the fixed menu's hit area, and repeated taps near the right edge of Play. Verify keyboard focus through natural completion and that the icon-only Stop exposes its name and disabled state. The claimed fit at 375 deserves a regression check.
+
+11. **Low — The gain test can miss the precise resurrection bug the plan identifies.** `reviews/TUN-174-play-restarts.md:30–31,72–73`, `tests/opening-melody.test.mjs:31–39`, `js/playback.js:290,303–312`. Play, Stop before a booked attack, Play again, then restart while the old entry remains in `colGains`. The existing fake gain's `silentAt` returns the first zero forever, even if a subsequent write restores gain to one. Assert the complete automation history for all five routes, including the implicit second `end()` inside `begin()`. Include a swung column whose metronome has already sounded but whose melody has not.
+
+12. **Low — TUN-173's integration is sound, but its regression test should cover both narration paths.** `reviews/TUN-174-play-restarts.md:51–55`, `js/playback.js:333,362–371`, `js/play-scope.js:143–149`. Start narration, click Play twice, and verify that neither click pauses the existing clip or cancels browser speech when narration has fallen back to synthesis. Sharing the single `start({countIn:true,keepVoice:true})` call is the simplest design. A test covering only a successfully loaded MP3 could miss cancellation of the fallback.
+
+Plan sound with changes
+
+</details>
+
+### My answers
+
+| # | GPT's severity | My answer |
+|---|---|---|
+| 1 | High | **Agreed, changed.** The click also records the end of a pass whose last column was booked and whose end time has gone by (`bookCol>=loopB()`, no `endTime` yet, `tick2time(bookTick)<=now`), then drains. It never calls `pump()`. Tests on both sides: last column booked, and not booked. |
+| 2 | High | **The fact is right; I disagree that this ticket must change it.** A card or Home over the transport covers today's one button the same way, and closing it brings ■ Stop back. Stopping or muting under an overlay is a new rule for every overlay. Recorded as an exception to "at any moment", for the owner to see. |
+| 3 | High | **The fact is right, reproduced on today's code; I disagree that it belongs here.** Any ▶ Play after a failed save opens that session, a first click included: the restart adds no new way in. Filed as TUN-175 (Backlog). |
+| 4 | Medium | **The fact is right, and it is so today** for a first ▶ Play and for ■. Restart during the count and ■ during the second count are tested here. The interrupted clock and the message left on screen go to TUN-176 (Backlog). |
+| 5 | Medium | **Agreed.** The reverb of the old notes (up to 1.6 s, quiet) is under *Choices* as an exception to "no note sounding over", and a loud held chord before an empty start is on the playtest list. |
+| 6 | Medium | **Agreed on the wording.** The plan's reveal line is about `runReveal()` only. A famous tune's sweep and `structureReveal()` play outside the transport, with `playing` false: ▶ Play over them is a first click, and stays as it is. |
+| 7 | Medium | **Agreed, tests changed.** ■ pressed, a cloud move, then released: the click is an idle Stop and the new level's call plays once by itself. Added: ▶ pressed while Jam plays and Space holds Listen, clicked and dragged off. |
+| 8 | Medium | **Agreed, option B corrected:** quests are not the Studio, so under B as I wrote it a looping quest has no direct stop either; and Jam off stops playback only if Jam started it. B would need the owner to say what a quest does. |
+| 9 | Medium | **Agreed.** The scheduler's bookings are captured before and after in headless Chrome, with the recipe in `tools/goldens/README.md`. |
+| 10 | Low | **Agreed.** 375 px, larger text, ☰'s hit area, taps at ▶'s right edge, and focus and name of ■ through the natural end are in the browser check. |
+| 11 | Low | **Agreed.** The tests assert each gain's whole write history on all five routes: after a 0, never anything above 0. A swung column with a metronome tick is one of the cases. |
+| 12 | Low | **Agreed.** The voice test for whichever pull request is second covers the clip and the browser's own voice. |
+
+**Open disagreements with GPT: 2 and 3**, both High in its words. I accept the facts and dispute that this ticket has to fix them.
