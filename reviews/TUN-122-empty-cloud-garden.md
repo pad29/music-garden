@@ -1,0 +1,246 @@
+# TUN-122 — Don't let a second device fill an account's empty cloud garden
+
+Branch `orchestrator/cloud-garden-overwrite/root` · Size M · `needs-owner`
+
+## Plan (Claude)
+
+**The problem.** A child makes an account on a laptop and the first upload fails. The cloud copy is empty.
+They sign in on a phone. `signedInRun` (`js/cloud.js`) reads `null`, sets `cloudSync="ready"` and uploads
+the phone's garden, often a brand-new one. The laptop's next load pulls that and replaces the real garden.
+
+**What `null` really says.** Only "this account has no garden yet". It does not say who should supply the
+first one. Today every device that sees `null` supplies its own: Home's sign-in, the landing's, and boot's
+resume of a stored session. The rule needs one more fact: *is the garden on this device the one the account
+was made with?* Only the device can know that, so it is recorded on the device.
+
+**The approach (option B, with a way out; "B2" below).**
+
+1. **A record on the device that made the account.** A new `Store` key, `firstGarden`, holds one account's
+   `sub`: the account whose first garden is the one on this device.
+   - `createGarden` (`js/garden-card.js`) writes it as soon as the new account's `sub` is known: from
+     `cogSignUp`'s answer, from the recovery sign-in after a lost answer, or, when sign-up gave no id, from
+     the sign-in that follows. All come before the upload, so a failed upload, a closed page or a failed
+     sign-in still leaves the record.
+   - It is cleared when any cloud garden is loaded over this device's (the `if(cloud)` branch of
+     `signedInRun`): the garden here is then no longer the one that account was made with. So a laptop that
+     made ann's account, then loaded bea's garden, never seeds ann's account with bea's garden.
+   - Signing out keeps it: signing in again on the same laptop must still send the garden up.
+   - It is never uploaded. It is not in `progress`.
+2. **A fourth thing a load can find.** `cloudSync` gains `"waiting"`: signed in, the cloud answered `null`,
+   and this device's record does not name this account. `cloudPush` and `scheduleCloud` already refuse
+   anything but `"ready"`, so nothing goes up, now or on a later save. The player plays on this device's
+   garden. The next load or sign-in asks the cloud again.
+   - A `null` with the record naming this account uploads, exactly as today.
+   - `onSignedIn(true)` (sign-up, and the card's *Try again*) is unchanged: it uploads without asking.
+   - A failed load is unchanged (`"unreachable"`, TUN-106). The record never turns one into a write.
+3. **Saying so.** The signed-in row in Home says, for `"waiting"`: *"🌱 This account's garden isn't in the
+   cloud yet. It may still be on the device where you made the account: open the game there first. What you
+   play here stays on this device. When your garden arrives, reloading here opens it in place of this one."*
+   The landing's sign-in shows the same words, with *Play here for now*, before the landing goes: on a
+   fresh phone nothing else would tell the child, since Home is closed. *Play here for now* continues as
+   *Start* does, so a fresh phone still gets its friend picker. `onSignedIn` returns
+   `{ signedIn:true, saved:false, waiting:true }`.
+4. **The way out (what separates B2 from B1).** Beside those words in Home, a button: *Use this device's
+   garden*. It asks first, with `confirm()` as `?reset` does: *"Make the garden on this device your
+   account's garden? If your real garden is on another device, this one will take its place there too. OK
+   uses this one. Cancel keeps waiting."* On OK it reads the cloud again. Still `null`: it writes the record,
+   and uploads. A garden has arrived meanwhile: it is loaded instead, and nothing is uploaded. The read
+   failed: nothing is uploaded. It runs through `signedInRun`, so TUN-128's run and account checks hold.
+
+**Files.** `js/cloud.js` (`signedInRun`, `renderAuth`, the comment on `cloudSync`, the words and the
+button), `js/garden-card.js` (`createGarden`), `js/boot.js` and `index.html` (the landing's message),
+`tests/cloud-sync.test.mjs`, and a garden-card test. Docs: `DESIGN.md` § 11b (what the device stores, the
+line that names this ticket, the two-device story) and `README.md`'s row for `js/cloud.js`.
+
+**No backend change.** The API, the stored row and the sign-up trigger stay as they are.
+
+**Tests.**
+1. Two devices, one fake server: the laptop signs up and its PUT fails; the phone signs in, reads `null`,
+   sends no PUT, now or after a save; the laptop reloads, keeps its garden and sends it; the phone reloads
+   and gets the laptop's garden.
+2. The same with the laptop's page closed before its sign-in, and with the sign-up's answer lost.
+3. A new account on one device: the sign-up uploads, later saves sync, a reload loads.
+4. The laptop signs out and in again with the cloud still empty: it uploads.
+5. The laptop loads another account's garden, then signs in to the first: it waits, uploading nothing.
+6. The button: Cancel sends nothing; OK sends once and later saves sync; a garden that arrived first is
+   loaded and not overwritten; a failed read sends nothing; an account switched meanwhile sends nothing.
+7. The words, in Home and on the landing; no claim of syncing while waiting; the form is never drawn over.
+8. The existing explicit-`null` tests (the plain one, D18's, TUN-128 round 3's) say which device they are.
+Each new guard gets a mutation check: remove it, and a test must fail.
+
+**Alternatives.**
+- **A) Ask the child at every such sign-in.** No dead end, and the smallest change. But it puts the risky
+  choice in front of a child at the moment they want to play, on the device that is usually the wrong one,
+  and one tap loses the real garden. A device resuming a stored session would ask at page load.
+- **B1) Never upload from a sign-in, with no button.** The safest for the laptop's garden. But if the
+  laptop is lost, broken or cleared, the account can never hold a garden, and the only way on is a new one.
+- **C) Mark the account as waiting on the server.** Needs a backend change and a deploy. It adds nothing: an
+  empty row already means "waiting", and the server still cannot tell which device is asking, so the
+  device's own record is needed anyway.
+
+**Risks and limits.**
+- **Devices signed in before this ships have no record.** An account whose first upload failed before then,
+  opened on its own laptop, waits instead of uploading, until the button is pressed. Letting a record-less
+  resume upload would keep them moving, but a phone whose first load failed and whose next one reads `null`
+  looks exactly the same, so the bug would come back through it. Accounts with a cloud garden are untouched.
+- **A small window stays open.** The button reads, then writes. A laptop's upload landing between the two
+  is overwritten. Closing it needs a conditional write on the server (a backend change): not proposed here.
+- **After OK on the phone, the laptop's next load replaces its garden**, as the question warned. Keeping
+  both is merging, which the ticket excludes.
+- **Previews cannot reach the cloud** (the backend's CORS list), so the owner's playtest is on production,
+  after the merge, as the ticket says. Before it, the browser check uses a stand-in for the cloud.
+
+## Design review (`gpt-6.3-astra`)
+
+`ask.sh fresh read-only`, effort high, 2026-12-28, on the plan above. Prompt: the whole ticket verbatim, the
+plan by path, the area's review records. Usage: in 824,075 (cached 758,208), out 5,208.
+
+<details><summary>GPT's design review, verbatim</summary>
+
+1. **Blocker — The device record does not identify the garden being uploaded.**  
+   `js/cloud.js` — `signedInRun`, `cloudPush`. `js/persistence.js` — `Store`, `commitProgress`. `js/boot.js` — `resetFromUrl`.
+
+   Open two guest tabs. Tab A progresses to level 10, creates Ann’s account, records her `sub`, and fails its upload. Tab B still has level 1 in memory. Sign into Ann there. It reads `null`, finds Ann’s shared record and silently uploads level 1. Every TUN-128 account check passes. Tab A’s next reload loses level 10.
+
+   A confirmed `?reset` produces the same problem in one tab. It replaces `progress` before boot resumes the session, leaving `firstGarden` intact. Signing out and playing as a guest, or playing locally under another waiting account, also changes what the record supposedly identifies.
+
+   **Required change.** Remove automatic authorization based solely on `sub`. Require explicit recovery after a fresh sign-in or implement a verifiable association with the actual local garden. Test two independent game contexts sharing storage, accepted and declined reset, and intervening guest and other-account play.
+
+2. **Blocker — A failed first upload leaves a writer alive indefinitely.**  
+   `js/cloud.js:324–331` — `signedInRun`, `cloudPush`, `scheduleCloud`. `js/garden-card.js:51–82` — `createGarden`.
+
+   The laptop’s first PUT fails. Its run remains `"ready"`. The child presses Done. On the phone, they explicitly choose to use its garden and successfully upload it. Hours later, the laptop changes a setting and silently overwrites the phone’s garden without another GET. The reverse is possible after a failed phone takeover. The card’s *Try again* also calls `onSignedIn(true)` unconditionally.
+
+   This window lasts for the lifetime of the page. It is considerably wider than the acknowledged GET-to-PUT race.
+
+   **Required change.** Distinguish an unconfirmed first save from established sync. After an unsuccessful first PUT, prevent ordinary scheduled writes until a fresh read resolves the situation. Recheck before card retries and recovery attempts. Test both directions, including a PUT that committed but whose acknowledgment was lost, and a delayed save after the other device succeeded.
+
+3. **High — The second GET cannot establish that the cloud is still empty.**  
+   `backend/src/progress-api.mjs` — `makeProgressHandler`. `backend/src/progress.mjs` — `GetCommand`. `js/cloud.js` — `cloudPull`.
+
+   A laptop PUT succeeds, but the phone’s subsequent GET can still return `null`. The handler does not request a strongly consistent read. [DynamoDB GetItem defaults to eventual consistency](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_GetItem.html). The handler also returns `null` for a present row with absent or null data. PUT replaces the row unconditionally.
+
+   **Required change.** Describe `null` as an observation, never ownership or exclusive permission. Test a stale `null` after a successful PUT. An absolute guarantee against competing first writes **requires a backend change**, specifically an atomic conditional first write. Keep that outside this ticket and state the residual limitation explicitly. Option C could provide enforceable protection with server-side ownership evidence and conditional writes. Dismissing it as adding nothing is unwarranted.
+
+4. **High — Lost sign-up answers and closed pages do not always leave a record.**  
+   `js/garden-card.js:51–78,136–154` — `createGarden`, `go.onclick`. `js/boot.js:159–164` — first-load gate.
+
+   Cognito creates the account, but its answer is lost. The child closes the page before pressing *Try again*. The only evidence of the uncertain attempt was `a.uncertain` in memory. On reopening, neither a `sub` record nor a signed-in session necessarily exists. The same applies when sign-up returned no ID and the following sign-in failed. Even with a recorded `sub`, closing before sign-in does not make boot authenticate that account.
+
+   **Required change.** Separate recovery within the surviving card from recovery after reopening. The latter needs the card credentials and an explicit choice if ownership cannot be established. Split plan test 2 into these cases. Never persist the secret words to bridge the gap.
+
+5. **High — Storage failure can leave valid-looking permission beside unrelated progress.**  
+   `js/persistence.js:2–7,19–22` — `Store`, progress initialization, `commitProgress`. `js/cloud.js:320` — `signedInRun`.
+
+   `Store.set` returns `false` on failure. `Store.get` silently supplies its default on read or parse failure. A large progress save can fail while a small marker succeeds. A later reload then supplies older progress or a starter garden under the correct `sub`. A failed marker invalidation can likewise leave stale permission. Conversely, a failed marker creation strands the original garden in waiting.
+
+   **Required change.** Fail closed on missing, unreadable, inconsistent or unsuccessfully persisted evidence. Do not promise durable local saving when it failed. Test blocked storage, quota exhaustion, malformed progress, and separate failures of marker creation and invalidation. Removing the persistent authorization marker avoids most of this machinery.
+
+6. **High — The recovery button needs its own account and navigation safeguards.**  
+   `js/cloud.js:280–305,333–346,397–419` — `onSignedIn`, `signedInRun`, `renderAuth`, `signInWith`. `js/home.js` — `leaveHome`, `openPkg`, `enterStudio`.
+
+   Ann’s waiting row is visible. Another tab signs in Bea before Ann presses the button. Calling the resume form of `signedInRun` would select Bea. Calling the internal function directly also bypasses `_syncRunOut` bookkeeping. During a slow recheck, the child could leave Home for the Studio and have the returned garden replace what they just opened.
+
+   **Required change.** Bind the action to the displayed run, name and `sub`, reject stale controls, and pass the captured account through the public run wrapper. Hold the existing navigation lock through completion, prevent duplicate submissions, and release it on every outcome. Test a switch before clicking, during confirmation, during GET and during token acquisition, plus reopening and leaving Home.
+
+7. **High — The proposed confirmation authorizes the opposite of one possible result.**  
+   `js/cloud.js` — proposed recovery handler, `signedInRun`, `applyProgress`.
+
+   A child plays locally on the phone while waiting. They choose *Use this device’s garden*. The laptop’s copy has arrived meanwhile. The proposed handler immediately loads it, discarding the phone’s work even though the child explicitly selected that work.
+
+   **Required change.** On discovering an existing garden during recovery, stop before replacing either copy and explain what happened. Offer an explicit choice to load the cloud garden or keep playing locally with writes blocked. This requires no merging. A failed recheck must also leave a clear retry path without granting permission.
+
+8. **Medium — The landing cannot receive the proposed result, and boot bypasses the warning.**  
+   `js/cloud.js:397–419` — `signInWith`. `js/boot.js:133–164` — `doLandingSignIn`, first-load gate. `js/level-engine.js:361–370` — `showCompPicker`, `pickCompanion`.
+
+   `signInWith` reduces successful outcomes to `{ok:true}`. Adding `waiting` to `onSignedIn` alone loses it. A returning phone with a cached session skips the landing entirely. Reloading before choosing a friend can therefore leave the child on the level with no warning, no picker and narration still disabled. A pre-release session without a marker has the same visibility problem.
+
+   **Required change.** Propagate the waiting result through `signInWith` and handle it on boot resume too. Clear and mask credentials immediately after successful authentication, retain modal focus while explaining the wait, and provide a way to continue locally or sign out. Preserve existing companions and start narration once at the appropriate point. Test reload before and after friend selection, stored sessions without records, and shared-link precedence.
+
+9. **Medium — The test inventory misses existing dependencies on automatic seeding.**  
+   `tests/cloud-sync.test.mjs:957,1461,1477,2231` and `tests/garden-card.test.mjs:570,895,1022,1258`.
+
+   These tests depend on a `null` response enabling writes or producing a saved status. Several would otherwise lose their original coverage when adjusted to expect waiting. The garden-card fixture also stubs `onSignedIn` by default, so a passing card test can bypass the protection entirely.
+
+   **Required change.** Audit every successful-null fixture. Preserve tests of writable runs using established cloud progress or an explicitly authorized first save. Add separate waiting assertions for zero immediate PUTs, zero queued timers, direct `cloudPush` refusal, repeated reloads and unchanged local progress. Drive the two-device regression through the real card, real sign-in handlers and boot, with persisted storage and a shared fake server. Include the lost-acknowledgment case requested in TUN-93.
+
+10. **Low — The implementation boundaries and acceptance procedure need tightening.**  
+    `AGENTS.md` — hard invariants and verification. `index.html`, `js/boot.js`, `js/persistence.js`, `DESIGN.md` §11b.
+
+    Moving a garden identifier into serialized `progress` would send it through `cloudCopy`, which strips only `name`, violating the backend schema constraint. An inline landing handler would violate CSP. Switching the network off before Cognito finishes could also make the owner’s playtest exercise failed account creation instead of failed upload.
+
+    **Required change.** Keep any local evidence outside uploaded progress, use `Store` and classic-script event wiring, and document retention after sign-out. Specify that the production playtest must establish account creation before interrupting the progress PUT. Retain syntax, full-suite and real-browser checks. No backend or deployment work belongs in this ticket.
+
+### Recommended owner decision
+
+**A, with the choice deferred until the child deliberately requests recovery.** Automatically upload on genuine sign-up. On every ordinary sign-in or resume that reads `null`, wait without writing. Explain the situation and offer an explicitly confirmed *Use this device’s garden* action in Home.
+
+This preserves the useful part of B2 without its unreliable device record. It also handles older accounts, cleared storage and lost sign-up answers uniformly. The cost is one explicit recovery action on the original laptop after a failed upload and reload. The ticket requires that reload to preserve the garden, and this satisfies it. B1 remains viable if the owner prefers permanent loss of recovery over permitting a mistaken takeover.
+
+**Sound to build once the required changes are made — yes, subject to the owner’s decision and explicit acceptance of the remaining server-side race.**
+
+</details>
+
+## My answers
+
+1. **Blocker, the record does not identify the garden — agreed.** The record names an account; the garden it
+   vouches for can change under it (a second tab, `?reset`, guest play after signing out). Tying it to the
+   garden itself is more machinery than the bug deserves. **The record is dropped.** No load uploads by itself.
+2. **Blocker, a failed first upload leaves a writer alive — agreed.** Confirmed by reading: `signedInRun` sets
+   `cloudSync="ready"` before the first PUT and nothing takes it back when that PUT fails, so every later save
+   on that page sends the whole garden unread. The revised plan reads before each retry of a first save.
+3. **High, the second GET proves nothing absolute — agreed**, and confirmed: the handler sends no
+   `ConsistentRead`, and PUT is unconditional. **I withdraw "C adds nothing":** a conditional first write on
+   the server would close the race that no client rule can. I still don't recommend C *as the ticket words it*:
+   it needs a backend change and deploy, and the server still needs evidence of which device made the account.
+4. **High, lost sign-up answers and closed pages — agreed.** Gone with the record: a reopened page is an
+   ordinary sign-in with the card, which waits and offers the button.
+5. **High, storage failures — agreed**, gone with the record. How the game reports a failed local save is
+   older than this ticket and not changed by it.
+6. **High, the button's account and navigation safeguards — agreed**, taken as written.
+7. **High, the confirmation can do the opposite — agreed.** My plan loaded the arrived garden over the one the
+   child had just chosen. It now stops and asks.
+8. **Medium, the landing and boot — agreed**, taken as written.
+9. **Medium, the test inventory — agreed.** The tests it names do lean on a `null` load that uploads.
+10. **Low, boundaries and the playtest — agreed.** The playtest cuts the network after the account is made.
+
+**The recommendation — I changed mine to GPT's.** I had recommended B2. GPT recommends A, asked only when the
+child reaches for it. Its cost is real: on the original laptop, a garden whose first upload failed no longer
+goes up by itself at the next page load; the child must press the button once. I accept that, because every
+automatic rule tried here had a sequence that uploads the wrong garden.
+
+## Revised plan (Claude) — for the owner's answer A
+
+1. **Sign-up uploads, as today.** Only the card's own upload (`onSignedIn(true)`) sends without being asked.
+2. **Any other load that finds `null` waits**: Home's sign-in, the landing's, and boot's resume, on every
+   device, the laptop included. `cloudSync="waiting"`; no upload, no queued save; the garden here is untouched.
+3. **The words and the button**, in Home's signed-in row and on the landing: *"🌱 Your garden isn't in the cloud
+   yet. Is it on another device? Leave this one, and press the button there. What you play here stays on this
+   device."* and *Use this device's garden*, which asks first and says that a garden on another device will be
+   replaced there too. The landing also offers *Play here for now*, which goes on to the friend picker when the
+   device has no friend yet. A resume at page load that waits says so as well, not only in Home.
+4. **The button** is tied to the account and run it was drawn for, holds Home as a sign-in does, and works
+   once. It reads the cloud again first. Still `null`: it uploads. A garden is there now: neither copy is
+   touched, and the child chooses *Open the cloud garden* or *Keep playing here* (uploads stay off). The read
+   failed: nothing is sent, and the button stays.
+5. **A first save is not settled until one succeeds.** If the sign-up's or the button's upload fails, each later
+   try (the next save, the card's *Try again*) reads first. `null`: it sends. The copy we sent is already there
+   (a lost acknowledgment): settled. Any other garden: it stops, as in 4. After one success, saves go as today.
+6. **Tests:** GPT's lists in findings 1, 2, 6, 7, 8 and 9, driven through the real card, the real sign-in
+   handlers and boot, with two game contexts and one fake server; and a mutation check on each new guard.
+
+Still size M, at its upper end. **No backend change is needed for this.** What it leaves open, by design: two
+devices sending a first garden at almost the same moment, where the later one wins. Only a conditional write on
+the server closes that; it would be a separate ticket.
+
+## Owner's decisions
+
+1. *What should a device do when it signs in and finds no cloud garden?* — **open** (D37). Claude and GPT both
+   recommend **A, asked only when the child presses the button**.
+   - **A)** Wait, upload nothing, and offer *Use this device's garden* with a warning. No backend change.
+   - **B)** Never upload from a sign-in, and offer no button. Safest against a wrong tap, but an account whose
+     first upload failed can never get a garden once the sign-up page is closed, unless the laptop keeps a
+     record, which GPT's findings 1, 4 and 5 show going wrong.
+   - **C)** Mark the account on the server. The strongest guarantee, but a backend change and an owner's deploy.
+2. *With A, is the remaining race acceptable (two devices sending a first garden at almost the same moment)?* —
+   **open**. Claude recommends **yes**, with a Backlog ticket for the server's conditional write.
