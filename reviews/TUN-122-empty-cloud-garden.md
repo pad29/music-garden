@@ -242,9 +242,10 @@ Both: the owner, 2026-12-28 (D37), relayed by the project's coordinating session
    and offer no button; and C, mark the account on the server.)
 2. *With A, is the remaining race acceptable (two devices sending a first garden at almost the same moment)?* —
    **yes**, for now. The server's side is TUN-177, in Backlog.
-3. *PR review round 2 found a new High, which ends the loop. How should the first save be finished?* — **open**.
+3. *PR review round 2 found a new High, which ends the loop. How should the first save be finished?* — **A**: the owner,
+   2026-12-28 (D42), relayed by the project's coordinating session. If round 3 is not clean, the work stops for good.
    - **A)** Go back to a short design of the first save as **one attempt at a time**, reviewed by GPT before it is
-     built; then PR review round 3, and stop for good if it is not clean. Claude recommends this.
+     built; then PR review round 3, and stop for good if it is not clean.
    - **B)** Patch the seven findings one by one, then round 3 with the same stop.
 
 ## What was built, and where it differs from the revised plan
@@ -488,3 +489,113 @@ Read-only static review of the specified round-two delta. I verified the commit 
 spread over several flags, and overlapping saves each read and change them. Round 1's fixes patched its examples, and round
 2 found the next ones. One first save at a time, with later saves waiting for its outcome, and one place that decides
 that outcome (arrived, another garden is there, unknown), removes the overlap itself.
+
+## The first save, as one attempt at a time (Claude's design, for D42 A)
+
+### The problem
+
+Until an account's first garden is known to be in the cloud, each save reads the cloud before it sends. Today that rule
+is spread over `_firstSave`, `_firstPut` and `_firstSent`, and every overlapping save reads and changes them on its own.
+Round 2 reproduced the results: a late save that skips the check and overwrites another device's garden (finding 1), a
+card that takes its own garden for a stranger's (2), and a tab that keeps its right to write after a lookup throws (4).
+
+Unchanged: the owner's A and "yes" (2026-12-28), no backend change, the TUN-177 race, newest-wins once settled.
+
+### Rules
+
+1. While the first garden is unsettled, at most one attempt is out in a run. `cloudPush` does not start a second: it
+   marks "newer play is waiting" and shares the attempt's promise.
+2. An attempt looks up the account, reads, decides, and perhaps sends. Only the attempt may settle the first garden, and
+   it decides on its own read alone. No flag changed by another call can let it skip the decision.
+3. It ends in exactly one outcome:
+
+   | What it saw | Outcome | Then |
+   |---|---|---|
+   | tempo can't go up | held | nothing read or sent; still unsettled |
+   | account gone or changed | lost | sync ends (`loseSync`) |
+   | run replaced | stale | nothing at all |
+   | no token, failed read, or anything thrown before the send | unread | nothing sent; still unsettled |
+   | `null`, then the send succeeds | arrived | settled |
+   | `null`, then the send fails, or throws | unknown | may have arrived; still unsettled |
+   | a restorable garden equal to the one here now | arrived | settled, nothing sent |
+   | a restorable garden equal to one this tab sent | arrived | settled; newer play goes up as an ordinary save |
+   | any other restorable garden | found | nothing sent; the player chooses |
+   | anything the game can't restore | unreachable | nothing sent (TUN-106, TUN-159) |
+
+   Restorability is checked before either comparison.
+4. When an attempt ends and newer play is waiting: after "arrived", one ordinary save, if the garden differs from the one
+   that arrived. After "unread" or "unknown", one more attempt. After anything else, nothing. Each repeat needs a new save
+   made meanwhile, so it cannot loop by itself.
+5. "Equal to the one here now" needs no proof of who sent it: nothing would be overwritten and nothing lost.
+
+### State
+
+- `_first`: null once settled, else `{ out: promise or null, again: bool }`. It replaces `_firstSave` and `_firstPut`; an
+  attempt returns `{ outcome, sent }`, and `sent` replaces `_firstPut`.
+- `_sent = { sub, copies }`: every copy this tab sends for the account, ordinary saves included, not only while
+  unsettled. This is finding 2: the level-11 save went up after settling and was never noted. An acknowledged save
+  empties the list to itself. Capped at the last 20; past the cap the worst case is "found", which overwrites nothing.
+- It survives a new run in the same tab (the card's Try again), and is dropped when the account changes.
+
+### What the panel knows (finding 3)
+
+- "waiting" carries `_cloudSeen`: "empty" after a progress read that answered `null`, "unknown" after a recheck that
+  failed. Only progress reads set it. The words follow it, not `cloudResting`, so a song request can't change them.
+- "found" keeps its words after a failed Open, with one more line that it couldn't be opened just now.
+- "Goes up with your next save" becomes "the game tries again with your next save": a try may find another garden and send
+  nothing.
+
+### Lookups that throw (finding 4)
+
+- `freshId`: a `getSession` that throws is treated as its error callback: same cached account means "can't refresh now",
+  anything else means lost.
+- If the cached account can't be read either, the attempt ends "unread": nothing is sent, and the account isn't called lost.
+- For a button press (`opts.asked`), any throw ends with the row back in its earlier state, button and all, and no right
+  to write. If the account no longer matches, sync ends.
+- Not covered: the panel itself when reading the account throws (TUN-149).
+
+### The landing's Sign out (finding 5)
+
+- One lookup: take the user object once, check that object's name and `sub` against the account the landing waits for, and
+  sign out that same object.
+- A limit to state plainly: the library's `signOut` also clears the shared "last signed-in user" entry, whoever it names
+  by then. The check and the clear run back to back with no await between, which is as narrow as the page can make it.
+
+### Tests
+
+Round 2's seven missing tests, each as GPT wrote it:
+
+1. *Overlapping first-save reads*, in the three forms reproduced: the held read answers with an unrestorable garden, with
+   our own current one, and with another device's. No send follows the late answer in any of them. With one attempt at a
+   time the second save must also be seen to wait: never two reads out at once.
+2. *Two lost acknowledgments in a row* (10, then 11): the next Try again says saved, sends nothing, and is not "found".
+3. *A failed recheck, then a successful song call*: Home reopened still says it couldn't check, and has the button.
+4. *Lookups that throw*, once at each lookup of Use and of Open: the button is back, Home is free, no right to write is
+   left, and a second press succeeds.
+5. *The landing's Sign out*, with Ann at the first lookup and Bea at the next, and the same name with another `sub`: Bea
+   stays signed in.
+6. *The two TUN-128 fixtures* answer the read with `null`, and assert that the send happened before the account changes.
+7. *The restorability check alone*: our own copy read back with an own top-level `__proto__` member, which the comparison
+   drops: "unreachable", and nothing more is sent.
+
+And: one per row of the outcome table, one per branch of rule 4, and the cap on `_sent`. The TUN-87 tests that run a second
+save while a sign-up's first save is out wait for the second before answering the first; that would hang once the second
+waits for the first, so they answer the first and then await both. Their claim, that "saved to cloud" is never said over
+newer play, stays. Mutants: each row, the one-at-a-time rule, the cap, each write of `_cloudSeen`.
+
+### Docs (finding 7)
+
+`backend/README.md`, `README.md` and `DESIGN.md` § 11b tell three answers apart: a restorable garden replaces the local
+one; `null` replaces nothing and sends nothing; a failed read replaces nothing and says only that it couldn't check.
+
+### Positions on the open points, for GPT to attack
+
+1. **No time limit on an attempt.** A stalled attempt holds back later saves in that tab until the browser gives the
+   request up. Play is still kept on the device, and a reload offers the button. A limit would have to abandon a send
+   that may yet arrive, after the next attempt has read `null`.
+2. **A replaced run's send may still be travelling** when a new run reads `null` and sends. Both are this tab's gardens;
+   if the older lands last, the next save puts it right. Accepted, as for ordinary saves today.
+3. **One more attempt after a failure, only when newer play is waiting** (rule 4). Today that newer save would have made
+   its own try, so this loses nothing.
+4. Open to GPT: can anything outside the attempt still settle the first garden, or send while it is unsettled? Is there a
+   simpler shape with the same guarantees?
