@@ -250,8 +250,6 @@ Both: the owner, 2026-12-28 (D37), relayed by the project's coordinating session
 
 - **No *Keep playing here* button** beside *Open the cloud garden*: the words say the garden here is still here and
   can be played, and doing nothing is that choice.
-- **A signed-up account found on a retry counts as "read first".** The card sends without reading only when the
-  account was made in that same press.
 - **A cloud garden that can't be restored** found by the read before a first save ends as the ordinary failed load
   does (TUN-106): nothing is sent, and no *Open* is offered.
 - **An account check right after the question was written, then removed:** its mutant survived, because the run
@@ -266,3 +264,123 @@ a failed first upload; the phone told on the landing and sending nothing, even a
 level; Cancel sending nothing and OK sending the laptop's garden; the phone's late press leaving the cloud garden as it
 was; *Open the cloud garden* bringing it. Phone-size screenshots of the landing and the World map row looked at. **Not
 checked:** the real cloud (previews can't reach it), a real phone, `file://`.
+
+## PR review (`gpt-6.3-astra`, through `ask.sh`)
+
+### Round 1 of at most 4 — head `9758bfb` — changes requested
+
+<details><summary>GPT's findings, verbatim</summary>
+
+## 1. Required changes
+
+1. **Blocker — A delayed sign-up can still overwrite an established cloud garden.**  
+   `js/garden-card.js:64–82`, `js/cloud.js:205–214,376–377`
+
+   The laptop creates the account successfully, then stalls during `cogSignIn`. The child uses the saved card on a phone, signs in, confirms **Use this device's garden**, and successfully saves. Much later, the laptop finishes authenticating. Its `fresh` flag is still true, so it sends an unconditional PUT over the phone's garden.
+
+   This requires no simultaneous writes or stale server read. The phone's upload can have finished hours earlier. Require a read before the sign-up upload too, retaining automatic upload when that read returns `null`. The owner's accepted TUN-177 race remains unchanged.
+
+2. **High — The lost-acknowledgment comparison can authorize overwriting an unrestorable garden.**  
+   `js/cloud.js:22–23,218–224`
+
+   `gardenText` represents objects as arrays of key-value pairs. Consequently, `{}` and `[]` have identical representations. Send a first garden containing `settings:{}`, lose the response, then receive an otherwise identical garden containing `settings:[]` on retry. `loadableShape` passes, the comparison matches, `_firstSave` clears, and the PUT proceeds. `restoreProblem` would have rejected that garden.
+
+   Require `loadableProgress` before recognizing any returned copy as this tab's, and preserve JSON value types in the comparison. TUN-159's refusal must apply to this path as well.
+
+3. **High — A confirmed first save can keep reporting failure indefinitely.**  
+   `js/cloud.js:218–246,377–386`, `js/garden-card.js:82–87,157–160`
+
+   The first PUT commits but its acknowledgment is lost. The player presses **Try again** without changing anything. GET returns the exact current garden. The implementation recognizes it, clears `_firstSave`, then submits another PUT anyway. If PUTs continue failing while GETs succeed, the card keeps saying the garden isn't in the cloud and offers another retry indefinitely.
+
+   Treat a read confirming the current copy as success. Send another PUT only when there is newer progress to upload, preserving the existing `_pushSeq` guarantee.
+
+4. **Medium — A successful background first save leaves Home claiming the garden is missing.**  
+   `js/cloud.js:45–47,214–225,245–246,399–400`
+
+   A sign-up PUT fails. The child presses Done and makes another save with Home visible. The retry's GET succeeds, clearing `cloudResting` and redrawing Home while `_firstSave` is still set. Home now says the garden isn't in the cloud yet. The PUT succeeds and clears `_firstSave`, but `done(true)` skips the redraw because `cloudResting` is already false.
+
+   The same stale message can follow correction of a held tempo. Redraw the signed-in row when first-save status changes, independently of outage status, respecting the existing form and account guards.
+
+5. **Medium — A temporary token-refresh failure removes the recovery button.**  
+   `js/cloud.js:338–347,418–427`
+
+   Leave a waiting account open until its token expires. Go offline and press **Use this device's garden**. The initial `freshId` returns `{}` with the cached account still present. `signedInRun` has already reset sync to `off`, and `cloudChoice` finally redraws the guest panel. The child loses the retry button despite still having the same cached account.
+
+   Preserve the waiting state and retry affordance on an offline lookup for the same account. Continue revoking the run when the account actually disappears or changes.
+
+6. **Medium — The new landing Sign out can sign out another child.**  
+   `js/boot.js:140–143`, `js/cloud.js:136`
+
+   Ann reaches the waiting landing. Another tab signs in Bea. Ann presses the landing's **Sign out**. `doSignOut()` retrieves the current shared user and signs out Bea. The new landing action has none of the account binding used by `cloudChoice`.
+
+   Bind the waiting landing's account-affecting action to the run, name and subject that produced it. A stale landing must not sign out the replacement account.
+
+7. **Medium — A superseding Home sign-in can leave narration disabled.**  
+   `js/boot.js:170–173`, `js/cloud.js:493–496,521–524`
+
+   Boot resumes Ann's stored session with its first lookup held. The player opens Home and signs in Bea, whose account returns `null`. Ann's resume is correctly invalidated. Bea's Home handler renders the map but never calls `enterPlay`. Closing Home leaves `narrateReady` false, with no opening story.
+
+   The existing test at `tests/garden-card.test.mjs:1265–1295` already constructs this ordering. Finish the waiting transition for Home too, starting narration exactly once when appropriate and preserving the companion-picker and instrument-card rules.
+
+8. **Medium — The failure messages assert facts the client cannot know.**  
+   `js/cloud.js:51,60,68`, `js/garden-card.js:13`, `DESIGN.md:343`
+
+   A committed PUT whose response is lost produces “your garden isn't in the cloud yet.” The new test at `tests/garden-card.test.mjs:1542` explicitly asserts that statement while simultaneously proving the garden arrived. A failed button recheck likewise cannot establish continued emptiness.
+
+   Distinguish a last-observed empty account from an unconfirmed save or failed recheck. For the latter, use wording such as “We couldn't check whether your garden was saved. Keep this page open and try again.” Correct the design document's corresponding assertion.
+
+9. **Low — The backend operating documentation is now inaccurate.**  
+   `backend/README.md:485–486,497–515`
+
+   After a failed first upload, ordinary saves now issue additional GETs. A successful GET returning `null` no longer replaces local progress, and the first-save failure message differs from the documented one. Update the request-frequency explanation and failure behavior.
+
+## 2. Missing tests
+
+1. **Delayed original sign-up.** Hold the laptop's authentication after account creation, complete the phone's confirmed upload, then release the laptop. Assert no laptop PUT, both gardens preserved, and an explicit Open choice.
+2. **Malformed apparent acknowledgment.** Return the previously sent garden with `settings:{}` changed to `settings:[]`. Assert `unreachable`, zero further PUTs, and unchanged local progress.
+3. **Lost acknowledgment with unchanged progress.** Commit the first PUT, lose its response, allow GETs and reject subsequent PUTs. Try again must settle successfully without another PUT.
+4. **Background settlement.** Keep Home open through a failed first PUT, successful recheck and successful scheduled PUT. Assert that the missing-garden message disappears without reopening Home. Repeat after correcting a held tempo.
+5. **Offline recovery lookup.** Fail the button's initial token refresh while the cached identity remains unchanged. Assert waiting, usable retry, released navigation lock and zero writes. Restore connectivity and retry successfully.
+6. **Stale landing.** Replace Ann with Bea, including a replacement subject under the same username, before pressing landing Sign out. Assert that Bea remains signed in.
+7. **Superseded boot narration.** Extend the existing held-boot/Home test through closing Home. Assert one local story, no story from the superseded account, and no duplicate narration after its late completion.
+8. **Real debounce coverage.** Replace the direct `cloudPush()` shortcut in `tests/garden-card.test.mjs:1421` with a controlled execution of the scheduled 900 ms callback. The current helper leaves the real timer queued and can pass even if normal scheduling stops working.
+9. **Transient account loss during recheck.** Have the lookup observe a missing or replacement account, then restore the original account before the awaiting caller resumes. Assert no PUT and revoked authority. This specifically exercises the `pull.lost` guard independently of the later `accountIs` check.
+
+## Notes
+
+- The ordinary sign-in and resume paths correctly stop automatic uploads on an explicit `null`.
+- The accepted near-simultaneous first-write race remains outside this review's requested changes.
+- The new waiting landing has no height limit or scrolling container. Check both actions on a short landscape phone viewport.
+- This was a read-only static review. I did not execute the PR's scripts, tests or browser build.
+
+## 3. Verdict
+
+**Changes requested** — `9758bfbd39800b3e49e642e5101fb9cdaae92600`
+
+</details>
+
+**My answers.** I agree with all nine, and added all nine tests.
+
+1. **Blocker, a delayed sign-up — fixed.** The upload the card makes now reads first too, always; the "account made a
+   moment ago" exemption is gone, and the code is simpler for it. This changes the revised plan's item 1 (*sign-up
+   uploads, as today*) only by that read: a sign-up still uploads unasked when the cloud answers `null`.
+2. **High, the comparison — fixed**, both ways asked: records and lists are told apart, and the garden read back must be
+   one the game can restore. Mutating the second alone is not caught: once the comparison is right, it is a second lock.
+3. **High, a confirmed save that keeps failing — fixed.** A read that finds the current garden is a success; only newer
+   play is sent.
+4. **Medium, Home's stale line — fixed.** The row is redrawn when the first garden is known to have arrived.
+5. **Medium, offline — fixed**, and extended to *Open the cloud garden*, whose button was lost the same way when the
+   cloud was down.
+6. **Medium, the landing's Sign out — fixed** by account (name and `sub`), not by run: if the same account is still the
+   one signed in, signing it out is what the player asked. Home's own Sign out has always acted on whoever the shared
+   storage names, for every signed-in row; that is older than this ticket, and has its own: TUN-179.
+7. **Medium, narration — fixed**: the friend picker for a device with no friend, or else the story, once.
+8. **Medium, the words — fixed**: "may not be in the cloud yet" wherever a save's answer is unknown, and a separate line
+   for a wait the cloud has stopped answering. "Isn't in the cloud yet" is said only after a read that found nothing.
+9. **Low, the backend's document — fixed.**
+
+The note on a short landscape screen: true, and the landing's older screens had it too. The card now scrolls.
+
+**Checked again:** the older tests that expected a sign-up to send without reading now give it an empty account; their
+TUN-128 claims are unchanged. 18 mutants of these fixes: 17 caught (one after a case was added for it), the other named
+in 2. The two-device browser walk, 12 steps with the landscape one, no page errors.

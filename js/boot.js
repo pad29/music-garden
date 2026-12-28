@@ -137,10 +137,13 @@ function hideLanding(){ landingoverlay.style.display="none"; setLandingModal(fal
 // Signed in to an account with no garden in the cloud yet (TUN-122), on a device with no garden of its own to show: the
 // landing says so, since Home, where the choice is, is closed. Playing on starts as ▶ Start playing does.
 const landingWait=document.getElementById("landingwait"), landingPlay=document.getElementById("landingPlay");
-function showLandingWait(){ showLanding(); landingMain.style.display="none"; landingWait.style.display="";
+let _waitAcct={ name:null, sub:null };   // whose wait it shows: its Sign out signs out nobody else
+function showLandingWait(){ _waitAcct={ name:_syncUser, sub:_syncSub }; showLanding(); landingMain.style.display="none"; landingWait.style.display="";
   document.getElementById("landingWaitMsg").textContent=FIRST_GARDEN.waiting; landingPlay.focus(); }
-landingPlay.onclick=()=>{ hideLanding(); if(!progress.companion) showCompPicker(); else if(!narrateReady) enterPlay(); };
-document.getElementById("landingSignout").onclick=()=>{ doSignOut(); showLanding(); };
+landingPlay.onclick=()=>{ hideLanding(); playWaiting(); };
+// Another tab may have signed someone else in meanwhile: then this tab's sync ends, and they stay signed in.
+document.getElementById("landingSignout").onclick=()=>{ if(accountIs(_waitAcct.name,_waitAcct.sub)) doSignOut(); else { dropSync(); renderAuth(); }
+  showLanding(); };
 document.getElementById("landingStart").onclick=()=>{ hideLanding(); showCompPicker(); };
 document.getElementById("landingSignin").onclick=()=>{ landingMain.style.display="none"; landingAuth.style.display="";
   document.getElementById("landingUser").focus(); };
@@ -170,7 +173,7 @@ document.getElementById("landingPass").addEventListener("keydown",e=>{ if(e.key=
 async function resumeSession(){ const r=await onSignedIn(false); if(!r.waiting) return;
   if(!progress.companion && !narrateReady && !homeUp()){ showLandingWait(); return; }
   if(!homeUp()) toast(FIRST_GARDEN.waitingToast);
-  if(!narrateReady) enterPlay(); }
+  if(!narrateReady) playWaiting(); }
 // First-load gate: shared link → straight to the studio; signed-in session → resume; else fresh visitor → landing.
 (function(){ if(/[#&](?:s|song)=/.test(location.hash)) return;
   if(cognitoReady() && userPool && userPool.getCurrentUser()){ resumeSession(); return; }   // resume an existing session (narration starts after the cloud load)

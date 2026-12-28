@@ -11,15 +11,15 @@ let cloudOn=false;
 // and the real one may still be on another device; the player may choose this device's (cloudChoice). "found": this
 // device was sending the account's first garden, and another one is in the cloud already; the player may open that one.
 let cloudSync="off";
-// The account's first garden, while this run is sending it (TUN-122). "": settled — a cloud garden was loaded, or a save
-// of this run went up. "go": the next push may send without reading (an account made a moment ago). "check": it reads
-// the cloud first, because time has passed and another device may have sent one. Every push after the first is a "check"
-// until one succeeds: a page left open never overwrites, hours later, a garden it hasn't seen.
-let _firstSave="", _firstPut=false;   // _firstPut: this run has sent one, whatever came of it
+// This run is sending the account's first garden, and none is known to have arrived (TUN-122): every push reads the cloud
+// first, the sign-up's own too, until a save goes up or a read finds ours there. However long the page, or the sign-in
+// before it, took, a garden this device hasn't seen is never overwritten.
+let _firstSave=false, _firstPut=false;   // _firstPut: this run has sent one, whatever came of it
 // The copies this tab has sent as that first garden: a save whose answer was lost comes back as one of these, and is ours.
 let _firstSent={ sub:null, copies:new Set() };
-// A garden as the server stores it, whatever its key order: without the name and the retired top-level toolbox.
-function gardenText(p){ const sorted=x=> Array.isArray(x) ? x.map(sorted) : x && typeof x==="object" ? Object.keys(x).sort().map(k=>[k,sorted(x[k])]) : x;
+// A garden as the server stores it, whatever its key order (a list stays a list, a record a record): without the name and
+// the retired top-level toolbox.
+function gardenText(p){ const sorted=x=> Array.isArray(x) ? x.map(sorted) : x && typeof x==="object" ? Object.fromEntries(Object.keys(x).sort().map(k=>[k,sorted(x[k])])) : x;
   const c=cloudCopy(p); delete c.toolbox; return JSON.stringify(sorted(c)); }
 let _cloudRun=0;   // bumped by every sign-in and sign-out: a load or push begun in an earlier run must not act when it returns
 // Whether the cloud is answering (TUN-87): the last cloud call to finish, in start order, failed. It changes only
@@ -48,7 +48,7 @@ function cloudCall(){ const run=_cloudRun, seq=++_callSeq;
 const CLOUD_RESTING={
   load:" — ☁️ the cloud is resting just now. Your cloud garden is safe there, and what you play now is kept on this device. When the cloud wakes, reloading brings your cloud garden back in its place.",
   save:" — ☁️ the cloud is resting just now. What you play is kept on this device, and goes up with your next save after it wakes, while this page stays open. Opening the game again after it wakes brings your cloud garden back in its place.",
-  first:" — ☁️ the cloud is resting just now, and your garden isn't in the cloud yet. What you play is kept on this device, and goes up with your next save after it wakes, while this page stays open. If you close the page first, open the game here again and press “Use this device's garden” on the 🗺️ World map.",
+  first:" — ☁️ the cloud is resting just now, and your garden may not be in the cloud yet. What you play is kept on this device, and goes up with your next save after it wakes, while this page stays open. If you close the page first, open the game here again: if your garden still isn't in the cloud, press “Use this device's garden” on the 🗺️ World map.",
   songLink:"☁️ The cloud is resting just now, so this song can't open yet. Try the link again later.",
   share:"☁️ The cloud is resting just now — try sharing this song again later.",
   song:"☁️ The cloud is resting just now — try again later.",
@@ -58,14 +58,16 @@ const CLOUD_RESTING={
 // An account whose garden isn't in the cloud, or has one this device didn't expect (TUN-122).
 const FIRST_GARDEN={
   waiting:"🌱 Your garden isn't in the cloud yet. If it's on another device, open the game there and press “Use this device's garden” on the 🗺️ World map. What you play here stays on this device. When your garden is in the cloud, opening the game here again brings it, in place of this one.",
+  // The same wait once the cloud stops answering: what it holds now is not known.
+  unsure:"☁️ The cloud is resting just now, so nothing was sent, and we can't see whether your garden is there. What you play here stays on this device. If your garden is on another device, don't press the button here. Try again later.",
   waitingToast:"🌱 Your garden isn't in the cloud yet. Open the 🗺️ World map to see what to do.",
   use:"Use this device's garden",
   useAsk:"Make the garden on this device your account's garden?\n\nIf your real garden is on another device, this one will take its place there too.\n\nOK uses this one. Cancel keeps waiting.",
-  found:"🌱 There is already a garden in the cloud for this account, so nothing was sent. The garden on this device is still here. You can keep playing it here for now; opening the game again brings the cloud garden, in place of this one.",
+  found:"🌱 There is already a garden in the cloud for this account, and this device's garden didn't replace it. The garden on this device is still here. You can keep playing it here for now; opening the game again brings the cloud garden, in place of this one.",
   foundToast:"🌱 There is already a garden in the cloud for this account. Open the 🗺️ World map to choose.",
   open:"Open the cloud garden",
   openAsk:"Open the cloud garden?\n\nIt takes the place of the garden on this device.\n\nOK opens it. Cancel keeps this one.",
-  notYet:" — your garden isn't in the cloud yet: it goes up with your next save.",
+  notYet:" — your garden may not be in the cloud yet: it goes up with your next save.",
   busy:"☁️ One moment…",
   resting:" ☁️ The cloud is resting just now: try again later.",
 };
@@ -202,26 +204,26 @@ let _pushSeq=0;   // counts progress saves queued or begun: a save's success say
 // The run's account is taken once, at the start; after each await the run is checked first, then the account, and
 // only then is anything reported — so a save never credits, or revokes, whoever came after it (TUN-128).
 async function cloudPush(){ if(cloudSync!=="ready") return false;   // never over a cloud copy we haven't read
-  const check=_firstSave==="check"; if(_firstSave) _firstSave="check";   // "go" is the first push's alone
   _pushSeq++; const acct={ run:_cloudRun, name:_syncUser, sub:_syncSub }; let done=cloudCall(); const id=await freshId(acct.name,acct.sub);
   if(acct.run!==_cloudRun || cloudSync!=="ready") return false;   // signed out, or someone else signed in, in this tab
   // Another account in this one's place, or nobody — the token, or the offline answer, may still be this run's while
   // the cache names another: nothing is sent, no outage is reported, and this run may not write again.
   if(lostId(id) || !accountIs(acct.name,acct.sub)){ loseSync(); return false; }
-  // Not the first try at the account's first garden: read before writing (TUN-122). Still nothing there: it goes up. One of
-  // the copies this tab sent: that save arrived though its answer didn't, so the first garden is settled. Anything else
-  // is a garden this device never read: nothing is sent, neither copy is touched, and the player chooses.
-  if(check && id.token && !tempoHeld(progress)){ const pull=await cloudPull(acct);
+  // The account's first garden: read before writing (TUN-122). Nothing there: it goes up. One of the copies this tab
+  // sent: that save arrived though its answer didn't, so the first garden is settled, and only newer play still goes up.
+  // Anything else is a garden this device never read: nothing is sent, neither copy is touched, and the player chooses.
+  if(_firstSave && id.token && !tempoHeld(progress)){ const pull=await cloudPull(acct);
     if(pull.stale || acct.run!==_cloudRun || cloudSync!=="ready") return false;
     if(pull.lost || !accountIs(acct.name,acct.sub)){ loseSync(); return false; }
     if(!pull.ok) return false;   // unread, so unwritten; cloudPull has said the cloud is resting
     if(pull.progress!==null && _firstSave){
-      if(!loadableShape(pull.progress) || _firstSent.sub!==acct.sub || !_firstSent.copies.has(gardenText(pull.progress))){
+      if(!loadableProgress(pull.progress) || _firstSent.sub!==acct.sub || !_firstSent.copies.has(gardenText(pull.progress))){
         cloudSync=loadableProgress(pull.progress) ? "found" : "unreachable"; clearTimeout(_pushT);
         if(_authShowsSignedIn) renderAuth();
         if(cloudSync==="found" && !authBusy && !homeUp() && !_gardenCard) toast(FIRST_GARDEN.foundToast);
         return false; }
-      _firstSave=""; }
+      firstArrived(); if(acct.run!==_cloudRun || cloudSync!=="ready") return false;   // the redraw found the account gone
+      if(gardenText(pull.progress)===gardenText(progress)) return true; }
     done=cloudCall(); }   // the read reported itself; this is the save's own report
   // The copy that goes up, checked as it is serialised: a tempo that isn't the dial's whole number would be refused by
   // every load (or, as a string or null, by the server), so nothing is sent (D18). The cloud is not resting: this tab
@@ -242,8 +244,10 @@ async function cloudPush(){ if(cloudSync!=="ready") return false;   // never ove
     ok=r.ok; }catch(e){}
   if(acct.run!==_cloudRun) return false;
   if(!accountIs(acct.name,acct.sub)){ loseSync(); return false; }   // whatever it did, it is not this account's to report now
-  if(ok) _firstSave="";
-  done(ok); return ok; }
+  done(ok); if(ok) firstArrived(); return ok; }
+// The account has this device's garden: the panel, if it is up, stops saying it may not (TUN-122). Whether the cloud is
+// resting may not have changed, so this redraws by itself.
+function firstArrived(){ if(!_firstSave) return; _firstSave=false; if(_authShowsSignedIn) renderAuth(); }
 // A garden whose own tempo the cloud can't take back: present (null included) and not a whole number from 40 to 180, the
 // dial's. Every load refuses a fraction; the server refuses a string or null. Only a load of an old garden can put one
 // here now — boot aligns this device's own (boot.js) — and moving the Tempo slider replaces it (saveUserSettings).
@@ -311,8 +315,8 @@ function applyProgress(){   // re-apply the progress object to the running game
 // uploadLocal=true on sign-UP (push guest progress up), and when the player chose this device's garden (cloudChoice);
 // false on sign-IN/reload (pull cloud down). A load that finds nothing saved yet (null) sends nothing (TUN-122): every
 // device that finds it waits, the one that made the account too, because no device can prove its garden is the real one.
-// opts.recheck: read the cloud before this upload too (anything but an account made a moment ago). opts.asked: the
-// player pressed the button; if nothing could be sent, the account goes back to waiting.
+// opts.asked: the player pressed that row's button, drawn in this state ("waiting" or "found"). If the cloud couldn't be
+// read, the row goes back to that state, button and all.
 // A failed load (TUN-106) pushes nothing — not now, not on a later save — and the player plays on this device's
 // progress; the next onSignedIn (the next page load or sign-in) tries the load again. Each call is a new run
 // (_cloudRun): when an await returns into a run that sign-out or another sign-in has replaced, it does nothing.
@@ -322,8 +326,8 @@ function applyProgress(){   // re-apply the progress object to the running game
 // opts.form: a sign-in form waits for the outcome — Home's form element, or true for the landing's. The panel is not
 // redrawn to "loading", so the form stays up, with its words, until the outcome is known; and no redraw here ever
 // replaces a sign-in form that another sign-in put up (_authForm).
-// Returns { signedIn, saved }, with waiting:true or found:true when the run ended in that state. signedIn: this run had a usable session for its account and was not replaced (a
-// failed load or save is still a sign-in; the panel says the cloud is resting). saved: the CURRENT progress is in
+// Returns { signedIn, saved }, with waiting:true or found:true when the run ended in that state. signedIn: this run had a
+// usable session for its account and was not replaced (a failed load or save is still a sign-in; the panel says the cloud is resting). saved: the CURRENT progress is in
 // the cloud — loaded from it, or pushed with no newer save since (the same test as "saved to cloud").
 // The run still looking up, loading or saving (TUN-128) — a form's sign-in, boot's resume or the card's upload; 0 when
 // none is. A sign-in that begins ends it there and then, so nothing it loads afterwards lands under the new sign-in.
@@ -335,7 +339,7 @@ async function onSignedIn(uploadLocal,onlyFor,onlySub,opts={}){
 async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedIn:false, saved:false };
   // A new run, before anything is checked: whatever this tab synced before stops here — its queued save dropped,
   // its right to write gone — so a sign-in that turns out not to work never leaves an older writer behind.
-  const run=++_cloudRun; cloudSync="off"; cloudOn=false; _syncUser=_syncSub=null; cloudResting=false; _tempoHeld=false; _firstSave=""; _firstPut=false; clearTimeout(_pushT);
+  const run=++_cloudRun; cloudSync="off"; cloudOn=false; _syncUser=_syncSub=null; cloudResting=false; _tempoHeld=false; _firstSave=false; _firstPut=false; clearTimeout(_pushT);
   const mayDraw=()=> !_authForm || _authForm===opts.form;
   // Not signed in: a sign-in form that asked stays as it is, its words in it, to say so and try again.
   const notIn=()=>{ if(_authShowsSignedIn && mayDraw()) renderAuth(); return NO; };
@@ -343,8 +347,11 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
   let who=onlyFor, sub=onlySub;
   if(!who){ const c=cachedAccount(); if(!c || !c.sub || c.tokenName!==c.name) return notIn(); who=c.name; sub=c.sub; }
   const id=await freshId(who,sub); if(run!==_cloudRun) return NO;
-  if(!id.token || !id.sub || !accountIs(who,id.sub)) return notIn();
-  sub=id.sub; _syncUser=who; _syncSub=sub; cloudOn=true;
+  // Offline, the account not lost: its row and button are left to try again (TUN-122). finish() checks the account once more.
+  const offline=opts.asked && !id.token && !lostId(id);
+  if(!offline && (!id.token || !id.sub || !accountIs(who,id.sub))) return notIn();
+  if(!offline) sub=id.sub;
+  _syncUser=who; _syncSub=sub; cloudOn=true;
   const owns=()=> run===_cloudRun && accountIs(who,sub);   // checked where a result is used, not only where it came
   // The outcome: drawn only while this run still holds the tab and its account. If the redraw itself finds the account
   // lost (renderAuth ends the run), there was no sign-in, and the form that asked is put back as it was, words and all.
@@ -354,16 +361,19 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
     if(run===_cloudRun) return result;
     if(form){ authbox.innerHTML=""; authbox.appendChild(form); _authForm=form; }
     return NO; };
+  const backTo=state=>{ cloudSync=state; clearTimeout(_pushT); return finish(undefined,{ signedIn:true, saved:false, [state]:true }); };
+  if(offline){ cloudResting=true; return backTo(opts.asked); }
   if(!uploadLocal){ cloudSync="loading"; if(!opts.form && mayDraw()) renderAuth();
     const pull=await cloudPull({ run, name:who, sub }); if(run!==_cloudRun) return NO;
     // The account left or changed, before the GET, while it was out, or since: its answer is not applied, stored, shown
     // or read aloud, and this run may not write (TUN-128) — all decided before TUN-112's block below.
     if(pull.lost || !owns()){ loseSync(); return NO; }
+    if(!pull.ok && opts.asked) return backTo(opts.asked);
     const cloud=pull.ok ? pull.progress : undefined;
     if(cloud!==null && !loadableProgress(cloud)){ cloudSync="unreachable";   // only an explicit null means "nothing saved yet"
       if(pull.ok) console.warn("Tune Garden: the cloud garden can't be restored, so it is left as it is", loadableShape(cloud) ? restoreProblem(cloud) : "its shape");
       return finish(undefined,{ signedIn:true, saved:false }); }
-    if(cloud===null){ cloudSync="waiting"; return finish(undefined,{ signedIn:true, saved:false, waiting:true }); }
+    if(cloud===null) return backTo("waiting");
     cloudSync="ready";
     // the loaded level is where play resumes: its render reads the story, once, and waits for an instrument card that
     // is up (TUN-112: a further enterPlay() read it a second time, under the first, and over the card). Not while the
@@ -373,16 +383,16 @@ async function signedInRun(uploadLocal,onlyFor,onlySub,opts){ const NO={ signedI
     const pickerUp=()=>compoverlay.style.display==="flex";
     narrateReady=!pickerUp(); applyProgress(); if(!narrateReady && !pickerUp()) enterPlay();
     return finish("loaded from cloud",{ signedIn:true, saved:true }); }
-  cloudSync="ready"; _firstSave=opts.recheck ? "check" : "go";   // a new account, or the player's choice: this device's progress becomes the cloud copy
+  cloudSync="ready"; _firstSave=true;   // a new account, or the player's choice: this device's progress becomes the cloud copy
   const push=_pushSeq+1; const ok=await cloudPush();
   if(run!==_cloudRun) return NO;   // replaced, or the push found another account, or nobody, in this one's place (loseSync)
   if(!owns()){ loseSync(); return NO; }
   // "saved to cloud" only for the newest progress save: once a newer one is queued or begun, this success no longer says
   // the current progress is in the cloud. A failure needs no word here: cloudResting already says so, calmly.
   const saved=ok===true && _pushSeq===push;
-  if(cloudSync==="found") return finish(undefined,{ signedIn:true, saved:false, found:true });
+  if(cloudSync==="found") return backTo("found");
   // The player's choice could not be tried (the cloud didn't answer the read): no permission outlives it.
-  if(opts.asked && cloudSync==="ready" && !_firstPut && !ok){ cloudSync="waiting"; clearTimeout(_pushT); return finish(undefined,{ signedIn:true, saved:false, waiting:true }); }
+  if(opts.asked && cloudSync==="ready" && !_firstPut && !ok) return backTo(opts.asked);
   return finish(saved ? "saved to cloud" : undefined, ok==="held" ? { signedIn:true, saved:false, held:true } : { signedIn:true, saved }); }
 const authbox=document.getElementById("authbox");
 function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authShowsSignedIn=false; _authSaysSaved=false; _tempoHeld=false; _authForm=null;
@@ -412,7 +422,7 @@ function renderAuth(status){ if(!authbox) return; authbox.innerHTML=""; _authSho
 // Home while it works, as a sign-in does (authBusy) — so a garden it opens can't land in what the player opened next.
 function cloudChoice(state,out){ const run=_cloudRun, name=_syncUser, sub=_syncSub, use=state==="waiting";
   const box=document.createElement("div"); box.className="cloudchoice";
-  const words=document.createElement("div"); words.className="hint"; words.textContent=FIRST_GARDEN[state]+(cloudResting ? FIRST_GARDEN.resting : "");
+  const words=document.createElement("div"); words.className="hint"; words.textContent=!cloudResting ? FIRST_GARDEN[state] : use ? FIRST_GARDEN.unsure : FIRST_GARDEN.found+FIRST_GARDEN.resting;
   const msg=document.createElement("div"); msg.className="authmsg hint"; msg.setAttribute("role","status");
   const mine=()=> run===_cloudRun && cloudSync===state && accountIs(name,sub);
   const go=mkBtn(use ? FIRST_GARDEN.use : FIRST_GARDEN.open, async()=>{ if(authBusy) return;
@@ -421,7 +431,7 @@ function cloudChoice(state,out){ const run=_cloudRun, name=_syncUser, sub=_syncS
     initAudio(); actx.resume();   // the click is the gesture an opened garden's level plays on (as signInWith)
     authBusy++; go.disabled=out.disabled=true; msg.textContent=FIRST_GARDEN.busy;
     _authForm=_authFormBusy=box; _authShowsSignedIn=false;   // reopening Home leaves this up until the outcome is known
-    try{ await (use ? onSignedIn(true,name,sub,{ form:box, recheck:true, asked:true }) : onSignedIn(false,name,sub,{ form:box })); }
+    try{ await (use ? onSignedIn(true,name,sub,{ form:box, asked:state }) : onSignedIn(false,name,sub,{ form:box, asked:state })); }
     catch(e){ console.warn("Tune Garden: the first garden's choice failed", e); }
     finally{ authBusy--; if(_authFormBusy===box) _authFormBusy=null;
       if(_authForm===box) renderAuth(); }   // no outcome was drawn: the account was lost on the way
@@ -496,6 +506,9 @@ async function signInWith(nameText,passText,form){
     return { ok:true, waiting:!!r.waiting }; }
   catch(e){ console.warn("Tune Garden: signing in failed", e); return { ok:false, msg:replaced() ? AUTH_SAYS.replaced : AUTH_SAYS.other }; }
   finally{ authBusy--; } }
+// Play starts on this device's own garden, whose account has none in the cloud yet (TUN-122): the friend picker first for
+// a device with no friend, or else its level's story, unless that has been read.
+function playWaiting(){ if(!progress.companion) showCompPicker(); else if(!narrateReady) enterPlay(); }
 // The passphrase box, emptied and hidden again: on every way out of a sign-in form.
 function clearPassBox(pass,showBtn){ pass.value=""; pass.type="password"; if(showBtn) showBtn.textContent="👁️ Show"; }
 // The two boxes' settings, shared by Home's form and the landing screen's (index.html): no length limit (a pasted
@@ -521,7 +534,8 @@ function showSignInForm(){ authbox.innerHTML=""; _authShowsSignedIn=false;
   const go=mkBtn("Sign in",async()=>{ if(busy) return; busy=true; _authFormBusy=form; go.disabled=cancel.disabled=true; msg.textContent="Signing in…";
     let r; try{ r=await signInWith(user.value,pass.value,form); } finally{ busy=false; if(_authFormBusy===form) _authFormBusy=null; go.disabled=cancel.disabled=false; }
     if(!r.ok){ msg.textContent=r.msg; return; }
-    clearPassBox(pass,show); renderPkgs(); });
+    clearPassBox(pass,show); renderPkgs();
+    if(r.waiting && !narrateReady) playWaiting(); });   // it took over boot's resume, which would have started play (TUN-122)
   pass.addEventListener("keydown",e=>{ if(e.key==="Enter") go.onclick(); });
   const cancel=mkBtn("Cancel",()=>{ if(busy) return; clearPassBox(pass,show); renderAuth(); });
   const actions=document.createElement("div"); actions.className="pkgactions"; actions.append(go,cancel);

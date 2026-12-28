@@ -483,7 +483,7 @@ them, so treat the numbers as targets, not a guaranteed ceiling.
 | Route | Rate/s | Burst | Why |
 |---|---|---|---|
 | `PUT /progress` | 2 | 10 | every save, 900 ms after the player's last change: the busiest route |
-| `GET /progress` | 1 | 5 | once per sign-in or page load |
+| `GET /progress` | 1 | 5 | once per sign-in or page load, and before each try at an account's first save (TUN-122) |
 | `GET /songs/{id}` | 1 | 5 | every opened cloud share link; needs no account |
 | `POST /songs`, `GET /songs`, `PUT /songs/{id}`, `DELETE /songs/{id}` | 0.25 each | 2 | sharing a big song, the Melodies list, deleting: rare |
 | any route added later | 0.25 | 2 | `DefaultRouteSettings` on `Api` |
@@ -500,6 +500,10 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   your next save after it wakes, while this page stays open. Opening the game again after it wakes
   brings your cloud garden back in its place." Any failed or successful cloud call — songs included —
   moves this line; the newest call to start wins.
+- An account's **first** save (TUN-122) reads the cloud before it sends, on every try until one is known to have
+  arrived, and sends nothing when that read fails. Until then the panel says instead that the garden "may not be in
+  the cloud yet". A load that answers `null` replaces nothing and sends nothing: the panel says the garden isn't in
+  the cloud yet and offers *Use this device's garden* (`DESIGN.md` § 11b).
 - A failed progress load at sign-in or page load — or a 200 that is neither `null` nor progress, or old
   progress with a field the game can't restore (TUN-159: `restoreProblem` in `js/cloud.js` lists them, a
   level that isn't a whole number from 0 to 200 among them; `checkProgress` refuses most of them on a `PUT`,

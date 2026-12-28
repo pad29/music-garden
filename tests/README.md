@@ -166,7 +166,7 @@ storage of its own — the key, the decoding, an expired token, an offline refre
 game contexts (`device()`) on one stand-in cloud (`cloudServer()`), whose saves can fail, or arrive with their answer
 lost, and drive the real card, Home's row, the landing and boot. A sign-in or a resume that finds `null` sends nothing,
 then or on a later save; the button asks, reads again, and sends once; a garden that got there first is never replaced;
-a first save that failed reads before each retry, and knows its own copy when it comes back. `cloud-sync.test.mjs`
+every first save reads first, a stalled sign-up's too, and knows its own copy when it comes back. `cloud-sync.test.mjs`
 reaches the "ready" state from an empty cloud through the button too (`chosen`), since a sign-in alone no longer does.
 
 **What a cloud load leaves behind (TUN-158).** `cloud-load-leftovers.test.mjs` boots a stored session on a fake

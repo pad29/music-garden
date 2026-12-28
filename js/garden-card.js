@@ -10,12 +10,12 @@ const GARDEN_SAYS={
   taken:"Someone just took that name, so here is your new card. Keep this one.",
   offline:"☁️ Can't reach the garden just now. Keep your card, and press Try again.",
   saved:"☁️ Your garden is saved in the cloud ✓",
-  notSaved:"Your account is made, but your garden isn't in the cloud yet. Keep this page open and press Try again.",
-  // Try again found a garden in the cloud that this card's garden didn't put there (TUN-122): Home has the choice.
-  found:"There is already a garden in the cloud for this account, so nothing was sent. Your garden is still on this device. Press Done, then choose on this page.",
+  notSaved:"Your account is made, but your garden may not be in the cloud yet. Keep this page open and press Try again.",
+  // The upload found a garden in the cloud that this card's garden didn't put there (TUN-122): Home has the choice.
+  found:"There is already a garden in the cloud for this account, and this one didn't replace it. Your garden is still on this device. Press Done, then choose on this page.",
   // The upload was held back for the garden's tempo (cloudPush, D18): the same garden would be held again, so no Try again.
   tempoHeld:"Your account is made, but your whole garden is kept only on this device for now: its tempo can't go up to the cloud as it is. Press Done, then move the Tempo slider, and the game will try again.",
-  madeNotIn:"Your account is made, but your garden isn't in the cloud yet. Keep your card, and press Try again on this device to send your garden up.",
+  madeNotIn:"Your account is made, but your garden may not be in the cloud yet. Keep your card, and press Try again on this device to send your garden up.",
   noRandom:"🌱 This browser can't make a garden name. Keep playing as a guest: your garden is saved on this device.",
   pictureAsked:"🖼️ Your browser should have saved the picture. Open it and check the words before you tick the box.",
   pictureFailed:"That didn't work here. Print the card, or copy the words onto paper.",
@@ -51,7 +51,7 @@ const wordsDontOpenIt=e=> authCode(e)==="NotAuthorizedException" && /^Incorrect 
 // sign-ups are closed or full and this card's account was not made; { ok:false, msg } for anything else, to try
 // again with the same card.
 async function createGarden(a,say=()=>{},pick=gardenPick){
-  const password=a.words.join("-"); let fresh=false;   // fresh: the account was made in this very go
+  const password=a.words.join("-");
   if(!a.made && a.uncertain){ say("🌱 Checking your garden…");
     let acct=null;
     try{ acct=sessionAccount(await cogSignIn(a.name,password)); }
@@ -61,7 +61,7 @@ async function createGarden(a,say=()=>{},pick=gardenPick){
       if(!acct || acct.name!==a.name) return { ok:false, msg:GARDEN_SAYS.cantCheck };   // it doesn't: still unsettled, the same card
       a.made=a.signedIn=true; a.uncertain=false; a.sub=acct.sub; } }
   if(!a.made){ say("🌱 Making your garden…");
-    try{ const r=await cogSignUp(a.name,password); a.made=fresh=true; a.sub=(r&&r.userSub)||null; }   // the account's permanent id
+    try{ const r=await cogSignUp(a.name,password); a.made=true; a.sub=(r&&r.userSub)||null; }   // the account's permanent id
     catch(e){
       if(authCode(e)==="UsernameExistsException"){ nextGardenName(a,pick); return { ok:false, renamed:true }; }
       if(signUpTriggerFailed(e)) return { ok:false, stop:true, msg:friendlyAuthError(e,"up") };   // refused: nothing was made
@@ -77,9 +77,9 @@ async function createGarden(a,say=()=>{},pick=gardenPick){
     if(!a.sub) a.sub=acct.sub;
     a.signedIn=true; }
   say("☁️ Saving your garden to the cloud…");
-  // Only this card's account, by name and id, with its own token. On any later go, the card may have been used on another
-  // device meanwhile, so the cloud is read before anything is sent (TUN-122).
-  const r=await onSignedIn(true,a.name,a.sub,{ recheck:!fresh });
+  // Only this card's account, by name and id, with its own token. The card may have been used on another device since the
+  // account was made, so the cloud is read before anything is sent (TUN-122).
+  const r=await onSignedIn(true,a.name,a.sub);
   const saved=r.signedIn && r.saved;
   if(r.signedIn && r.held) return { ok:true, saved:false, held:true };   // signed in and writing: only the tempo holds it back
   if(r.signedIn && r.found) return { ok:true, saved:false, found:true };
