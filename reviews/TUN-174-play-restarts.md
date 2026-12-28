@@ -55,6 +55,52 @@ queue is shared.
 | 11 | Low | **No longer applies:** no gain is written differently. |
 | 12 | Low | **Applies in part:** the second click is ■ Stop, and the voice goes on under it. TUN-173's tests hold that for the clip. |
 
+## Pull request review (gpt-6.3-astra, through `ask.sh`)
+
+Cap: four rounds. AO's native reviewer is out of service.
+
+### Round 1, on 5a22711: changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+**1. Required changes**
+
+**Medium — `tests/play-stop-button.test.mjs:19–24,71,87,99` — The Stop tests can pass while scheduled audio continues.** `run()` advances only while `g.playing` is true. After Stop, `run(1)` does nothing, and the fake gains discard cancellation writes. I confirmed this with an in-memory mutation removing `Transport.end()` from `stop()`. All six new tests still passed. A player could see green Play while the remaining count-in clicks sound.
+
+Record gain automation and verify that Stop silences pending attacks and count-in clicks before another Play can clear them. Preserve the existing rule that sounding notes ring out.
+
+**Low — `tests/play-stop-button.test.mjs:14,43` — The initial-state assertion supplies its own expected answer.** The fixture hardcodes `▶ Play` and an empty class list. An accidental `class="stop"` in `index.html` would give players a red Play button on entry while this test passed. Derive the fixture’s initial state from the actual markup or assert that markup separately.
+
+**2. Missing tests**
+
+- Stop during a count-in after the first click, with subsequent clicks already scheduled. Verify cancellation and the return to green Play before replaying.
+- Stop with a future column already booked. Verify that its pending attacks are muted while an already sounding column is allowed to ring.
+- Verify that the shipped `#play` initially reads `▶ Play` and lacks the `stop` class.
+
+**3. Verdict**
+
+CHANGES REQUESTED at 5a227112514950cf1bda4b0a8726d9e7a5ffcb35
+
+**Notes**
+
+I found no production-code regression. The label, class and click handler agree across the transport paths. TUN-173’s `keepVoice` behavior remains intact.
+
+The phone rules, active state, focus outline and regional themes do not override the new background. White on Stop measures 6.40:1 contrast, and Stop against Play measures 2.03:1.
+
+The new tests, narration tests and opening-melody tests passed. I did not run the full suite or independently verify rendering on a physical phone. The workspace remains unchanged.
+
+</details>
+
+| Finding | Severity | My answer |
+|---|---|---|
+| The Stop tests pass while scheduled audio goes on | Medium | **Agreed, fixed.** I had not tested it, and GPT's own break (`stop()` without `Transport.end()`) passed all six tests. The fake gains now keep what is written to them, and the clock runs on after ■. That break fails two tests now. |
+| The fixture supplies its own first state | Low | **Agreed, fixed.** The button's label and classes are read from `index.html`. |
+| Missing: ■ in a count-in after its first click | — | **Added:** the clicks still to come are at 0, the one heard is not, and no note follows. |
+| Missing: ■ with a later column booked | — | **Added:** its five gains are at 0 by its attack, and the sounding column's are never written. |
+| Missing: the shipped `#play` reads ▶ Play without the class | — | **Added,** in the first test. |
+
+No game code changed after round 1.
+
 ## Plan (Claude), for option A — not built
 
 **One rule: a click on ▶ Play is always the same click.** While the field plays it first ends the run that is going, then does exactly what

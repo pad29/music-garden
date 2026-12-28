@@ -10,18 +10,29 @@ import { classList } from "./helpers/vine-grips-fixtures.mjs";
 import { loadGame } from "./harness.mjs";
 import { launch } from "./helpers/quest-e6-fixtures.mjs";
 
-const button = () => ({ onclick: null, style: {}, textContent: "", classList: classList(), addEventListener() {} });
-const buttons = () => ({ play: Object.assign(button(), { textContent: "▶ Play" }), loop: button(), jam: button() });   // ▶ Play: index.html's own label
+const PAGE = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const button = (textContent = "", names = []) => ({ onclick: null, style: {}, textContent, classList: classList(new Set(names)), addEventListener() {} });
+/** ▶ Play as the page ships it: its label and its classes are index.html's own. */
+const shipped = () => { const m = PAGE.match(/<button id="play"([^>]*)>([^<]*)<\/button>/); assert.ok(m, "#play is in the page");
+  return button(m[2], ((m[1].match(/class="([^"]*)"/) || [])[1] || "").split(/\s+/).filter(Boolean)); };
+const buttons = () => ({ play: shipped(), loop: button(), jam: button() });
 
-/** A silent audio context on the test's clock; `booked` keeps each column booked and when, `clicks` each click of a count. */
+/** A gain that keeps what is written to it; `at(t)` is its value at time `t`. */
+const gain = () => { const writes = [], put = (v, t) => { writes.push([v, t]); };
+  return { connect() {}, disconnect() {}, writes, gain: { setValueAtTime: put, linearRampToValueAtTime: put },
+    at: t => writes.reduce((v, [x, when]) => when <= t ? x : v, 1) }; };
+
+/** A silent audio context on the test's clock. `booked` keeps each column booked, when, and its five gains; `clicks` each click of a
+ *  count, and the gain it goes through. */
 function silence(g) {
   const clock = { now: 10 }, booked = [], clicks = [];
-  g.actx = { state: "running", get currentTime() { return clock.now; }, resume() {}, createGain: () => ({ connect() {}, disconnect() {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {} } }) };
-  g.initAudio = () => {}; g.playRow = () => {}; g.jamStep = () => {}; for (const d of g.DRUMS) d.play = () => {}; g.clickAt = t => { clicks.push(t); };
+  g.actx = { state: "running", get currentTime() { return clock.now; }, resume() {}, createGain: gain };
+  g.initAudio = () => {}; g.playRow = () => {}; g.jamStep = () => {}; for (const d of g.DRUMS) d.play = () => {};
+  g.clickAt = t => { clicks.push({ t, bus: g.clickBus }); };
   const real = g.bookColumn;
-  g.bookColumn = (col, tk) => { booked.push([col, g.tick2time(tk)]); real(col, tk); };
-  /** The clock moves on by `s` seconds, pumped every 25 ms as in a browser, or until the field ends. */
-  const run = s => { const end = clock.now + s; while (clock.now < end && g.playing) { clock.now += 0.025; g.pump(); } };
+  g.bookColumn = (col, tk) => { real(col, tk); booked.push({ col, t: g.tick2time(tk), gains: [...g.colGains.at(-1).g] }); };
+  /** The clock moves on by `s` seconds, pumped every 25 ms as in a browser, whether the field plays or not. */
+  const run = s => { const end = clock.now + s; while (clock.now < end) { clock.now += 0.025; g.pump(); } };
   return { clock, booked, clicks, run };
 }
 function game(t, scope = { kind: "studio" }) {
@@ -70,7 +81,7 @@ test("▶ after a ■ starts where a first ▶ does: the first column, a pinned 
     b.play.onclick(); run(1); assert.ok(booked.length > 2, `${what}: the first run is under way`); b.play.onclick();
     booked.length = 0; run(1); assert.deepEqual(booked, [], `${what}: ■ leaves it silent`);
     const at = clock.now; b.play.onclick();
-    assert.equal(booked[0][0], col, what); assert.ok(Math.abs(booked[0][1] - at - 0.03) < 1e-9, `${what}: at once, with one click`);
+    assert.equal(booked[0].col, col, what); assert.ok(Math.abs(booked[0].t - at - 0.03) < 1e-9, `${what}: at once, with one click`);
     b.play.onclick(); booked.length = 0;
   }
 });
@@ -83,11 +94,32 @@ test("▶ after a ■ is counted in again when the click is set to count in, and
     clicks.length = booked.length = 0;
     b.play.onclick(); says(g, b.play, true, `${what}: ■ Stop from the first count on`);
     assert.equal(clicks.length, 4, `${what}: one bar of 4/4`); assert.deepEqual(booked, [], `${what}: no note yet`);
-    if (what !== "the first ▶") { run(6); assert.equal(booked[0][0], 0, `${what}: then the field`); }
+    if (what !== "the first ▶") { run(6); assert.equal(booked[0].col, 0, `${what}: then the field`); }
     b.play.onclick(); says(g, b.play, false, `${what}: stopped`);
   }
   g.clickMode = "off"; clicks.length = booked.length = 0;
-  b.play.onclick(); assert.deepEqual(clicks, []); assert.equal(booked[0][0], 0, "no count: the field at once");
+  b.play.onclick(); assert.deepEqual(clicks, []); assert.equal(booked[0].col, 0, "no count: the field at once");
+});
+
+test("■ silences the column booked but not yet begun, on all five of its gains, and lets the one that is sounding ring out", t => {
+  const { g, b, clock, booked, run } = game(t);
+  b.play.onclick(); while (booked.length < 2) run(0.025);
+  const [now, next] = booked; assert.ok(now.t < clock.now && next.t > clock.now, "one sounds, the next is booked ahead");
+  b.play.onclick(); says(g, b.play, false, "■ between the two");
+  assert.equal(next.gains.length, 5); assert.deepEqual(next.gains.map(x => x.at(next.t)), [0, 0, 0, 0, 0], "the next attack is never heard");
+  assert.deepEqual(now.gains.map(x => x.writes), [[], [], [], [], []], "the sounding column is left alone");
+  run(2); assert.equal(booked.length, 2, "and nothing is booked after it");
+});
+
+test("■ during a count-in, after its first click: the clicks already scheduled are silenced, and no note follows", t => {
+  const { g, b, clock, clicks, booked, run } = game(t);
+  g.doc.meterMap = [{ tick: 0, preset: "4/4", originTick: 0 }]; g._tintKey = null; g.clickMode = "in";
+  b.play.onclick(); assert.equal(clicks.length, 4); run(0.1);
+  assert.ok(clicks[0].t < clock.now && clicks[1].t > clock.now, "the first click has sounded, three are to come");
+  assert.deepEqual(clicks.map(c => c.bus.at(c.t)), [1, 1, 1, 1], "all four would be heard");
+  b.play.onclick(); says(g, b.play, false, "■ during the count");
+  assert.deepEqual(clicks.map(c => c.bus.at(c.t)), [1, 0, 0, 0], "only the one already heard");
+  run(6); assert.deepEqual(booked, []); assert.equal(clicks.length, 4);
 });
 
 test("a quest: ■ half-way credits no listen, and the whole pass after it is credited, once", t => {
@@ -103,12 +135,11 @@ test("a quest: ■ half-way credits no listen, and the whole pass after it is cr
 
 // ---- The colours themselves (index.html) ----
 test("■ Stop is told apart from ▶ Play by lightness too, not by red against green alone, and its label is readable", () => {
-  const css = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  const hex = name => { const m = css.match(new RegExp(`--${name}:#([0-9A-F]{6});`, "i")); assert.ok(m, `--${name}`); return m[1]; };
+  const hex = name => { const m = PAGE.match(new RegExp(`--${name}:#([0-9A-F]{6});`, "i")); assert.ok(m, `--${name}`); return m[1]; };
   const lum = h => { const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
     return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const contrast = (x, y) => { const [a, b] = [lum(x), lum(y)].sort((p, q) => q - p); return (a + 0.05) / (b + 0.05); };
-  assert.match(css, /#play\.stop\{ background:var\(--stop\);/, "the class the game sets is the one the page styles");
+  assert.match(PAGE, /#play\.stop\{ background:var\(--stop\);/, "the class the game sets is the one the page styles");
   assert.ok(contrast(hex("stop"), "FFFFFF") >= 4.5, "white on ■ Stop");
   assert.ok(contrast(hex("stop"), hex("leaf")) >= 1.8, "■ Stop against ▶ Play's green");
 });
