@@ -18,13 +18,14 @@ const shipped = () => { const m = PAGE.match(/<button id="play"([^>]*)>([^<]*)<\
 const buttons = () => ({ play: shipped(), loop: button(), jam: button() });
 
 /** A gain that keeps everything done to it, in `log`: connecting, disconnecting, any call on its `gain` and any value set on it
- *  directly. `at(t)` is its value at time `t`. A method the node does not have throws. */
-const gain = clock => { const log = [], writes = [];
+ *  directly. `at(t)` is its value at time `t`, or NaN once anything but a plain
+ *  set was asked of it: a fade's value is not worked out here, so it is no proof of silence. A method the node does not have throws. */
+const gain = clock => { const log = [], writes = []; let unknown = false;
   const param = new Proxy({}, {
-    get: (_, how) => (v, t) => { log.push(how); if (!how.startsWith("cancel")) writes.push([v, t]); },
+    get: (_, how) => (v, t) => { log.push(how); if (how === "setValueAtTime") writes.push([v, t]); else unknown = true; },
     set: (_, what, v) => { log.push(what + "="); writes.push([v, clock.now]); return true; } });
   return { log, gain: param, connect() { log.push("connect"); }, disconnect() { log.push("disconnect"); },
-    at: t => writes.reduce((v, [x, when]) => when <= t ? x : v, 1) }; };
+    at: t => unknown ? NaN : writes.reduce((v, [x, when]) => when <= t ? x : v, 1) }; };
 
 /** A silent audio context on the test's clock. `booked` keeps each column booked, when, and its five gains; `clicks` each click of a
  *  count, and the gain it goes through. `shared` is what every column plays into: the five buses and the master. */
@@ -112,6 +113,7 @@ test("■ silences the column booked but not yet begun, on all five of its gains
   const { g, b, clock, booked, shared, run, runTo } = game(t);
   b.play.onclick(); runTo(2);
   const [now, next] = booked; assert.ok(now.t < clock.now && next.t > clock.now, "one sounds, the next is booked ahead");
+  assert.deepEqual(now.gains.map(x => x.log), Array(5).fill(["connect"]), "the sounding column is connected, and nothing more");
   const heardThrough = () => [...now.gains, ...shared].map(x => x.log.join()), before = heardThrough();
   b.play.onclick(); says(g, b.play, false, "■ between the two");
   assert.equal(next.gains.length, 5); assert.deepEqual(next.gains.map(x => x.at(next.t)), [0, 0, 0, 0, 0], "the next attack is never heard");
