@@ -450,7 +450,8 @@ function performQuestAction(actionId, opts){
       gate:questPhaseGate(def, run.phase, p.versionId), ops });
     // A new phase is a new beginning: the previous phase's undo history would otherwise let a child
     // "make a second path" by pressing Undo, walking B back into an earlier A.
-    if(adv.ok) questPaintField(runId);
+    // The voice too: ▶ Play no longer hushes it, and the last phase's text would go on over the new one (TUN-173).
+    if(adv.ok){ stopSpeech(); questPaintField(runId); }
     return adv;
   }
 

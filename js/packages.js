@@ -24,7 +24,7 @@ function runReveal(o, here=onThisStep()){
 // arc III: the player's first Tower rises as a real structure — arpeggio up, then it stands as one
 function structureReveal(here=onThisStep()){
   const tower=toolbox.find(isTowerTool); if(!tower) return;
-  initAudio(); actx.resume(); const t0=actx.currentTime+0.15;
+  stopSpeech(); initAudio(); actx.resume(); const t0=actx.currentTime+0.15;
   tower.midis.forEach((m,i)=>voice(instrEl.value, midiToFreq(m), t0+i*0.28));        // rises…
   const tb=tower.midis.length*0.28+0.45;
   tower.midis.forEach(m=>voice(instrEl.value, midiToFreq(m), t0+tb));                // …then stands as one

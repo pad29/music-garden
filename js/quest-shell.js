@@ -416,6 +416,7 @@ function questExplainRefusal(code){ setStatus(questRefusalText(code)); }
 // transaction that made it, so there is no quest autosave to flush on the way out.
 function leaveQuest(){
   if(playing) stop(); else cancelCompletionSession("navigation");
+  stopSpeech();                  // the narrator stays in the quest, whether or not ▶ Play was pressed (TUN-173)
   { const fin=document.getElementById("questfinale"); if(fin) fin.style.display="none"; }
   if(typeof openHome==="function") openHome();
 }
