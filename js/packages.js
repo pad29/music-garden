@@ -12,7 +12,7 @@ function runReveal(o, here=onThisStep()){
   if(playing) stop();
   const wasLoop=looping, wasJam=jamMode;
   revealHarm=!!o.harm; revealSync=!!o.sync;
-  if(o.jam && !jamMode){ jamMode=true; jamBtn.classList.add("on"); applyGrooveTempo(); }
+  if(o.jam && !jamMode){ jamMode=true; jamBtn.classList.add("on"); playAtGrooveTempo(); }   // the game's band, not the player's choice (TUN-166)
   looping=false; loopBtn.classList.remove("on");
   revealRestore=()=>{ revealHarm=revealSync=false; revealRestore=null;
     if(o.jam && !wasJam){ jamMode=false; jamBtn.classList.remove("on"); }

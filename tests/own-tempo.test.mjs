@@ -1,0 +1,232 @@
+// TUN-166: the Tempo slider is what plays now; the player's own tempo (ownTempo, js/playback.js) is what they chose.
+// Only the slider moved by hand, a groove picked, Jam pressed, boot and a loaded cloud garden's tempo may set it. A
+// Jukebox tune, a famous reveal, any loaded song, undo, redo, a quest's draft and an arc reveal's band move only the
+// slider, so no later settings save can store their tempo as the player's (the owner, D40, Q1: B). A borrowed tempo
+// leaves the slider when the player enters a level or opens the Studio with no song (Q2: B). Saving is always the real
+// read-aloud toggle, and "saved" is what localStorage holds. The cloud half is in cloud-sync.test.mjs (TUN-166).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { loadGame } from "./harness.mjs";
+import { compare, completed, launch, clone } from "./helpers/quest-e6-fixtures.mjs";
+
+const TAPS = 40, OWN = 108;
+const ref = loadGame();   // the cached game: helpers and catalog only
+const classes = () => ({ add() {}, remove() {}, toggle() {}, contains: () => false });
+const control = () => ({ value: "", style: {}, dataset: {}, options: [], classList: classes(), setAttribute() {},
+  addEventListener() {}, appendChild(o) { this.options.push(o); }, removeChild() {}, innerHTML: "" });
+
+/** The player's own acts, through the handlers the page wires. */
+function hands(g, els) {
+  return {
+    drag: v => { g.tempoEl.value = v; g.tempoEl.oninput(); },
+    release: () => g.tempoEl.onchange(),
+    tempo(v) { this.drag(v); this.release(); },
+    readAloud: () => els.speak.onclick(),
+    groove: name => { els.groove.value = String(g.GROOVES.findIndex(x => x.name.includes(name))); els.groove.onchange(); },
+    jam: () => els.jam.onclick(),
+    seed: (c = 2) => g.modelSetCell(g.ROWS - 1, c, !g.grid[g.ROWS - 1][c]),
+  };
+}
+const controls = () => ({ speak: control(), groove: control(), jam: control(), nextBtn: control(), congratsStudio: control(), finStudio: control() });
+/** A booted game. `store`: the saved profile it boots with. `hash`/`fetch`: a shared link. */
+function game(t, { store = null, hash = "", fetch = null, own = OWN } = {}) {
+  const els = controls(); let w;
+  const g = loadGame({ fresh: true, elements: els, setup: win => { w = win;
+    if (store) win.localStorage.setItem("mg_progress", JSON.stringify(store));
+    if (hash) { win.location = { ...win.location, hash, pathname: "/index.html" }; win.history = { state: null, replaceState() {} }; }
+    if (fetch) win.fetch = fetch; } });
+  t.after(() => { if (g.playing) g.stop(); g.clearFamousTimers(); clearTimeout(g.autosaveT); });
+  const p = hands(g, els), profile = () => JSON.parse(w.localStorage.getItem("mg_progress") || "{}");
+  if (own !== null) p.tempo(own);
+  return { g, els, p, w, profile, saved: () => profile().settings?.tempo };
+}
+const plays = (x, bpm, why) => { assert.equal(+x.g.tempoEl.value, bpm, why + ": the slider");
+  assert.equal(x.g.stepDur(), 30000 / bpm, why + ": what plays"); };
+/** The read-aloud toggle keeps `own`, and a reload comes back at it. */
+function keeps(t, x, own, why) {
+  assert.equal(x.g.playerTempo(), own, why + ": the player's own");
+  x.p.readAloud(); assert.equal(x.saved(), own, why + ": saved");
+  assert.equal(+game(t, { store: x.profile(), own: null }).g.tempoEl.value, own, why + ": after a reload"); }
+const jukebox = (g, id) => { const start = g.start; g.start = () => {}; g.playSong(g.famousToSong(id)); g.start = start; };
+const reveal = g => g.placeFamous(g.FAMOUS.taps, g.FAMOUS_TEMPO.taps);
+const songAt = (g, tempo) => { const s = clone(g.currentSong()); s.time.tempo = tempo;
+  s.tracks[0].notes = [{ p: 60, c: 0, len: 1 }]; return s; };
+
+test("the ticket's case: 108, Taps from the Jukebox, read-aloud, reload: 108", t => {
+  const x = game(t); jukebox(x.g, "taps");
+  plays(x, TAPS, "Taps"); assert.equal(x.g.currentSong().time.tempo, TAPS, "shared at Taps' own");
+  keeps(t, x, OWN, "Taps"); plays(x, TAPS, "Taps, after the save");
+});
+
+test("a famous reveal, played, leaves the player's tempo alone; so does undoing it", t => {
+  const x = game(t); x.g.playFamous("taps");
+  plays(x, TAPS, "the reveal"); keeps(t, x, OWN, "the reveal");
+  x.g.undoEdit(); plays(x, OWN, "undone"); keeps(t, x, OWN, "undone");
+});
+
+for (const [name, choose, bpm] of [["the slider", p => p.drag(120), 120], ["the Ballad groove", p => p.groove("Ballad"), 78]])
+  test(`a tempo chosen with ${name} survives undo and redo of a reveal, before the undo or between the two`, t => {
+    for (const when of ["before the undo", "between undo and redo"]) {
+      const x = game(t); reveal(x.g);
+      if (when === "before the undo") choose(x.p);
+      x.g.undoEdit(); if (when !== "before the undo") choose(x.p);
+      assert.equal(x.g.playerTempo(), bpm, when + ", undone");
+      x.g.redoEdit(); plays(x, TAPS, when + ", redone");
+      keeps(t, x, bpm, when);
+      x.g.openPkg("intro", 1); plays(x, bpm, when + ", in the next level");
+    }
+  });
+
+test("an ordinary seed's undo restores the slider, never the player's choice", t => {
+  const x = game(t); x.p.seed(); x.p.drag(120); x.g.undoEdit();
+  plays(x, OWN, "undone"); keeps(t, x, 120, "undone");
+  x.g.redoEdit(); keeps(t, x, 120, "redone");
+});
+
+test("an automatic groove fallback moves neither number", t => {
+  const x = game(t); reveal(x.g);
+  const before = [+x.g.tempoEl.value, x.g.playerTempo()];
+  x.g.grooveIdx = x.g.GROOVES.findIndex(gr => gr.name.includes("Waltz"));
+  assert.ok(x.g.grooveIdx >= 0, "fixture: a dance groove"); assert.equal(x.g.normalizeGroove(), true, "fixture: it falls back with no meter");
+  assert.deepEqual([+x.g.tempoEl.value, x.g.playerTempo()], before);
+});
+
+test("D40, Q1 B: no loaded song sets the player's tempo: a save, a round-trip through My Melodies, the rescued sprout", async t => {
+  let x = game(t); x.g.loadSong(songAt(x.g, 150)); plays(x, 150, "a saved song"); keeps(t, x, OWN, "a saved song");
+  x = game(t); jukebox(x.g, "taps"); x.p.seed(3);
+  const kept = clone(x.g.currentSong()); assert.equal(kept.time.tempo, TAPS, "saved with its own tempo");
+  x.g.openPkg("intro", 0); x.g.loadSong(kept); plays(x, TAPS, "loaded back"); keeps(t, x, OWN, "loaded back");
+  x = game(t); jukebox(x.g, "taps"); x.p.seed(3);
+  await new Promise(r => setTimeout(r, 1700));   // the rolling autosave's own 1.5 s
+  const sprout = x.g.Store.get("autosave"); assert.equal(sprout?.song.time.tempo, TAPS, "the sprout holds Taps' tempo");
+  x.g.openPkg("intro", 0); x.g.loadSong(sprout.song); plays(x, TAPS, "the sprout"); keeps(t, x, OWN, "the sprout");
+});
+
+test("a song with no usable tempo leaves both numbers where they were", t => {
+  for (const tempo of [undefined, null, "abc", 0]) {
+    const x = game(t); jukebox(x.g, "taps"); x.g.loadSong(songAt(x.g, tempo));
+    plays(x, TAPS, `tempo ${tempo}`); keeps(t, x, OWN, `tempo ${tempo}`);
+  }
+});
+
+test("a shared link of either kind plays at the song's tempo and saves the visitor's own", async t => {
+  const packed = [3, "pentatonic", 16, 150, 0, "musicbox", [[60, 0]], []], store = { settings: { tempo: 96 } };
+  let x = game(t, { store, own: null, hash: "#s=" + ref.b64url(JSON.stringify(packed)) });
+  plays(x, 150, "#s="); keeps(t, x, 96, "#s=");
+  const cloud = () => { let land; const gate = new Promise(r => { land = r; });
+    return { land, fetch: async () => { await gate; return { ok: true, status: 200, json: async () => ({ id: "f", song: ref.unpackSong(packed) }) }; } }; };
+  const settle = () => new Promise(r => setTimeout(r, 20));
+  let c = cloud(); x = game(t, { store, own: null, hash: "#song=f", fetch: c.fetch });
+  plays(x, 96, "#song=, waiting"); c.land(); await settle(); plays(x, 150, "#song="); keeps(t, x, 96, "#song=");
+  // It lands between the drag and the release: the release must not take the song's tempo for the player's.
+  c = cloud(); x = game(t, { store, own: null, hash: "#song=f", fetch: c.fetch });
+  x.p.drag(120); c.land(); await settle(); plays(x, 150, "mid-drag"); x.p.release();
+  assert.equal(x.saved(), 120, "the release saves what was dragged to"); keeps(t, x, 120, "mid-drag");
+  // The visitor walked into a level first: the song is dropped, and moves nothing.
+  c = cloud(); x = game(t, { store, own: null, hash: "#song=f", fetch: c.fetch });
+  x.g.openPkg("intro", 0); c.land(); await settle(); plays(x, 96, "dropped"); keeps(t, x, 96, "dropped");
+});
+
+test("boot: the player's own is the number the dial took — no setting, a fraction, an old string", t => {
+  for (const [settings, want] of [[{}, OWN], [{ tempo: 96.5 }, 97], [{ tempo: "96" }, 96], [{ tempo: 72 }, 72]]) {
+    const x = game(t, { store: { settings }, own: null });
+    assert.strictEqual(x.g.playerTempo(), want, JSON.stringify(settings)); plays(x, want, JSON.stringify(settings));
+  }
+});
+
+test("D40, Q2 B: opening a level, Next onto a new one, the ?dev jump and an empty Studio play at the player's tempo", t => {
+  const enter = { "opening a level": x => x.g.openPkg("intro", 1), "an empty Studio": x => x.g.openStudio(),
+    "Next onto a new level": x => { x.g.levelDone = true; const at = x.g.levelIdx; x.els.nextBtn.onclick(); assert.equal(x.g.levelIdx, at + 1, "fixture: a new level"); } };
+  for (const [name, go] of Object.entries(enter)) {
+    const x = game(t); x.g.openPkg("intro", 0); reveal(x.g); plays(x, TAPS, name + ", before");
+    go(x); plays(x, OWN, name); keeps(t, x, OWN, name);
+    assert.equal(x.g.currentSong().time.tempo, OWN, name + ": what is made there carries it");
+    x.g.undoEdit(); plays(x, OWN, name + ": nothing to undo back to Taps");
+  }
+  assert.match(readFileSync(new URL("../js/boot.js", import.meta.url), "utf8"), /"devjump"\)\.onchange=e=>\{ levelIdx=\+e\.target\.value; playAtOwnTempo\(\); renderLevel\(\); \}/);
+});
+
+test("a refused entry (a sign-in is out) leaves the tune's tempo with the tune", t => {
+  for (const go of [g => g.openPkg("intro", 1), g => g.openStudio()]) {
+    const x = game(t); reveal(x.g); x.g.authBusy = 1; go(x.g); plays(x, TAPS, "refused"); x.g.authBusy = 0; }
+});
+
+test("what is not an entry leaves the slider alone: a lesson step, Home and back, Stop, Clear, Jam off", t => {
+  const id = Object.keys(ref.PACKAGES).find(k => k !== "studio" && ref.PACKAGES[k].levels.some(L => (L.steps || []).length > 1));
+  const lvl = ref.PACKAGES[id].levels.findIndex(L => (L.steps || []).length > 1);
+  const x = game(t); x.g.openPkg(id, lvl); reveal(x.g);
+  x.g.levelDone = false; x.els.nextBtn.onclick();
+  assert.equal(x.g.levelIdx, lvl, "fixture: the same level"); assert.equal(x.g.lessonStepIdx, 1, "fixture: its next step");
+  plays(x, TAPS, "a lesson step");
+  x.g.openHome(); x.g.leaveHome(); plays(x, TAPS, "Home and back");
+  x.g.stop(); plays(x, TAPS, "Stop"); x.g.wipe(); plays(x, TAPS, "Clear"); keeps(t, x, OWN, "after them all");
+});
+
+test("a finished level's song handed to the Studio plays on at its own tempo; the player's stays theirs", t => {
+  const x = game(t); x.g.openPkg("intro", 0); reveal(x.g); x.els.congratsStudio.onclick();
+  assert.equal(x.g.isStudioScope(), true); plays(x, TAPS, "the package finale"); keeps(t, x, OWN, "the package finale");
+});
+
+test("a groove picked and Jam turned on are choices, saved when settings next are; Jam off changes neither number", t => {
+  for (const act of ["groove", "jam"]) {
+    const x = game(t); reveal(x.g);
+    if (act === "groove") x.p.groove("Ballad"); else x.p.jam();
+    const bpm = x.g.GROOVES[x.g.grooveIdx].bpm; plays(x, bpm, act); assert.equal(x.g.playerTempo(), bpm, act);
+    assert.equal(x.saved(), OWN, act + ": not saved by itself, as before");
+    if (act === "jam") { x.p.drag(133); x.p.jam(); assert.equal(x.g.jamMode, false); plays(x, 133, "Jam off"); keeps(t, x, 133, "Jam off"); }
+    else keeps(t, x, bpm, act);
+  }
+});
+
+test("an arc reveal's band plays at the band's speed and is nobody's choice; with Jam already on it moves nothing", t => {
+  let x = game(t, { own: 90 }); x.g.runReveal({ jam: true, msg: "" });
+  plays(x, x.g.GROOVES[x.g.grooveIdx].bpm, "the band"); assert.notEqual(+x.g.tempoEl.value, 90, "fixture: a different speed");
+  keeps(t, x, 90, "the band"); x.g.openPkg("intro", 1); plays(x, 90, "the next level");
+  x = game(t); x.p.jam(); x.p.drag(133); x.g.runReveal({ jam: true, msg: "" });
+  plays(x, 133, "Jam already on"); keeps(t, x, 133, "Jam already on");
+});
+
+const questHands = f => { const x = { g: f.g }; f.g.tempoEl.value = 96; f.g.tempoEl.oninput(); return x; };
+test("a quest's draft and its two paths play at their own tempos; none becomes the player's", t => {
+  const f = compare(t, "firefly-crossing"), x = questHands(f);
+  f.g.tempoEl.onchange();   // on the draft, B: a tempo set by hand is the draft's and the player's
+  const v = id => f.run().versions[id].song.time.tempo;
+  assert.equal(f.run().draft, "B"); assert.equal(v("B"), 96, "the draft took it"); assert.equal(v("A"), 108);
+  assert.equal(f.g.playbackCompleteSinceLastEdit(f.run(), "B"), false, "and must be heard again");
+  assert.equal(f.g.playbackCompleteSinceLastEdit(f.run(), "A"), true, "A's playback still counts");
+  const pick = versionId => assert.equal(f.g.performQuestAction("pick", { versionId }).ok, true);
+  pick("A"); plays(x, 108, "path A"); assert.equal(f.g.playerTempo(), 96);
+  pick("A"); plays(x, 108, "path A again"); pick("B"); plays(x, 96, "path B"); assert.equal(f.g.playerTempo(), 96);
+  pick("A"); f.g.questPaintField(f.id); plays(x, 108, "repainted"); assert.equal(f.g.playerTempo(), 96);
+  assert.equal(v("B"), 96); assert.equal(v("A"), 108, "switching wrote neither");
+  f.g.saveUserSettings(); assert.equal(f.g.progress.settings.tempo, 96, "saved");
+  f.receipt("B", "audition"); assert.equal(f.g.performQuestAction("offer").ok, true);
+  assert.equal(f.g.playerTempo(), 96, "offered");
+});
+
+test("starting and resuming a quest leave the player's tempo alone; a level afterwards plays at it", t => {
+  const g = launch(t).g, x = { g }; g.tempoEl.value = 96; g.tempoEl.oninput();   // no release: the draft stays at 108
+  const again = g.startQuestRun("firefly-crossing"); assert.equal(again.ok, true, again.code);
+  plays(x, 108, "a new draft"); assert.equal(g.playerTempo(), 96);
+  g.leaveQuest(); g.enterQuestRun(again.runId); plays(x, 108, "resumed"); assert.equal(g.playerTempo(), 96);
+  g.openPkg("intro", 0); plays(x, 96, "a level afterwards");
+});
+
+test("a finished quest's song handed to the Studio keeps its tempo and leaves the player's", t => {
+  const els = controls(), f = completed(t, "firefly-crossing", { elements: els }), x = questHands(f);
+  els.finStudio.onclick();
+  assert.equal(f.g.isStudioScope(), true); plays(x, 108, "the quest finale"); assert.equal(f.g.playerTempo(), 96);
+});
+
+// The rule is a list of writers: a new one that is not the player's act is this bug again.
+test("only the listed places write the player's tempo, and only the listed entries give the slider back", () => {
+  const dir = new URL("../js/", import.meta.url);
+  const count = re => Object.fromEntries(readdirSync(dir).filter(f => f.endsWith(".js"))
+    .map(f => [f, (readFileSync(new URL(f, dir), "utf8").replace(/\/\/.*/g, "").match(re) || []).length]).filter(([, n]) => n));
+  assert.deepEqual(count(/\bownTempo\s*=(?!=)/g), { "boot.js": 1, "cloud.js": 1, "playback.js": 3 },
+    "boot, a cloud garden, and in playback.js: its declaration, applyGrooveTempo and the slider's input");
+  assert.deepEqual(count(/(?<!function )\bplayAtOwnTempo\(\)/g), { "boot.js": 1, "home.js": 2, "level-engine.js": 1 },
+    "the ?dev jump, openPkg and openStudio, and Next onto a new level");
+  assert.deepEqual(count(/(?<!function )\bapplyGrooveTempo\(\)/g), { "playback.js": 2 }, "only the groove control and Jam choose a groove's tempo");
+});

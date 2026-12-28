@@ -181,10 +181,22 @@ Missing tests 1–10: agreed, all to be added; 7 and the reset half of 10 depend
 4. Jam keeps today's ownership (TUN-11). The arc reveal's band moves only the slider, and only if Jam was off.
 
 ## Owner's decisions
-1. *D1, open — is a loaded song's tempo the player's choice?* **(a)** the player's own songs set it, the Jukebox and links
-   do not; **(b)** no loaded song does (recommended; GPT: (b)). Note: (b) changes one thing on purpose. Today, loading one
-   of your own songs and then changing any setting saves that song's tempo as yours; under (b) it does not. The ticket
-   says an ordinary load behaves "exactly as before", so the owner should accept this knowingly.
-2. *D2, open — when does a borrowed tempo leave the slider?* **(a)** as today, only when the player moves the slider, picks
-   a groove or presses Jam, or another song, a cloud tempo or a reload replaces it; **(b)** also on entering a level or
-   opening the Studio with no song, where the slider returns to the player's tempo (recommended; GPT: (b)).
+**D40** (the coordinator's number for both questions), given by the owner in chat during Review 1 on 2026-12-28, relayed by
+the coordinator, verbatim: *"D40: Q1:B, Q2:B"*.
+1. *D1, is a loaded song's tempo the player's choice?* **(b): no loaded song's is.** Only the slider, a groove or Jam sets
+   the player's tempo. This changes one thing on purpose: loading one of your own songs and then changing any setting
+   used to save that song's tempo as yours, and no longer does. Rejected: **(a)** the player's own songs set it.
+2. *D2, when does a borrowed tempo leave the slider?* **(b): also on entering a level or opening the Studio with no song,**
+   where the slider returns to the player's tempo. Rejected: **(a)** as before, only when something else replaced it.
+
+## The build
+As amended, on `main` at `92ea450` (TUN-173 merged in). Three things the plan did not say:
+- **The band's speed is its own function.** `playAtGrooveTempo()` moves the slider; `applyGrooveTempo()` does that *and*
+  records the player's choice. The arc reveal calls the first; the groove control and Jam call the second.
+- **The `?dev` level jump returns the slider too.** It is a level entry, and the owner playtests with it; without this, it
+  would show a tune's tempo where the map would not. Dev-only.
+- **The empty Studio returns it after it opens, not before,** so a refused entry (a sign-in is out) moves nothing.
+
+Existing tests that set the slider directly and meant "the player did this" now fire its `input` too. New tests:
+`tests/own-tempo.test.mjs` (the plan's table, the ticket's case, GPT's missing tests 3–10) and two in
+`tests/cloud-sync.test.mjs` (missing tests 1 and 2).

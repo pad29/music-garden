@@ -30,6 +30,7 @@ if(progress.settings && progress.settings.voice) setVoice(progress.settings.voic
 // the player hears: 96.5 plays, and is saved, as 97. The game's own controls only ever save that number.
 if(progress.settings && progress.settings.tempo){ try{ tempoEl.value=progress.settings.tempo; }catch(e){} }
 if(ownSetting("tempo") && progress.settings.tempo!==+tempoEl.value) progress.settings.tempo=+tempoEl.value;
+ownTempo=+tempoEl.value;   // the player's own from here on, whatever moves the slider (js/playback.js)
 // Each gain the device saved that the mixer can use — a number from 0 to 2, kept exactly (0 is a mute) — is applied;
 // any other becomes the default 1, here and in the save, so neither the mixer nor the audio meets it. A stored mix that
 // isn't a record is dropped, and only the three gains are kept: the server takes nothing else.
@@ -83,7 +84,7 @@ if(/(?:[?&]|#)dev/i.test(location.search+location.hash)){
   // map's ▶ Open Studio does (TUN-69).
   document.getElementById("devpkg").onchange=e=>{ const id=e.target.value; if(id===scopeCatalogId()) return;
     if(id==="studio") openStudio(); else openPkg(id,0); };
-  document.getElementById("devjump").onchange=e=>{ levelIdx=+e.target.value; renderLevel(); };
+  document.getElementById("devjump").onchange=e=>{ levelIdx=+e.target.value; playAtOwnTempo(); renderLevel(); };
   // Quest testing needs a profile that has EARNED the prerequisites, which is otherwise several
   // packages of real play. Dev-only, behind the same ?dev flag as the jump above, and it writes the
   // ordinary progress record rather than a special case — so what it produces is a profile the game

@@ -261,8 +261,7 @@ function placeFamous(f, tempo, holds){ tx("famous",()=>{                        
   // The tune's own tempo belongs INSIDE this transaction. Set after it had closed, it was missing from the
   // journal's "after" snapshot, so undo restored the player's tempo correctly and redo brought the arrangement
   // back at that tempo instead of the tune's — Taps replayed at 108. tx() snapshots after fn() returns.
-  if(tempo){ if(tempoOnLoan===null) tempoOnLoan=+tempoEl.value;   // remember the child's before borrowing
-             tempoEl.value=tempo; } });
+  if(tempo) tempoEl.value=tempo; });     // the slider only: the player's own tempo is kept apart (ownTempo)
   renderVines(); }                       // …and draw the stems: setCell's own render ran before the lengths were written
 let famousTimers=[];
 function clearFamousTimers(){ famousTimers.forEach(clearTimeout); famousTimers=[];

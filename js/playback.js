@@ -1,12 +1,14 @@
 // ---------- Playback ----------
 const instrEl=document.getElementById("instr"), tempoEl=document.getElementById("tempo");
-// A famous tune's tempo is a LOAN: it has to play (and ▶ replays the arrangement at it), but it is not
-// something the child chose. This once had to survive saveProgress firing on level completion and package
-// entry, which would otherwise leave the game stuck at Taps' 40 BPM on every reload; since the persistence
-// split only saveUserSettings() snapshots the dial, and only from an explicit change. The loan still governs
-// LIVE tempo, which is its own job. Holds the child's own tempo until they set one themselves.
-let tempoOnLoan=null;
-const playerTempo=()=>tempoOnLoan!==null ? tempoOnLoan : +tempoEl.value;
+// The slider is what plays NOW; ownTempo is what the player CHOSE, always kept apart (TUN-166). A famous reveal, any
+// loaded song (the player's own included), undo, redo, a quest's draft and an arc reveal's band move only the slider,
+// so no later settings save can store their tempo as the player's. ownTempo has four writers and no others: the slider
+// moved by hand, a groove picked or Jam pressed (applyGrooveTempo), boot, and a loaded cloud garden's own tempo.
+let ownTempo=+tempoEl.value;
+const playerTempo=()=>ownTempo;
+// Entering a level, or the Studio with no song, gives the slider back to the player. Said by those entries themselves,
+// never by renderLevel: a cloud load, a lesson step and a quest repaint render too, and must leave the slider alone.
+function playAtOwnTempo(){ tempoEl.value=ownTempo; }
 // set the melody voice by id — retired ids fall back (synth pluck → its sampled successor the
 // guitar; warm pad → the music box via the missing-option check), sampled ids start fetching
 function setVoice(v){ if(v==="pluck") v="guitar";
@@ -394,9 +396,8 @@ listenBtn.addEventListener("blur",()=>openingKeyGone());
 // leaves the call to play (TUN-169). ■ Stop starts nothing: no cancel (round 4), no restart.
 playBtn.addEventListener("pointerdown",e=>{ if(e.button!==0 || playing) return;
   if(openingKeyDown) cancelOpening(); else if(playHasCall()) openingPress(); });
-function applyGrooveTempo(){ tempoOnLoan=null;   // picking a groove is a choice too
-  tempoEl.value=GROOVES[grooveIdx].bpm;
-  Transport.retime(); }
+function playAtGrooveTempo(){ tempoEl.value=GROOVES[grooveIdx].bpm; Transport.retime(); }   // the band's speed, nobody's choice
+function applyGrooveTempo(){ playAtGrooveTempo(); ownTempo=+tempoEl.value; }   // the player picked a groove, or pressed Jam: a choice
 jamBtn.onclick=()=>{ jamMode=!jamMode; jamBtn.classList.toggle("on",jamMode);
   if(jamMode){ initAudio(); actx.resume(); applyGrooveTempo(); ev.jammed=true;
     stopSpeech();   // the band hushes the story, whether it starts the field or joins one ▶ Play started (TUN-173)
@@ -418,10 +419,12 @@ craftBtn.onclick=()=>{
   if(trayMode && traySel.length){ fusePick(); return; }           // Fuse crafts the Scoop pick
   fuseField();                                                    // no pick: a lone 2–3-seed stack fuses in ONE press; an ambiguous field arms Scoop with a hint
 };
-tempoEl.oninput=()=>{ tempoOnLoan=null; Transport.retime(); drawTempoTip(); };   // the child set it by hand: the loan is over
+// The player set it by hand. Only here, never in onchange: a song can land between the drag and the release, and the
+// release must not take that song's tempo for the player's.
+tempoEl.oninput=()=>{ ownTempo=+tempoEl.value; Transport.retime(); drawTempoTip(); };
 // ---- the Tempo number: shown the way a cell shows its note name (TUN-148) ----
 // The tip keeps no copy of the tempo: it reads tempoEl.value each time it is drawn. Code sets the slider
-// in several places (a groove, a famous tune's loan, song load, undo and redo, cloud and boot settings) and
+// in several places (a groove, a famous tune, song load, undo and redo, cloud and boot settings) and
 // none of them fires "input", so the slider's own value setter redraws a visible tip: every path, and any
 // added later, with nothing to remember at the call. It shows while a mouse or pen rests on the slider
 // (after the note tip's pause), while it is dragged, while a finger is on it (touch has no hover: owner,

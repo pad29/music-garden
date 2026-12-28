@@ -11,8 +11,8 @@ function pkgProg(id){ return progress.packages[id] || (progress.packages[id]={ l
 // part. A control's live value is often something the GAME set — a package's entry default, a groove's
 // tempo, the Studio's unconditional guitar — not something the child chose, and because saveProgress
 // also fired on package entry and level completion, any of those could be laundered into
-// progress.settings as though they had chosen it. `tempoOnLoan` below is a scar from exactly that:
-// it exists to stop a famous tune's 40 BPM surviving a reload. Split by owner instead.
+// progress.settings as though they had chosen it. A famous tune's 40 BPM
+// once survived a reload exactly that way; `ownTempo` (js/playback.js) keeps the player's own apart. Split by owner instead.
 //
 // commitProgress() is the ONLY sink, and it never reads a live control — it serialises what is already
 // in `progress`. That is what makes the guarantee structural rather than a rule to remember.
@@ -23,7 +23,7 @@ function commitProgress(){
 
 // The ONLY function that snapshots the settings controls. Call it from an explicit player action and
 // NOWHERE else — not a render, not a scope entry, not applyRegionInstrument or setVoice, not a groove
-// or a famous-tune tempo loan, not song loading, not a package save.
+// or a famous tune, not song loading, not a package save.
 // The Studio's click is a player preference like the others, and it comes through here from its own
 // change handler. It could never have reached the store through the old package save, which returned
 // early in the Studio, where the click control lives.

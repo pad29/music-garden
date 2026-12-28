@@ -759,7 +759,7 @@ test("TUN-159: Home's form with a cloud garden that can't be restored keeps this
     w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
     t.g.progress.packages.intro = { level: 1, maxLevel: 1, completed: false };
     t.g.progress.companion = { type: "sprout" };   // the device has a starter of its own
-    t.g.tempoEl.value = 123; t.g.instrEl.value = "marimba"; t.g.mix = { voice: 1, band: 1, drums: 0 };   // a distinctive device tempo, voice and mix (drums muted)
+    t.g.tempoEl.value = 123; t.g.tempoEl.oninput(); t.g.instrEl.value = "marimba"; t.g.mix = { voice: 1, band: 1, drums: 0 };   // a distinctive device tempo, voice and mix (drums muted)
     t.g.saveUserSettings();   // …saved together, so the bytes compared below hold the starter AND the mute
     assert.deepEqual([+t.g.tempoEl.value, t.g.instrEl.value], [123, "marimba"]);
     const saved = JSON.parse(w.localStorage.getItem("mg_progress"));
@@ -840,7 +840,7 @@ test("TUN-159 control: Home's form with a valid Footsteps garden not yet greeted
 
 test("TUN-159: Home's form with a cloud garden whose tempo was kept as the string \"96\" loads it, and plays at 96", async () => {
   const t = cardGame({ extra: { instr: voiceSelect("marimba") } });
-  t.g.tempoEl.value = 123;
+  t.g.tempoEl.value = 123; t.g.tempoEl.oninput();
   t.g.onSignedIn = t.realOnSignedIn;
   const row = { v: 1, current: "intro", packages: { intro: { level: 3, maxLevel: 3, completed: false } }, settings: { voice: "piano", tempo: "96" } };
   t.session.api = method => ({ ok: true, status: 200, json: async () => (method === "GET" ? JSON.parse(JSON.stringify(row)) : { ok: true }) });
@@ -1331,7 +1331,7 @@ test("D18: a sign-up whose garden's tempo can't go up says so on the card — Do
   done.onclick();
   assert.match(t.authbox.textContent, /its tempo can't go up to the cloud as it is\. Move the Tempo slider/, "the panel says it too");
   assert.equal(t.g.cloudSync, "ready"); assert.equal(t.g.cloudResting, false, "not an outage");
-  t.g.tempoEl.value = 97; t.g.tempoEl.onchange();
+  t.g.tempoEl.value = 97; t.g.tempoEl.oninput(); t.g.tempoEl.onchange();
   await new Promise(r => setTimeout(r, 1000));   // the cloud save's 900 ms debounce
   const sent = t.session.requests.filter(r => r.method === "PUT");
   assert.equal(sent.length, 1); assert.equal(JSON.parse(sent[0].body).settings.tempo, 97);
@@ -1358,8 +1358,8 @@ test("TUN-164: Home's sign-in loads a garden at 96 while Taps plays on a borrowe
   const w = t.g.__window, realSet = w.setTimeout, saves = [];
   w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (saves.push(fn), -1) : realSet(fn, ms, ...a));   // the cloud save's debounce
   const runSaves = async () => { for (const f of saves.splice(0)) await f(); };
-  t.g.tempoEl.value = 108; t.g.playFamous("taps");   // the reveal plays: Taps borrows the slider
-  assert.equal(t.g.tempoOnLoan, 108); assert.equal(+t.g.tempoEl.value, t.g.FAMOUS_TEMPO.taps);
+  t.g.tempoEl.value = 108; t.g.tempoEl.oninput(); t.g.playFamous("taps");   // the reveal plays: Taps moves the slider
+  assert.equal(t.g.playerTempo(), 108); assert.equal(+t.g.tempoEl.value, t.g.FAMOUS_TEMPO.taps);
   t.g.showSignInForm();   // Home's sign-in form, filled and pressed
   const [user, pass] = inputs(t.authbox); user.value = "brave-otter-42"; pass.value = "acorn map tulip wren";
   await button(t.authbox, "Sign in").onclick();
