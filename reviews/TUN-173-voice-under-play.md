@@ -1,6 +1,6 @@
 # TUN-173 — Let a level's spoken introduction go on when ▶ Play is pressed
 
-Branch `orchestrator/music-garden-99/root` · Size S (label and section agree) · `needs-owner`
+Branch `orchestrator/intro-voice-play/root` · Size S (label and section agree) · `needs-owner`
 
 ## Plan (Claude)
 
