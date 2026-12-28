@@ -89,3 +89,102 @@ that only the listed places write `ownTempo`. Then the browser: *Taps*, read-alo
 2. **When does the borrowed tempo leave the slider?** (a) As today: it stays until the player moves the slider, picks a
    groove, loads a song or reloads, so the level after *Taps* plays at 40. (b) It goes back to the player's tempo on
    entering a level or an empty Studio; the tune still replays at its own while it is on the field. **My pick: (b).**
+
+## Design review (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on the plan at `160f0c2` / code `50f551f`) — sound with changes (one High)
+<details><summary>GPT's review, verbatim</summary>
+
+## 1. Findings
+
+1. **High — The proposed level-entry reset conflicts with TUN-129.** Set 108, reveal Taps at 40, then load a cloud garden without a tempo. `applyProgress()` leaves the slider alone but calls `renderLevel()`. An unconditional reset there would move it to 108, contradicting the plan’s unchanged/unchanged row. Preserve both values through this path. `js/cloud.js:249,260–261`, `js/level-engine.js:101–122`, `reviews/TUN-166-tempo-ownership.md:49,89–91`.
+
+2. **Medium — “Entering an empty Studio” is not a distinct render path.** Play Taps, then load a v3 song with an absent or invalid tempo. `openStudioWith()` renders an empty Studio before applying the song. A generic reset changes playback from 40 to 108 despite the existing rule that an unusable song tempo leaves the slider alone. `resetTransient()` also runs between lesson steps and during quest repaints. Make the reset an explicit navigation decision. `js/home.js:73–91`, `js/save-share.js:68–71,87`, `js/level-engine.js:147,371–376`, `js/quest-shell.js:290–295`.
+
+3. **Medium — The two slider handlers can disagree about whose number they commit.** While dragging to 120, a delayed `#song=` response or reward can set the slider to 40 before release. If the subsequent `change` rereads the dial into `ownTempo`, it promotes the programmatic value. Capture the actual player input and prevent a stale release from adopting an intervening write. Verify native event behavior before relying on it. `js/playback.js:417,490`, `js/boot.js:64–72`, `js/level-engine.js:224,248`.
+
+4. **Medium — Option 1(a) can reintroduce the original bug through recovery.** Play Jukebox Taps, plant one seed, wait for autosave, load the rescued sprout, toggle read-aloud. The saved preference becomes 40. The same laundering occurs through Save → My Melodies. Neither the storage location nor a Studio hand-off proves the player selected that speed. `js/doc-model.js:190–196,302–306`, `js/save-share.js:19,190–192,239–251`, `js/level-engine.js:269–272`.
+
+5. **Medium — The plan conflates choosing a tempo with persisting it.** Pick Ballad at 78 and reload immediately. Today the previous saved tempo returns. Neither the groove handler nor Jam-on saves settings. Preserve that timing. Jam-off changes neither number. The scripted arc band must change only playback, and only when Jam was previously off. `js/playback.js:394–410`, `js/packages.js:11–20`, `js/persistence.js:24–32`.
+
+6. **Low — Quest classification is inconsistent and incomplete.** The plan calls a draft borrowed in prose and undecided in its table. Start a quest at a personal 96 and its default 108 appears. Switching comparison paths applies another song directly, bypassing `questPaintField()`. Neither action chooses a preference. A manual tempo change still writes the draft and invalidates its playback credit. `js/quest-run.js:377–384,453,477–488`, `js/quest-shell.js:258–263,403–406`, `reviews/TUN-166-tempo-ownership.md:42,53`.
+
+**Architecture:** Keep the separate player tempo. Extending the loan requires every programmatic writer to participate. Reading only `progress.settings.tempo` loses unsaved groove choices. Seed the independent number from the normalized dial at boot and on an accepted cloud tempo, including legacy numeric strings.
+
+**Undo:** Leave the player number alone, including ordinary edits. Plant at 108, choose 120, undo the seed. The existing snapshot restores playback to 108. The explicit preference remains 120. Changing which song properties ordinary undo restores is a separate editor decision. `js/doc-model.js:146–162,205–218,229–240`.
+
+## 2. Complete termination rules
+
+| Event | Player number | Slider |
+|---|---|---|
+| Manual tempo choice | Adopt chosen BPM | Chosen BPM |
+| Explicit groove selection or Jam-on | Adopt groove BPM | Groove BPM |
+| Boot or accepted cloud tempo | Adopt normalized BPM | Same BPM |
+| Fresh package/level entry or deliberately opened blank Studio, under 2(b) | Unchanged | Return to player BPM |
+| Another reveal, song, link, quest draft/path, finale hand-off, undo or redo | Unchanged | Replace with applicable song/snapshot BPM |
+| Scripted band activation | Unchanged | Groove BPM if Jam was off |
+
+A replacement can end one borrowing and begin another. Equal numbers need no special state.
+
+**Neither value changes solely because of** Stop, replay, Jam-off, Home opening or closing, an unrelated save, Clear, automatic groove normalization, a refused or stale load, or a cloud load without tempo. Preserve existing behavior for missing song tempos. Do not reset on an ordinary lesson-step transition.
+
+## 3. Owner decisions
+
+- **Q1 — (b).** Every song load borrows. This includes personal songs, rescued sprouts, both finale hand-offs and quest drafts. It changes the historical persistence of ordinary loads, so the owner should explicitly accept that consequence.
+- **Q2 — (b), with the navigation exceptions above.** A fresh activity should start at the preferred speed. Keep the arrangement’s speed while it remains on the field.
+- **Jam-on — retain existing ownership for this ticket.** The button applies a potentially game-selected groove, so it is a weaker expression of intent than picking one. Changing that behavior belongs with TUN-11. No additional owner decision is necessary here.
+
+## 4. Missing tests
+
+1. Home sign-in during a 108 → 40 reveal, load 96, then Jukebox Taps and mixer/read-aloud. Assert actual stored and uploaded 96.
+2. Repeat with absent, null, refused and stale cloud responses. Preserve both pre-load numbers.
+3. Boot with no setting, fractional local tempo and legacy cloud `"96"`. Verify numeric ownership after normalization.
+4. Exercise both link formats, including a delayed response during a slider drag and a response discarded after navigation.
+5. Taps → ordinary song with missing/invalid tempo. Verify unchanged playback and preference.
+6. Taps → edit → rescued sprout and separately Save → Load. Verify 40 in the song and 108 in settings.
+7. Separate fresh level, lesson step, Home round-trip, blank Studio, package finale and quest finale transitions.
+8. Quest A/B with distinct tempos, switch, reselect, resume, manually change tempo, undo and offer. Check draft, playback credit, artifact and preference independently.
+9. Explicit groove and Jam-on/off versus scripted band with Jam initially on/off. Check immediate reload separately from reload after a settings save.
+10. Undo reveal, change tempo **between undo and redo**, redo, then leave the level. Repeat with an ordinary seed edit and automatic meter-driven groove fallback.
+
+Read-only review. No files changed or tests run.
+
+**Verdict: sound with changes.**
+
+</details>
+
+### My answers (design review)
+No finding is disputed, and GPT gives the same answer as the plan to both owner questions. Findings 2–5 were checked
+against today's code in the harness.
+1. **High, the level-entry reset would also fire on a cloud load without a tempo — agreed.** The plan did not say where
+   the reset goes; inside `renderLevel()` it would be wrong. It goes at the player's own entries only (amendment 1).
+   The High is about question 2's option (b), not about keeping the player's tempo apart.
+2. **Medium, "an empty Studio" is not a separate path — agreed.** After *Taps*, a song with no tempo leaves the slider at
+   40 today, and must still. The Studio resets only when it is opened with no song.
+3. **Medium, the slider's two handlers can disagree — agreed.** In the harness: drag to 120, a song lands at 40, release:
+   40 is saved today. Fix: only `oninput` writes the player's tempo and `onchange` only saves it, so a release cannot
+   adopt a number the player did not choose. The browser's real event order is still to be checked.
+4. **Medium, option 1(a) brings the bug back through recovery — agreed; it is the main reason for 1(b).** In the harness:
+   Jukebox *Taps*, one seed planted, and the song carries 40; loaded back, then read-aloud toggled: 40 is saved.
+5. **Medium, choosing a tempo is not saving it — agreed.** Ballad picked: the player's tempo is 78 at once, and the stored
+   one stays 108 until the next settings save. That timing is kept, for grooves and for Jam.
+6. **Low, quests are classified inconsistently — agreed.** A draft, a path switch and both finale hand-offs are song
+   loads: they move only the slider. A tempo set by hand in a quest still writes the draft and is the player's.
+
+Missing tests 1–10: agreed, all to be added; 7 and the reset half of 10 depend on question 2.
+
+### The plan, as amended
+1. **If question 2 is (b)**, the slider returns to the player's tempo at three places, and nowhere inside `renderLevel`,
+   `renderStage` or `resetTransient`: opening a package's level (`openPkg`), *Next* onto a new level (`nextBtn`, not a
+   lesson step), and opening the Studio with no song. A cloud load, a lesson step, a quest repaint, Home and back, and a
+   song without a tempo leave the slider alone.
+2. `ownTempo` is written by `oninput`, never by `onchange`.
+3. Every song load is a loan under 1(b), quest drafts and hand-offs included.
+4. Jam keeps today's ownership (TUN-11). The arc reveal's band moves only the slider, and only if Jam was off.
+
+## Owner's decisions
+1. *D1, open — is a loaded song's tempo the player's choice?* **(a)** the player's own songs set it, the Jukebox and links
+   do not; **(b)** no loaded song does (recommended; GPT: (b)). Note: (b) changes one thing on purpose. Today, loading one
+   of your own songs and then changing any setting saves that song's tempo as yours; under (b) it does not. The ticket
+   says an ordinary load behaves "exactly as before", so the owner should accept this knowingly.
+2. *D2, open — when does a borrowed tempo leave the slider?* **(a)** as today, only when the player moves the slider, picks
+   a groove or presses Jam, or another song, a cloud tempo or a reload replaces it; **(b)** also on entering a level or
+   opening the Studio with no song, where the slider returns to the player's tempo (recommended; GPT: (b)).
