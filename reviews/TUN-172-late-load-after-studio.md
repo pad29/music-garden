@@ -50,3 +50,18 @@ Built as planned: one line and a renamed parameter in `js/home.js`. Six tests, e
 - **Suite:** 1,804 of 1,812 pass, 6 skipped, 2 fail, on a machine running several sessions (20 minutes; normally far less). Both are
   time limits: a 480 ms budget in `backend-cloud-switch` and a child process timed out in `game-scripts-hook-review`. Each file
   passes when run alone. CI runs the whole suite on its own machine.
+
+## PR review (gpt-6.3-astra, fresh, through `ask.sh`)
+
+PR #271. **Round 1**, on 7e56030, verbatim:
+
+> **Required changes:** None. All Studio callers are correctly classified. Calling `playerEnters()` before `leaveHome()` prevents stale melodies from being released. No duplicate playback or timing regression found.
+>
+> **Missing tests:** None. Both resume behaviours are covered, including shared links and the expected first note at 920 ms.
+>
+> **Verification:** 202/202 opening-melody tests passed. Full suite and browser audio were not independently verified.
+>
+> **APPROVED on 7e56030f8b6be7ec27e4944233df6d782ab74832**
+
+**Round 2 skipped** (the owner's standing delegation, 2026-12-28): the only commit after 7e56030 adds this section. No code, test or
+other document changes. One round used of four.
