@@ -163,17 +163,31 @@ test("the real 💾 Save and My Melodies' ▶ Load: the song keeps 40, the playe
   plays(x, TAPS, "loaded"); assert.equal(x.g.getSaves()[0].time.tempo, TAPS); keeps(t, x, OWN, "loaded");
 });
 
-test("entering a level or an empty Studio while Taps plays, an edit waiting to be rescued: it stops, nothing is left to undo, and the opening is at the player's tempo", async t => {
-  const running = g => { const clock = g.actx; g.actx = new Proxy(clock, { get: (o, k) => (k === "state" ? "running" : Reflect.get(o, k)) }); };
-  for (const [name, go, opens] of [["a level", g => g.openPkg("intro", 4), true], ["an empty Studio", g => g.openStudio(), false]]) {
-    const undoBtn = { disabled: false }, x = game(t, { extra: { undoBtn } }), at = [];
-    x.g.playSong(x.g.famousToSong("taps")); assert.equal(x.g.playing, true, "fixture: Taps plays"); x.p.seed(3); running(x.g);
-    assert.equal(undoBtn.disabled, false, "fixture: an edit to undo"); const slot = JSON.stringify(x.g.Store.get("autosave"));
-    x.g.bookOpening = () => at.push(x.g.stepDur()); go(x.g);
-    assert.equal(x.g.playing, false, name + ": stopped"); assert.equal(undoBtn.disabled, true, name + ": nothing to undo"); plays(x, OWN, name);
+test("leaving Taps while it plays, an edit waiting to be rescued: it stops, nothing is left to undo or rescue, and the opening melody is booked at the right tempo", async t => {
+  // GPT's PR review 2, missing test 7. "Calm Reply, Bold Reply" sets out a call of its own on both its steps, so a rescue
+  // timer left running would find notes there to save; its opening melody is that call.
+  const QA = ["question-and-answer", 5];
+  const play = x => x.g.playSong(x.g.famousToSong("taps"));
+  for (const [name, begin, go, bpm, notes] of [
+    ["a level", play, x => x.g.openPkg(...QA), OWN, 4],
+    ["an empty Studio", play, x => x.g.openStudio(), OWN, 0],
+    ["a lesson step, which is no entry", x => { x.g.openPkg(...QA); reveal(x.g); x.g.start(); }, x => { x.g.levelDone = false; x.els.nextBtn.onclick(); assert.equal(x.g.lessonStepIdx, 1, "fixture: the next step"); }, TAPS, 4]]) {
+    const undoBtn = { disabled: false }, rescue = new Set(), booked = [];
+    const x = game(t, { extra: { undoBtn }, setup: w => { const set = w.setTimeout, clear = w.clearTimeout;
+      w.setTimeout = (fn, ms, ...r) => { const id = set((...q) => { rescue.delete(id); fn(...q); }, ms, ...r); if (ms === 1500) rescue.add(id); return id; };
+      w.clearTimeout = id => { rescue.delete(id); clear(id); }; } });
+    begin(x); assert.equal(x.g.playing, true, "fixture: Taps plays"); plays(x, TAPS, name + ", before"); x.p.seed(3);
+    assert.equal(undoBtn.disabled, false, "fixture: an edit to undo"); assert.equal(rescue.size, 1, "fixture: its rescue is waiting");
+    const slot = JSON.stringify(x.g.Store.get("autosave")), clock = x.g.actx;
+    x.g.actx = new Proxy(clock, { get: (o, k) => (k === "state" ? "running" : k === "currentTime" ? 10 : Reflect.get(o, k)) });
+    go(x); x.g.voice = (instr, freq, when) => booked.push(when);
+    assert.equal(x.g.playing, false, name + ": stopped"); assert.equal(undoBtn.disabled, true, name + ": nothing to undo"); plays(x, bpm, name);
+    assert.equal(x.g.melTrack().notes.length, notes, "fixture: " + name + "'s own notes"); assert.equal(rescue.size, 0, name + ": nothing waits to be rescued");
     await new Promise(r => setTimeout(r, 1700));   // past the opening's 350 ms and the rescue timer's 1.5 s
-    assert.deepEqual(at, opens ? [30000 / OWN] : [], name + ": the opening melody"); assert.equal(JSON.stringify(x.g.Store.get("autosave")), slot, name + ": the rescue slot");
-    plays(x, OWN, name + ", later"); keeps(t, x, OWN, name);
+    assert.equal(JSON.stringify(x.g.Store.get("autosave")), slot, name + ": the rescue slot");
+    const cols = Array.from(x.g.melTrack().notes, x.g.noteCol).sort((p, q) => p - q);
+    assert.deepEqual(booked.map(w => +(w - booked[0]).toFixed(4)), cols.map(c => +((c - cols[0]) * 30 / bpm).toFixed(4)), name + ": when each opening note is booked");
+    plays(x, bpm, name + ", later"); keeps(t, x, OWN, name);
   }
 });
 
@@ -299,9 +313,13 @@ test("a quest path edited, undone, left, resumed and offered: the artifact has t
   const pick = versionId => assert.equal(f.g.performQuestAction("pick", { versionId }).ok, true);
   pick("A"); plays(x, 108, "path A"); pick("B"); plays(x, 96, "path B");
   f.g.leaveQuest(); f.g.openPkg("intro", 0); plays(x, 130, "a level between"); f.g.enterQuestRun(f.id); plays(x, 96, "resumed");
+  // A melody of the player's own, also at 96, is no proof: the quest's is found by its id (GPT's PR review 2, missing test 6).
+  f.g.setSaves([songAt(f.g, 96)]);
   pick("B"); f.receipt("B", "audition"); const r = f.g.performQuestAction("offer"); assert.equal(r.ok, true, r.code);
   assert.equal(f.run().artifact.versionId, "B"); assert.equal(v("B"), 96, "the offered song's tempo");
-  assert.equal(f.g.getSaves().find(s => s.meta?.artifactId || s.meta?.questId || s.time.tempo === 96)?.time.tempo, 96, "and the saved melody's");
+  const id = f.run().artifact.artifactId, mine = f.g.getSaves().filter(s => s.meta.localId === id);
+  assert.ok(id, "fixture: the artifact's id"); assert.equal(f.g.getSaves().length, 2, "beside the player's own melody"); assert.equal(mine.length, 1, "the quest's melody, once");
+  assert.equal(mine[0].time.tempo, 96, "and the saved melody's");
   f.g.saveUserSettings(); assert.equal(f.g.progress.settings.tempo, 130, "the player's own");
 });
 
