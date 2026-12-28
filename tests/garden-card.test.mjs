@@ -60,9 +60,10 @@ function cardGame({ signUp = async () => {}, signIn = async () => {}, upload = a
     if (local) w.localStorage.setItem("mg_progress", JSON.stringify(local));
     w.AmazonCognitoIdentity = { CognitoIdToken: FakeIdToken, CognitoUserPool: class { getCurrentUser() {
       const name = session.user;
-      return name ? { getUsername: () => name, signOut() { session.user = null; },
+      return name ? { getUsername: () => name, signOut() { (session.signedOut ||= []).push(name); session.user = null; },
         storage: cachedIdToken(() => ({ "cognito:username": name, sub: session.subOf(name) })),
         getSession(cb) {
+          if (session.onSession && session.onSession(cb)) return;   // a test's own lookup: it may throw, answer later, or never
           if (bootHeld) { const h = bootHeld; bootHeld = null; h.then(() => this.getSession(cb)); return; }
           if (session.broken) { session.brokenHits++; cb(new Error("the session could not be refreshed")); if (session.afterLookup) session.afterLookup(); return; }
           cb(null, { isValid: () => true, getIdToken: () => ({ payload: { "cognito:username": name, sub: session.subOf(name) }, getJwtToken: () => "token-" + name + ":" + session.subOf(name) }) });
@@ -1424,8 +1425,13 @@ function device(server, { level = 0, garden = gardenAt(level), user = null, land
   t.home = () => { t.g.openHome(); return t.authbox.textContent; };
   // A save: the game's own 900 ms wait is caught and run by hand. False too when the game queued none.
   const w = t.g.__window, realSet = w.setTimeout, realClear = w.clearTimeout; let queued = null;
-  w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (queued = fn, -1) : realSet(fn, ms, ...a));
-  w.clearTimeout = id => { if (id === -1) queued = null; else realClear(id); };
+  // …and so is the longest a first save waits for one stage of its work: giveUp() spends it.
+  const waits = new Map(); let serial = -1;
+  w.setTimeout = (fn, ms, ...a) => (ms === 900 ? (queued = fn, -1) : ms === 20000 ? (waits.set(--serial, fn), serial) : realSet(fn, ms, ...a));
+  w.clearTimeout = id => { if (id === -1) queued = null; else if (!waits.delete(id)) realClear(id); };
+  t.giveUp = async () => { await settle(); assert.ok(waits.size, "something is being waited for"); const f = [...waits.values()]; waits.clear(); f.forEach(x => x()); await settle(); };
+  t.save = level => { t.g.progress.packages.intro.level = level; t.g.commitProgress(); };   // queued, its 900 ms not spent
+  t.queued = () => !!queued;
   t.spend = async () => { const f = queued; queued = null; return f ? f() : false; };
   t.play = level => { t.g.progress.packages.intro.level = level; t.g.commitProgress(); return t.spend(); };
   return t;
@@ -1504,7 +1510,7 @@ test("TUN-122: the button's read fails, or its garden can't be restored: nothing
   const server = cloudServer(), t = device(server, { level: 7 });
   await signInAtHome(t, "brave-otter-42", "acorn map tulip wren");
   server.down = true; await button(t.authbox, USE).onclick();
-  assert.equal(t.g.cloudSync, "waiting"); assert.match(t.authbox.textContent, /The cloud is resting just now, so nothing was sent, and we can't see whether your garden is there/);
+  assert.equal(t.g.cloudSync, "waiting"); assert.match(t.authbox.textContent, /We couldn't check the cloud when you pressed the button, so nothing was sent/);
   assert.doesNotMatch(t.authbox.textContent, /isn't in the cloud yet/, "what it can't know, it doesn't say");
   server.down = false; assert.equal(await t.play(8), false); assert.equal(server.puts(), 0, "a later save sends nothing by itself");
   assert.ok(button(t.authbox, USE), "the button is still there to try again");
@@ -1672,7 +1678,7 @@ test("TUN-122 round 1 (5): offline, the row and its button stay, to be pressed a
   await signInAtHome(t, "brave-otter-42", "acorn map tulip wren");
   t.session.broken = true; await button(t.authbox, USE).onclick();
   assert.equal(t.g.cloudSync, "waiting"); assert.deepEqual(server.log, ["GET"], "nothing read or sent"); assert.equal(t.g.authBusy, 0);
-  assert.match(t.authbox.textContent, /Signed in as Brave-Otter-42.*The cloud is resting just now, so nothing was sent/);
+  assert.match(t.authbox.textContent, /Signed in as Brave-Otter-42.*We couldn't check the cloud when you pressed the button, so nothing was sent/);
   assert.equal(await t.play(8), false);
   t.session.broken = false; await button(t.authbox, USE).onclick(); assert.equal(server.level(), 8);
   // Gone is not offline: an account seen lost at that lookup ends the row, even if it is back by the time it is used.
@@ -1719,6 +1725,216 @@ test("TUN-122 round 1 (test 9): an account seen gone at the read before a first 
     assert.equal(await laptop.play(11), false); assert.equal(server.puts(), puts, "nothing sent"); assert.equal(laptop.g.cloudSync, "off", "and no right to write left");
     assert.equal(await laptop.play(12), false); assert.equal(server.puts(), puts);
   }
+});
+
+// ---------- TUN-122: the first save, one attempt at a time (PR review round 2, and the design review after it) ----------
+// Holds the nth call of a kind; release() lets it reach the cloud then, release(answer) answers it instead.
+function holdCall(t, method, n = 1) {
+  const api = t.session.api, h = { out: false }; let seen = 0, free; const held = new Promise(r => { free = r; });
+  t.session.api = async (m, ...a) => { if (m !== method || ++seen !== n) return api(m, ...a); h.out = true; const act = await held; return act ? act() : api(m, ...a); };
+  h.release = async act => { free(act); await settle(); }; return h;
+}
+const said200 = body => ({ ok: true, status: 200, json: async () => body }), refused = () => ({ ok: false, status: 503, json: async () => ({}) });
+const count = (s, m) => s.log.filter(x => x === m).length;
+async function unsettledLaptop() { const l = await laptopWhoseUploadFailed(); button(l.laptop.gardencard, "Done").onclick(); l.server.down = false; l.server.log.length = 0; return l; }
+async function waitingAtHome(level = 7) { const server = cloudServer(), t = device(server, { level }); await signInAtHome(t, "brave-otter-42", "acorn map tulip wren"); server.log.length = 0; return { server, t }; }
+async function foundAtHome() { const { server, t } = await waitingAtHome(1); server.row = JSON.stringify(gardenAt(9, { name: undefined })); await button(t.authbox, USE).onclick(); assert.equal(t.g.cloudSync, "found"); server.log.length = 0; return { server, t }; }
+
+test("TUN-122 first save (round 2, 1): a save that comes during the read waits for it, and whatever the read finds is respected", async () => {
+  for (const [what, late, state, sends] of [
+    ["a garden the game can't restore", () => ({ v: 1, packages: { intro: { level: 0.5 } } }), "unreachable", 0],
+    ["another device's garden", () => gardenAt(3, { name: undefined }), "found", 0],
+    ["this device's current garden", t => { const p = JSON.parse(JSON.stringify(t.g.progress)); delete p.name; return p; }, "ready", 0],
+    ["nothing", () => null, "ready", 1]]) {
+    const { laptop, server } = await unsettledLaptop(), read = holdCall(laptop, "GET");
+    const a = laptop.play(11); await settle(); assert.ok(read.out);
+    const b = laptop.play(12); await settle(); assert.deepEqual(server.log, [], `${what}: never a second read out, and no send`);
+    await read.release(() => said200(late(laptop)));
+    assert.deepEqual([await a, await b], state === "ready" ? [true, true] : [false, false], what);
+    assert.deepEqual(server.log, Array(sends).fill("PUT"), what); if (sends) assert.equal(server.level(), 12, "with the newer play in it");
+    assert.equal(laptop.g.cloudSync, state, what); assert.equal(laptop.level(), 12, what);
+  }
+});
+
+test("TUN-122 first save (round 2, 2): two saves in a row that arrived, their answers lost, are both this device's: Try again says saved, and sends nothing", async () => {
+  const server = cloudServer(), t = device(server, { level: 10 });
+  server.lostAnswer = true; openCard(t); keep(t); await go(t);
+  t.g.progress.packages.intro.level = 11; await go(t); assert.equal(server.level(), 11); assert.match(said(t), /may not be in the cloud yet/);
+  server.lostAnswer = false; const puts = server.puts(); await go(t);
+  assert.equal(said(t), "☁️ Your garden is saved in the cloud ✓"); assert.equal(server.puts(), puts);
+  // …and an older one of its own still is, with newer play here.
+  const s2 = cloudServer(), u = device(s2, { level: 10 }); s2.lostAnswer = true; openCard(u); keep(u); await go(u);
+  u.g.progress.packages.intro.level = 11; await go(u); u.g.progress.packages.intro.level = 12; s2.lostAnswer = false; await go(u);
+  assert.equal(said(u), "☁️ Your garden is saved in the cloud ✓"); assert.equal(s2.level(), 12);
+});
+
+test("TUN-122 first save (round 2, 3): after a press that couldn't ask the cloud, a song call that succeeds doesn't bring back what the game no longer knows", async () => {
+  const songs = async t => { const api = t.session.api; t.session.api = async () => said200({ songs: [] }); assert.deepEqual([...await t.g.cloudSongList()], []); t.session.api = api; return t.home(); };
+  for (const how of ["the read fails", "the first lookup is offline", "the attempt's lookup is offline"]) {
+    const { server, t } = await waitingAtHome(); server.row = JSON.stringify(gardenAt(9, { name: undefined })); let n = 0;
+    const at = { "the read fails": 0, "the first lookup is offline": 1, "the attempt's lookup is offline": 2 }[how];
+    if (!at) server.down = true; else t.session.onSession = cb => { if (++n < at) return false; cb(new Error("Network error")); return true; };
+    await button(t.authbox, USE).onclick(); server.down = false; t.session.onSession = null;
+    assert.equal(t.g.cloudSync, "waiting", how); const shown = await songs(t);
+    assert.match(shown, /We couldn't check the cloud when you pressed the button/, how); assert.doesNotMatch(shown, /isn't in the cloud yet/, how); assert.ok(button(t.authbox, USE), how);
+  }
+  for (const how of ["the read fails", "offline"]) {
+    const { server, t } = await foundAtHome(); if (how === "offline") t.session.broken = true; else server.down = true;
+    await button(t.authbox, OPEN).onclick(); t.session.broken = server.down = false;
+    const shown = await songs(t); assert.match(shown, /There is already a garden in the cloud.*It couldn't be opened just now: try again later/, how); assert.ok(button(t.authbox, OPEN), how);
+  }
+});
+
+test("TUN-122 first save (round 2, 4): a lookup that throws, at once or in its callback, leaves the button to press again and no right to write", async () => {
+  const ways = { "at once": () => { throw new Error("storage"); }, "in its callback": cb => { cb(null, { isValid: () => { throw new Error("storage"); } }); return true; },
+    "in its callback, later": cb => { Promise.resolve().then(() => cb(null, { isValid: () => { throw new Error("storage"); } })); return true; },
+    "later, with the account unreadable then": (cb, t) => { Promise.resolve().then(() => { const get = Object.getOwnPropertyDescriptor(t.session, "user"); Object.defineProperty(t.session, "user", { configurable: true, get() { throw new Error("storage"); } });
+      try { cb(new Error("Network error")); } finally { Object.defineProperty(t.session, "user", get); } }); return true; } };
+  for (const [way, act] of Object.entries(ways)) for (const [what, start, label, lookups] of [["Use", waitingAtHome, USE, 3], ["Open", foundAtHome, OPEN, 2]]) for (let at = 1; at <= lookups; at++) {
+    const { server, t } = await start(), state = t.g.cloudSync, name = `${what}, lookup ${at}, ${way}`; let n = 0;
+    t.session.onSession = cb => (++n === at ? act(cb, t) : false);
+    await button(t.authbox, label).onclick(); t.session.onSession = null; assert.ok(n >= at, name);
+    assert.equal(t.g.cloudSync, state, name); assert.equal(t.g.authBusy, 0, name); assert.equal(server.puts(), 0, name);
+    assert.equal(await t.play(8), false, name); assert.equal(server.puts(), 0, `${name}: a later save sends nothing`);
+    await button(t.authbox, label).onclick(); assert.equal(t.g.cloudSync, "ready", name); assert.equal(server.level(), what === "Use" ? 8 : 9, name);
+  }
+  // Anything else that breaks off the work, wherever it is thrown, does the same.
+  for (const [start, label] of [[waitingAtHome, USE], [foundAtHome, OPEN]]) for (const fn of ["freshId", "cloudPull"]) {
+    const { server, t } = await start(), state = t.g.cloudSync, real = t.g[fn]; t.g[fn] = async () => { throw new Error("broke"); };
+    await button(t.authbox, label).onclick(); t.g[fn] = real;
+    assert.equal(t.g.cloudSync, state, fn); assert.ok(button(t.authbox, label), fn); assert.equal(await t.play(8), false); assert.equal(server.puts(), 0); assert.equal(t.g.authBusy, 0);
+  }
+});
+
+test("TUN-122 first save (round 2, 5): the landing's Sign out signs out the user it checked, never one looked up after", async () => {
+  const server = cloudServer(), t = device(server, { garden: gardenAt(0, { companion: undefined }), landing: true, user: "brave-otter-42" }); await settle();
+  let looks = 0; Object.defineProperty(t.session, "user", { configurable: true, get: () => (++looks === 1 ? "brave-otter-42" : "calm-wren-10"), set() {} });
+  t.elements.landingSignout.onclick();
+  assert.deepEqual(t.session.signedOut, ["brave-otter-42"], "Bea, signed in by another tab between two looks, is not the one signed out");
+  assert.equal(t.g.cloudSync, "off"); assert.doesNotMatch(t.authbox.textContent, /Signed in as/);
+});
+
+test("TUN-122 first save (round 2, 7): a copy of its own that came back with something the game can't restore is refused, though the comparison can't see it", async () => {
+  const server = cloudServer(), t = device(server, { level: 10 });
+  server.lostAnswer = true; openCard(t); keep(t); await go(t); server.lostAnswer = false;
+  server.row = '{"__proto__":{},' + server.row.slice(1); const puts = server.puts();
+  assert.equal(await t.play(11), false); assert.equal(t.g.cloudSync, "unreachable"); assert.equal(server.puts(), puts);
+});
+
+test("TUN-122 first save (1): a save that would join an attempt sees another account, or nobody, and ends the run at once", async () => {
+  for (const change of ["another account", "nobody", "the same name, another account"]) {
+    const { laptop, server, name } = await unsettledLaptop(), put = holdCall(laptop, "PUT"), sub = laptop.session.subOf;
+    const first = laptop.play(11); await settle(); assert.ok(put.out);
+    if (change.startsWith("the same")) laptop.session.subOf = n => "sub-" + n + "-reused"; else laptop.session.user = change === "nobody" ? null : "calm-wren-10";
+    assert.equal(await laptop.play(12), false, `${change}: answered while the first is still out`); assert.equal(laptop.g.cloudSync, "off", change);
+    laptop.session.user = name; laptop.session.subOf = sub; await put.release();
+    assert.equal(await first, false, `${change}: not credited, though the account is back`); assert.equal(laptop.g.cloudSync, "off", change);
+    assert.equal(await laptop.play(13), false); assert.equal(server.puts(), 1, change);
+  }
+});
+
+test("TUN-122 first save (2): a press that couldn't be carried out is not retried by a save that joined it", async () => {
+  for (const how of ["the read fails", "the attempt's lookup fails", "the read's lookup fails"]) {
+    const { server, t } = await waitingAtHome(); let n = 0, answer;
+    const read = how === "the read fails" ? holdCall(t, "GET") : null;
+    if (!read) t.session.onSession = cb => { if (++n !== (how.startsWith("the attempt") ? 2 : 3)) return false; answer = () => cb(new Error("Network error")); return true; };
+    const press = button(t.authbox, USE).onclick(); await settle();
+    const joined = t.play(8); await settle(); t.save(9);   // one save joined, one still queued
+    if (read) await read.release(refused); else answer();
+    await press; assert.equal(await joined, false, how); await settle();
+    assert.equal(t.g.cloudSync, "waiting", how); assert.equal(t.queued(), false, `${how}: the queued save is dropped too`);
+    assert.deepEqual(server.log, [], `${how}: the cloud works again, and nothing is asked or sent`); t.session.onSession = null;
+    await button(t.authbox, USE).onclick(); assert.equal(t.asked.length, 2); assert.equal(server.level(), 9, how);
+  }
+});
+
+test("TUN-122 first save (3): an older copy found in the cloud is not 'saved': the card keeps Try again until the newer garden is up", async () => {
+  for (const how of ["503", "network", "lost answer"]) {
+    const server = cloudServer(), t = device(server, { level: 10 }); server.lostAnswer = true; openCard(t); keep(t); await go(t);
+    server.lostAnswer = how === "lost answer"; t.g.progress.packages.intro.level = 11; const api = t.session.api;
+    if (how !== "lost answer") t.session.api = async (m, ...a) => { if (m !== "PUT") return api(m, ...a); server.log.push("PUT"); if (how === "network") throw new TypeError("Failed to fetch"); return refused(); };
+    const puts = server.puts(); await go(t);
+    assert.equal(server.puts(), puts + 1, `${how}: the newer garden was tried`); assert.match(said(t), /may not be in the cloud yet/, how); assert.ok(button(t.gardencard, "Try again"), how);
+    server.lostAnswer = false; t.session.api = api; await go(t); assert.equal(said(t), "☁️ Your garden is saved in the cloud ✓", how); assert.equal(server.level(), 11, how);
+  }
+});
+
+test("TUN-122 first save (4): play that comes while an attempt is out is sent once: with it, or after it, never both and never lost", async () => {
+  for (const fired of [true, false]) {
+    const a = await unsettledLaptop(), read = holdCall(a.laptop, "GET"), first = a.laptop.play(11); await settle();
+    a.laptop.save(12); const joined = fired ? a.laptop.spend() : null; await read.release(); assert.equal(await first, true); if (joined) assert.equal(await joined, true);
+    assert.deepEqual(a.server.log, ["GET", "PUT"], `before it is written out, its own save ${fired ? "come" : "queued"}: in the same send`); assert.equal(a.server.level(), 12);
+    assert.equal(a.laptop.queued(), false, "nothing left to send again");
+    const b = await unsettledLaptop(), put = holdCall(b.laptop, "PUT"), one = b.laptop.play(11); await settle();
+    b.laptop.save(12); const two = fired ? b.laptop.spend() : null; await put.release(); assert.equal(await one, true);
+    if (!fired) { assert.equal(b.server.level(), 11); assert.equal(b.laptop.queued(), true, "its own save is still to come"); await b.laptop.spend(); } else await two;
+    assert.deepEqual(b.server.log, ["GET", "PUT", "PUT"], "after it is written out: one more"); assert.equal(b.server.level(), 12);
+  }
+});
+
+test("TUN-122 first save (5): a stage that never answers lets go of Home, the card and the saves waiting on it; a send still out blocks another until it lands", async () => {
+  for (const [start, label, lookups] of [[waitingAtHome, USE, 3], [foundAtHome, OPEN, 2]]) for (let at = 0; at <= lookups; at++) {
+    const { server, t } = await start(), state = t.g.cloudSync, name = `${label}: ${at ? "lookup " + at : "the read"}`; let n = 0;
+    const read = at ? null : holdCall(t, "GET"); if (at) t.session.onSession = () => ++n === at;
+    const press = button(t.authbox, label).onclick(); await settle(); assert.equal(t.g.leaveHome(), false, `${name}: held meanwhile`);
+    await t.giveUp(); await press; t.session.onSession = null;
+    assert.equal(t.g.cloudSync, state, name); assert.equal(t.g.leaveHome(), true, name); assert.equal(server.puts(), 0, name);
+    if (read) { await read.release(() => said200(null)); assert.equal(t.g.cloudSync, state, `${name}: a late answer changes nothing`); assert.equal(server.puts(), 0); }
+    t.home(); await button(t.authbox, label).onclick(); assert.equal(t.g.cloudSync, "ready", name);
+  }
+  const { server, t } = await waitingAtHome(), put = holdCall(t, "PUT"), press = button(t.authbox, USE).onclick(); await t.giveUp(); await press;
+  assert.equal(t.g.authBusy, 0); assert.equal(t.g.cloudSync, "ready"); assert.match(t.home(), /may not be in the cloud yet/); assert.doesNotMatch(t.home(), /nothing was sent/);
+  const later = t.play(8); await t.giveUp(); assert.equal(await later, false); assert.deepEqual(server.log, ["GET"], "no second first save while one is still out");
+  await put.release(); assert.equal(server.level(), 7); assert.equal(await t.play(9), true); assert.equal(server.level(), 9);
+  assert.deepEqual(server.log, ["GET", "PUT", "GET", "PUT"], "it landed: read back as ours, and the newer play follows");
+  // The newer play that follows an attempt, never answered: the saves waiting on it are let go too.
+  const f = await unsettledLaptop(), first = holdCall(f.laptop, "PUT"), a = f.laptop.play(11); await settle(); const b = f.laptop.play(12); await settle(); const second = holdCall(f.laptop, "PUT");
+  await first.release(); await settle(); assert.ok(second.out, "the follow-up is out"); await f.laptop.giveUp(); assert.deepEqual([await a, await b], [false, false]);
+  await second.release(); assert.equal(f.server.level(), 12);
+  // The card, its read, then its send, never answered.
+  for (const kind of ["GET", "PUT"]) { const s = cloudServer(), c = device(s, { level: 4 }), held = holdCall(c, kind); openCard(c); keep(c); const going = go(c); await c.giveUp(); await going;
+    assert.match(said(c), /may not be in the cloud yet/, kind); button(c.gardencard, "Done").onclick(); assert.notEqual(c.cardoverlay.style.display, "flex", kind); await held.release(); }
+});
+
+test("TUN-122 first save (6): a send still out when the run is replaced can't land on a newer garden of the same account", async () => {
+  for (const lands of ["while the new press waits", "after it gave up"]) {
+    const { laptop, server, name, words } = await unsettledLaptop(), old = holdCall(laptop, "PUT"), first = laptop.play(11); await settle(); assert.ok(old.out);
+    laptop.g.doSignOut(); laptop.save(12); await signInAtHome(laptop, name, words); assert.equal(laptop.g.cloudSync, "waiting");
+    const gets = count(server, "GET"); let press = button(laptop.authbox, USE).onclick(); await settle();
+    assert.equal(count(server, "GET"), gets, `${lands}: it doesn't even read before the old one is in`); assert.equal(server.puts(), 0);
+    if (lands.startsWith("after")) { await laptop.giveUp(); await press; assert.equal(laptop.g.cloudSync, "waiting"); await old.release(); press = button(laptop.authbox, USE).onclick(); } else await old.release();
+    await press; assert.equal(await first, false, "the old run reports nothing"); assert.equal(server.level(), 12, lands); assert.equal(laptop.g.cloudSync, "ready");
+    const again = device(server, { garden: laptop.disk(), user: name }); await settle(); assert.equal(again.level(), 12, `${lands}: and a reload brings the newer`);
+  }
+});
+
+test("TUN-122 first save (8): the tempo is looked at again before the send; it never hides a lost account, nor passes for an outage", async () => {
+  const { laptop, server } = await unsettledLaptop(), read = holdCall(laptop, "GET"), a = laptop.play(11); await settle();
+  laptop.g.progress.settings = { tempo: "96" }; await read.release(); assert.equal(await a, "held"); assert.deepEqual(server.log, ["GET"]);
+  assert.match(laptop.home(), /its tempo can't go up/);
+  laptop.session.broken = true; assert.equal(await laptop.play(12), "held"); assert.equal(laptop.g.cloudResting, false); assert.match(laptop.home(), /its tempo can't go up/); laptop.session.broken = false;
+  laptop.g.progress.settings = { tempo: 96 }; assert.equal(await laptop.play(13), true); assert.deepEqual(server.log, ["GET", "GET", "PUT"], "put right: read again, then sent"); assert.equal(server.level(), 13);
+  const b = await unsettledLaptop(); b.laptop.g.progress.settings = { tempo: "96" }; b.laptop.session.user = "calm-wren-10";
+  assert.equal(await b.laptop.play(11), false); assert.equal(b.laptop.g.cloudSync, "off");
+});
+
+test("TUN-122 first save (9): an attempt whose run was replaced tries nothing more, and leaves the new run alone", async () => {
+  const { laptop, server } = await unsettledLaptop(), read = holdCall(laptop, "GET"), a = laptop.play(11); await settle(); const b = laptop.play(12); await settle();
+  laptop.g.doSignOut(); await signInAtHome(laptop, "calm-wren-10", "fig map oak ivy"); assert.equal(laptop.g.cloudSync, "waiting"); const asked = server.log.length, shown = laptop.authbox.textContent;
+  await read.release(); assert.deepEqual([await a, await b], [false, false]); assert.equal(server.puts(), 0); assert.equal(server.log.length, asked + 1, "the held read alone");
+  assert.equal(laptop.g.cloudSync, "waiting"); assert.equal(laptop.authbox.textContent, shown); assert.match(shown, /Calm-Wren-10/);
+  // Replaced just as the attempt settles, with newer play waiting or none: the redraw is where another account is seen.
+  for (const newer of [true, false]) { const c = await unsettledLaptop(), put = holdCall(c.laptop, "PUT"), one = c.laptop.play(11); await settle(); const two = newer ? c.laptop.play(12) : false; await settle();
+  c.laptop.g.openHome(); const draw = c.laptop.g.renderAuth; c.laptop.g.renderAuth = st => { c.laptop.g.renderAuth = draw; c.laptop.session.user = "calm-wren-10"; draw(st); };
+  await put.release(); assert.deepEqual([await one, await two], [false, false]); assert.deepEqual(c.server.log, ["GET", "PUT"], "no follow-up"); assert.equal(c.laptop.g.cloudSync, "off"); }
+});
+
+test("TUN-122 first save (10): saves that come during a failing attempt bring one more, not one each, and then none", async () => {
+  const { laptop, server } = await unsettledLaptop(), read = holdCall(laptop, "GET"), all = [laptop.play(11)]; await settle(); server.down = true;
+  for (const level of [12, 13, 14]) { all.push(laptop.play(level)); await settle(); }
+  await read.release(refused); assert.deepEqual(await Promise.all(all), [false, false, false, false]); assert.deepEqual(server.log, ["GET"], "one more try"); await settle(); assert.equal(server.log.length, 1);
+  server.down = false; assert.equal(await laptop.play(15), true); assert.equal(server.level(), 15);
+  for (let i = 0; i < 25; i++) await laptop.play(16 + i); assert.equal(laptop.g._sent.copies.length, 20, "the last gardens sent, not all of them");
 });
 
 test("TUN-122: a device with a garden of its own, resumed to an empty account, plays on: one line says so, and its story is read once", async () => {

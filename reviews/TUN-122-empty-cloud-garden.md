@@ -599,3 +599,260 @@ one; `null` replaces nothing and sends nothing; a failed read replaces nothing a
    its own try, so this loses nothing.
 4. Open to GPT: can anything outside the attempt still settle the first garden, or send while it is unsettled? Is there a
    simpler shape with the same guarantees?
+
+## Design review of the first save (`gpt-6.3-astra`) — "Build it with the changes above"
+
+<details><summary>GPT's review, verbatim</summary>
+
+# TUN-122 — Independent design review
+
+**The one-at-a-time design removes the original overlapping-read defect within a run. I would require changes before implementation.** The main gaps concern who may join an attempt, what its result promises to callers, and when permission to retry survives a failure.
+
+I reviewed the design and current implementation at `c73e962`, including both review rounds and the existing tests. This was a read-only static review. No files changed and no code was executed.
+
+## 1. Findings — required changes
+
+### 1. High — Joining an attempt can miss an account change and deadlock an existing TUN-128 test
+
+[Design, rules 1–2](reviews/TUN-122-empty-cloud-garden.md#L506) · [Existing test](tests/cloud-sync.test.mjs#L1895)
+
+1. Ann's first PUT is outstanding.
+2. A newer save is scheduled. Another tab signs in Bea.
+3. The newer save runs. Under rule 1, it sets `again` and returns the outstanding promise.
+4. Ann returns to the shared storage before the original PUT answers.
+5. The original attempt sees Ann, credits its success and retains write permission.
+
+Today the newer save observes Bea and terminates Ann's run. The design removes that observation. The existing test also awaits the newer save before answering the original PUT, so it will hang under the proposed implementation.
+
+**Require** a synchronous run and cached-account check before joining an outstanding attempt. An observed mismatch must immediately revoke the run and return failure without waiting for that attempt.
+
+Keep the existing test's ordering. It establishes a different guarantee from the two TUN-87 tests the design proposes to reorder.
+
+### 2. High — Rule 4 can retry a failed Use without another press
+
+[Design, rules 3–4 and throwing lookups](reviews/TUN-122-empty-cloud-garden.md#L517) · [Current recovery path](js/cloud.js#L386-L396)
+
+1. The player presses **Use this device's garden**.
+2. The recheck stalls. A settings change queues a save and its debounce fires.
+3. The second save sets `again`.
+4. The recheck fails before any PUT.
+5. Rule 4 orders another attempt because the outcome is `unread`. That attempt reads `null` and sends.
+
+The design also says the button must return without write permission. These two instructions conflict. Depending on when `signedInRun` restores the row, the automatic retry can already be underway.
+
+**Require** an explicit outcome policy by origin.
+
+| Origin and outcome | Required behavior |
+|---|---|
+| Use, unread before sending | Restore waiting, discard pending retries, require another press |
+| Sign-up, unread | Remain unsettled and eligible for a later checked attempt |
+| Either, PUT attempted but unconfirmed | Retain evidence and require a read before another send |
+| Either, held | Preserve D18's permission to retry after correction |
+
+Apply the policy before dispatching any follow-up or resolving the caller's promise. Specify the same behavior for exceptions.
+
+### 3. High — `arrived` does not establish that the current garden was saved
+
+[Design, outcomes and state](reviews/TUN-122-empty-cloud-garden.md#L518-L538) · [Card's result handling](js/garden-card.js#L82-L87) · [Existing acknowledgment test](tests/garden-card.test.mjs#L1547-L1557)
+
+1. Level 10 commits and its acknowledgment is lost.
+2. The garden advances to level 11.
+3. Try again reads level 10. The table returns `arrived`.
+4. The ordinary level-11 PUT fails.
+
+The first garden has arrived, but the card must retain Try again. Returning success from the attempt prematurely removes it.
+
+There is a converse problem. If the ordinary follow-up increments `_pushSeq` as an independent save, the existing `signedInRun` comparison can reject a successful level-11 upload even when no further play occurred.
+
+**Require** separate answers to these questions.
+
+- Has the first garden been established?
+- Has the caller's current progress actually been confirmed?
+
+A previous-copy match must await the necessary current-copy upload for the card's result. Preserve TUN-87's invalidation by independently queued or begun saves. An internal continuation of the same save must not invalidate itself.
+
+The proposed `{ outcome, sent }` contract does not specify enough to implement this reliably.
+
+### 4. High — An attempt can hold the card or Home indefinitely
+
+[Design, open point 1](reviews/TUN-122-empty-cloud-garden.md#L593-L595) · [Home's lock](js/cloud.js#L428-L438) · [Card's lock](js/garden-card.js#L138-L145)
+
+1. Press Use or Try again.
+2. The session lookup never calls back, the GET body stalls, or the PUT never settles.
+3. The shared promise remains pending.
+4. Home cannot close, or the modal card cannot be dismissed. Later saves join the same pending promise.
+
+There is also a specific exception path. A deferred `getSession` callback receives an error and `cachedAccount()` throws inside that callback. A catch surrounding the original invocation does not catch this later exception. The promise can remain unresolved.
+
+The proposed justification addresses abandoning a PUT. It does not justify an unbounded lookup or GET, or an indefinitely locked interface.
+
+**Require** bounded waiting for the interactive operation, with guarded late completions. Catch exceptions inside asynchronous callbacks too. A stalled PUT must retain its uncertain-send evidence and must not silently authorize a competing first PUT.
+
+A superseded run must release its callers even if its network operation never returns.
+
+### 5. High — The proposed acceptance of late writes across runs can lose the newer garden
+
+[Design, open point 2](reviews/TUN-122-empty-cloud-garden.md#L596-L597)
+
+1. An unsettled background save reads `null` and sends level 10. Its PUT remains in transit.
+2. The player signs out, advances locally to level 11, and signs back into the same account.
+3. The new run reads `null`. The player explicitly chooses this device's garden.
+4. Level 11 commits and is reported saved.
+5. The old level-10 PUT arrives last.
+6. The player reloads before making another save. The game loads level 10 over level 11.
+
+“The next save puts it right” assumes the newer local garden survives until that save. Reload disproves it.
+
+This is a same-tab ordering the client knows about. It is distinct from the accepted race between independent devices.
+
+**Require** retaining knowledge of an outstanding first PUT across run replacement for the same subject. A replacement run must not begin a competing first write while that known send is outstanding. Its old continuation must remain unable to modify the replacement run's state or UI.
+
+Document any residual uncertainty after a genuinely lost response separately.
+
+### 6. Medium — The follow-up rule can duplicate a save or lose one at the handoff
+
+[Design, rules 1, 3 and 4](reviews/TUN-122-empty-cloud-garden.md#L506-L529) · [Debounce](js/cloud.js#L256-L259)
+
+Consider two orderings.
+
+- A reads a previously sent copy while B has already marked `again`. The previous-copy row orders an ordinary save, and rule 4 independently orders an ordinary save.
+- A's GET is outstanding. B changes progress and schedules its timer. A reads back the exact current garden or includes B in its PUT before B's timer fires. The outstanding timer subsequently starts an unnecessary ordinary PUT.
+
+The opposite error is clearing the timer indiscriminately when A finishes, thereby dropping progress committed after A serialized its body.
+
+**Require** one owner of the follow-up decision, an immutable representation of the garden actually confirmed, and a distinction between pending progress and progress already included in the attempt. Consume only the pending work that confirmation covers.
+
+Clear `out` before starting a successor. Otherwise a successor that calls `cloudPush` can join its own predecessor's promise.
+
+### 7. Medium — `_cloudSeen` misses failures before the progress read
+
+[Design, panel state](reviews/TUN-122-empty-cloud-garden.md#L540-L546) · [Initial lookup](js/cloud.js#L349-L365) · [Existing offline test](tests/garden-card.test.mjs#L1670-L1688)
+
+1. The phone reads `null` and records `empty`.
+2. The laptop uploads.
+3. The phone presses Use while its initial token refresh fails.
+4. No progress GET occurs.
+5. Only progress reads may update `_cloudSeen`, so it can remain `empty`.
+6. A successful song request redraws Home.
+
+The phone can again claim the garden is absent. The design fixes the failed-GET example but leaves the failed-before-GET example ambiguous.
+
+**Require** recording the outcome of the entire progress-check operation, including failure to obtain its token. A failed Open likewise needs its own persistent indication independent of `cloudResting`.
+
+Distinguish a failed check before sending from an unconfirmed PUT. The latter cannot say “nothing was sent.”
+
+### 8. Medium — The table needs precedence and a second tempo check
+
+[Design, outcome table](reviews/TUN-122-empty-cloud-garden.md#L510-L525) · [Current serialization guard](js/cloud.js#L228-L239) · [D18 tests](tests/cloud-sync.test.mjs#L714-L732)
+
+1. An attempt starts with a usable tempo.
+2. Its GET is delayed.
+3. The garden acquires an unusable tempo.
+4. GET returns `null`.
+
+The `null` row says to send. The held row says nothing was read. Neither describes this state.
+
+Similarly, a held tempo must not conceal an observed account replacement, and a failed refresh while the same account remains cached must not turn a held tempo into an outage.
+
+**Require** explicit precedence. Check run ownership first, then account loss, then the applicable read and tempo conditions. Recheck the actual outgoing copy immediately before serialization. Allow a held outcome after a read, preserve the existing held-line behavior, and keep the corrected garden eligible for its checked retry.
+
+### 9. Low — The documentation rule still conflates loads and first-save rechecks
+
+[Design, documentation](reviews/TUN-122-empty-cloud-garden.md#L586-L589)
+
+The proposed three-way description says a restorable garden replaces the local one and `null` sends nothing. Those statements describe ordinary loads. A first-save recheck behaves differently in both cases.
+
+**Require** documenting ordinary sign-in/resume, authorized first-save recheck, and failed recovery separately. Include the distinction between `found` and `unreachable`, and the retained description after a failed Open.
+
+## Notes — no separate required change
+
+- **Landing Sign out.** Selecting and validating one user object addresses the unchecked second selection. I verified that the vendored library also removes `LastAuthUser` unconditionally and keys tokens by username. The stated limitation is real, including the reused-name case. The test should distinguish preventing selection of Bea from guaranteeing atomic cross-tab logout.
+- **Exact current-copy equality.** I accept this position, provided restorability is checked first and equality uses the server's normalized representation.
+- **One retry for genuinely newer play.** Reasonable once the authorization exception in finding 2 is explicit. It must not become a self-sustaining retry loop.
+- **Simpler shape.** Keep an account-bound first-save coordinator with one outstanding operation, a pending progress revision and immutable sent-copy evidence. Let it alone decide settlement and follow-up. Have `signedInRun` translate its final result into the card or Home outcome. Retain an independent ordinary PUT helper that cannot settle first-save state. This avoids spreading ownership across `firstArrived`, `signedInRun` and multiple promise continuations.
+- **Other send paths.** The production progress writers I found are `signedInRun` and the `scheduleCloud` timer, both through `cloudPush`. Song requests affect presentation. I found no independent progress PUT path that requires another coordinator.
+
+## 2. Round 2 coverage
+
+| # | Finding | Assessment |
+|---|---|---|
+| 1 | Overlapping first-save reads | **Covered** within a run. Cross-run sends and the handoff still need findings 5–6. |
+| 2 | Two lost acknowledgments | **Not fully covered.** Recognition is fixed, but the card's result for the intervening ordinary save is unspecified. |
+| 3 | Song request restores false empty message | **Not fully covered.** The failed GET is covered. A failed initial lookup is not. |
+| 4 | Throwing recovery lookup | **Not fully covered.** The intended rollback is correct, but asynchronous exceptions and queued retries remain unresolved. |
+| 5 | Landing Sign out selects twice | **Covered** for the original double-selection defect, subject to the documented SDK limitation. |
+| 6 | Broken TUN-128 success fixtures | **Covered.** Both repairs are named. The independent joining-account test also needs protection. |
+| 7 | Contradictory operating documentation | **Not fully covered.** Ordinary loads and authorized rechecks still need separate descriptions. |
+
+## 3. Additional tests the design should name
+
+All seven round-2 missing tests are listed. Keep them. The following are additional cases that the proposed row-by-row coverage does not establish.
+
+1. **Account loss while joining.** Preserve [the existing TUN-128 test at line 1895](tests/cloud-sync.test.mjs#L1895), including its ordering. Repeat with nobody and a replacement subject.
+2. **Queued save during failed Use.** Fire the real debounce while the recheck is held. Fail each lookup and the GET separately. Restore connectivity and assert zero automatic PUTs until a second confirmation.
+3. **Previous copy confirmed, newer PUT fails.** Exercise 10 → 11 with a 503, a rejected fetch and a lost acknowledgment. Check the actual card buttons and message, then verify successful recovery.
+4. **Follow-up accounting.** Change progress before serialization, after serialization, and after the response but before the caller consumes it. Exercise both fired and unfired timers. Assert exact request counts and final payloads.
+5. **Stalled operations and callback throws.** Hold each lookup, GET body and PUT indefinitely. Throw from a deferred lookup callback. Verify released UI locks, settled callers and harmless late completions.
+6. **Same-subject run replacement.** Hold the original first PUT, replace the run, attempt a newer first save and deliver responses in reverse order. Reload and verify the newer garden survives.
+7. **Offline before GET, then successful songs.** Repeat the uncertainty test at every pre-read lookup for Use and Open, including reopening Home.
+8. **Tempo changes during the first GET.** Exercise valid → held and held → corrected, with a concurrent account switch and with an offline refresh.
+9. **Stale successor cleanup.** Replace the run between an attempt's completion and its follow-up. Assert no old retry, no clearing the new run's outstanding state, no stale status and no revocation of the new account.
+10. **Repeated failures with newer play.** One additional save permits exactly one additional attempt. With no further play, failures stop generating requests.
+
+For the two rewritten TUN-87 tests, explicitly assert that the second PUT occurred and failed. Moving the original response earlier alone could make their success assertions pass without exercising the intended failure.
+
+## 4. Verdict
+
+**Build it with the changes above.**
+
+The central design is sound. The authorization, completion and lifetime rules need to be settled before implementation, particularly findings 1–5. None requires reopening option A, changing the backend or revisiting the accepted two-device race.
+
+</details>
+
+**My answers.** All nine agreed, none disputed. 4, 5 and part of 3 overturn positions the design took.
+
+1. **High, joining — agreed.** A save that would join checks the account first, at once; a mismatch ends the run.
+2. **High, Use retried unasked — agreed.** A pressed button that sent nothing goes back to waiting before anything else
+   happens; saves that had joined are dropped with it.
+3. **High, "arrived" is not "saved" — agreed.** They are two answers. The caller hears "saved" only when the garden confirmed
+   is the garden here now, compared by content; a newer garden goes up first, as part of the same save.
+4. **High, an attempt that hangs — agreed.** Each stage waits 20 seconds at most. A send that takes longer is still
+   remembered as out. The lookups also catch what is thrown inside their callbacks.
+5. **High, late sends across runs — agreed.** The tab remembers every send still out, by account, whatever run made it. A
+   first save waits for them before it reads. Left over: a send whose connection broke may still arrive later; the page
+   can't know.
+6. **Medium, the follow-up — agreed.** One loop owns it. A queued save is cancelled only when what it would send is
+   already confirmed, or is part of what goes up next.
+7. **Medium, what the row knows — agreed.** It remembers whether the last press could be carried out, whatever stopped it.
+8. **Medium, precedence — agreed.** Run, account, tempo, read; then the tempo once more, just before the send.
+9. **Low, documents — agreed.** Three cases, told apart.
+
+**Simpler than designed:** the list of sent copies is only capped, not emptied on success, since recognising an older copy
+of our own can overwrite nothing foreign; and "unread" and "unknown" are one outcome, told apart by whether anything was sent.
+
+## What was built for the first save
+
+`js/cloud.js` follows the design as amended by the nine answers. `_first` holds the one attempt (`asked`: which button gave
+permission; `sent`: whether anything went; `out`: the attempt under way; `again`: newer play joined it; `confirmed`: the
+garden the cloud is known to have). `firstSave` starts an attempt or joins one, `firstAttempt` says how one ended, and
+`firstRun` alone decides what follows:
+
+| How it ended | What follows |
+|---|---|
+| arrived, or ours (this garden, or one this tab sent, was there) | Settled. "Saved" only if that garden is the one here now; newer play goes up once, as part of this save or by its own queued one |
+| found (another garden), unreachable (one the game can't restore) | Nothing sent, now or later in this visit; Home says which |
+| unsettled, after a press that sent nothing | Back to the row and its button; no later save sends |
+| unsettled otherwise | One more try if newer play joined; else the next save tries, and reads again |
+| held (tempo, D18) | Nothing sent, and not an outage |
+| lost (account changed or gone) | The run ends (TUN-128) |
+
+**Choices the design left open:** a wait is 20 seconds per attempt, not per call; a press on *Open the cloud garden* has the
+same limit; only a garden confirmed by content counts as saved on the card.
+
+**Tests.** The `TUN-122 first save` tests in `garden-card.test.mjs`, numbered by round 2 finding and by design case. Two
+TUN-87 tests in `cloud-sync.test.mjs` were reordered, since a newer save now waits for the first; two TUN-128 fixtures there
+now answer the read with an empty account and check that the PUT went (round 2, finding 6).
+
+**Mutation check:** 28 mutants of the new code. The first run caught 25. The other three showed gaps in the tests, not the
+code (a throw inside a lookup's callback after it had returned; a follow-up send that never answers; an account replaced just
+as an attempt settles, with no newer play). Cases were added, and all three are now caught.

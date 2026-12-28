@@ -1410,10 +1410,12 @@ test("TUN-87: a sign-up's first save succeeding after a newer save failed does n
   const { g, net, runSaves, panel } = cloudGame();
   const first = deferred(); let n = 0;
   net.answer = routes({ get: () => reply(200, null), put: () => (++n === 1 ? first.promise : reply(503, {})) });
-  const signUp = g.onSignedIn(true); await tick();
+  const signUp = g.onSignedIn(true); await settled();
   assert.equal(n, 1, "the first save is out");
-  g.commitProgress(); await runSaves();
-  first.resolve(reply(200, { ok: true })); await signUp;
+  g.progress.packages.intro.level = 8; g.commitProgress(); const newer = runSaves(); await settled();
+  assert.equal(n, 1, "the newer save waits for the first (TUN-122)");
+  first.resolve(reply(200, { ok: true })); await signUp; await newer;
+  assert.equal(n, 2, "then it went, and was refused");
   assert.match(panel(), RESTING_SAVE);
   assert.doesNotMatch(panel(), /saved to cloud/);
 });
@@ -1451,10 +1453,11 @@ test("TUN-87: a sign-up's first save never says 'saved to cloud' once a newer sa
   const first = deferred(); let n = 0;
   net.answer = routes({ get: () => reply(200, null), put: () => (++n === 1 ? first.promise : reply(503, {})), songs: () => reply(200, { songs: [] }) });
   const signUp = g.onSignedIn(true); await settled(); assert.equal(n, 1);
-  g.progress.packages.intro.level = 8; g.commitProgress(); await runSaves();   // B: the changed progress, refused
-  assert.deepEqual(await g.cloudSongList(), []);                           // the cloud answers again
-  first.resolve(reply(200, { ok: true }));
-  assert.equal((await signUp).saved, false, "nor does it tell the garden card it was (TUN-93)");    // A: the old progress, stored
+  g.progress.packages.intro.level = 8; g.commitProgress(); const newer = runSaves(); await settled();
+  first.resolve(reply(200, { ok: true }));                                 // A: the old progress, stored; then B, the changed progress, refused
+  assert.equal((await signUp).saved, false, "nor does it tell the garden card it was (TUN-93)"); await newer;
+  assert.equal(n, 2, "B went, and was refused"); assert.equal(g.cloudResting, true);
+  assert.deepEqual(await g.cloudSongList(), []); assert.equal(g.cloudResting, false);   // the cloud answers again
   assert.doesNotMatch(panel(), /saved to cloud/, "the changed progress was never saved");
   // and the plain case still says it
   const fresh = cloudGame();
@@ -1992,8 +1995,8 @@ test("TUN-128 round 1 (3): an account lost between a helper's answer and its use
     assert.equal(g.cloudSync, "off", what);
   }
   // A sign-up's first save, answered, then bea before onSignedIn uses it.
-  const t = cloudGame(); t.net.answer = answers(() => assert.fail("no read"));
-  const f = t.g.cloudPush; t.g.cloudPush = async () => { const r = await f(); t.signIn("bea"); return r; };
+  const t = cloudGame(); t.net.answer = answers(EMPTY);
+  const f = t.g.cloudPush; t.g.cloudPush = async () => { const r = await f(); assert.equal(r, true); assert.deepEqual(methods(t.net), ["GET", "PUT"]); t.signIn("bea"); return r; };
   const shown = panelHistory(t);
   assert.deepEqual({ ...await t.g.onSignedIn(true, "ann", "sub-ann") }, { signedIn: false, saved: false });
   for (const p of [...shown, t.panel()]) assert.doesNotMatch(p, /saved to cloud|\bbea\b/i);
@@ -2154,8 +2157,8 @@ test("TUN-128 round 2 (4): a loss the final redraw finds is no sign-in, and no s
       const pull = g.cloudPull; g.cloudPull = async a => { const r = await pull(a); lateLoss(t); return r; };
       assert.deepEqual({ ...await g.onSignedIn(false) }, { signedIn: false, saved: false }, what);
     } else {
-      net.answer = answers(() => assert.fail("no read"), () => reply(200, { ok: true }));
-      const push = g.cloudPush; g.cloudPush = async () => { const r = await push(); lateLoss(t); return r; };
+      net.answer = answers(EMPTY, () => reply(200, { ok: true }));
+      const push = g.cloudPush; g.cloudPush = async () => { const r = await push(); assert.equal(r, true); assert.equal(puts(net).length, 1); lateLoss(t); return r; };
       assert.deepEqual({ ...await g.onSignedIn(true, "ann", "sub-ann") }, { signedIn: false, saved: false }, what);
     }
     assert.equal(g.cloudSync, "off", what);

@@ -142,8 +142,7 @@ function showLandingWait(){ _waitAcct={ name:_syncUser, sub:_syncSub }; showLand
   document.getElementById("landingWaitMsg").textContent=FIRST_GARDEN.waiting; landingPlay.focus(); }
 landingPlay.onclick=()=>{ hideLanding(); playWaiting(); };
 // Another tab may have signed someone else in meanwhile: then this tab's sync ends, and they stay signed in.
-document.getElementById("landingSignout").onclick=()=>{ if(accountIs(_waitAcct.name,_waitAcct.sub)) doSignOut(); else { dropSync(); renderAuth(); }
-  showLanding(); };
+document.getElementById("landingSignout").onclick=()=>{ signOutOnly(_waitAcct.name,_waitAcct.sub); showLanding(); };
 document.getElementById("landingStart").onclick=()=>{ hideLanding(); showCompPicker(); };
 document.getElementById("landingSignin").onclick=()=>{ landingMain.style.display="none"; landingAuth.style.display="";
   document.getElementById("landingUser").focus(); };
