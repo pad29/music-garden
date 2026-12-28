@@ -88,6 +88,10 @@ recorded.
 | ▶ Play while the browser's voice reads (clips blocked) | cancelled | not cancelled, still speaking |
 | Jam during the story | paused | paused |
 | after ▶ Play: another level, Read aloud off (its button's own handler, not a mouse click) | — | paused |
+| after ▶ Play: Jam joins (its button's own handler) | — | paused; the field plays on |
+| in Firefly Crossing, read by the browser's voice: ▶ Play, then 🏠 Home (its button's own handler) | — | goes on, then stops with the field |
+
+The last two rows and a repeat of all but the second were made on `60e14a4`, after PR review round 2; the code has not changed since.
 
 **Not verified:** the mix by ear, a phone, Safari, Firefox, and `file://` (no asset loading changed).
 
@@ -188,3 +192,40 @@ Run, not skipped: round 1's fixes touched four more source files. Nothing High o
 **Mutations:** 6, all caught, GPT's two among them: `leaveQuest()` reading the text again, and the credit cancelled as the reveal begins.
 
 **Filed, not fixed:** a quest's next step is not read aloud at all (TUN-178).
+
+### Round 3 (`gpt-6.3-astra`, effort high, on `60e14a4`, the delta): changes requested, in the tests only
+
+Run, not skipped: round 2's fix changed what Jam does.
+
+<details><summary>GPT's review, verbatim</summary>
+
+## Required changes
+
+1. **Low — Jam’s no-restart assertion misses a transport restart.** `tests/narration.test.mjs:474–478`. Press Play during *Call the Band*, then enable Jam. Replacing the in-play tempo adjustment with `Transport.begin(false)` would restart the sweep while both tests still pass. They spy on `start()` and `stop()`, but neither is needed to restart the transport. Monitor `Transport.begin()` and `Transport.end()` directly.
+
+2. **Low — The uninterrupted credit test accepts a silenced credit.** `tests/narration.test.mjs:495–497`. Complete *Breathing Grove* and claim the card. If the delayed callback called `stopSpeech()` immediately after `narrate(f.credit)`, the test would pass despite the player hearing no credit. The revised assertion counts constructed clips and loses the previous sounding-clip check. Assert that the sole credit is current and unpaused.
+
+3. **Low — The replay test cannot distinguish Play cancelling the credit from Stop cancelling it.** `tests/narration.test.mjs:494–496`. Move `clearFamousTimers()` from `start()` to `stop()`. The test still passes because it immediately calls `g.stop()` after pressing Play. A player who leaves the replay running would hear the unwanted credit. Advance beyond the credit deadline while playback remains active, then stop for cleanup.
+
+## Missing tests
+
+1. Strengthen both Jam cases to detect a direct transport restart and verify the fallback narrator is actually speaking through Play before Jam cancels it.
+2. Strengthen both Breathing Grove cases to verify an uninterrupted credit remains audible and a continuing replay suppresses it without Stop.
+
+## Notes
+
+- The production Jam fix addresses the reported overlap. The quest Home assertions now reject replacement narration, the shared clock honours cancellation, and the Tower explanation is corrected.
+- Read-only source review of the specified delta. I did not execute PR code or independently verify browser audio.
+
+**CHANGES REQUESTED**
+
+</details>
+
+**My answers.** All three agreed, and both missing tests added. No game code changes.
+
+1. **Low — a transport restart Jam's test would miss: agreed.** It now watches `Transport.begin()` and `Transport.end()`, and checks that the
+   browser's voice was reading, uncancelled, through ▶ Play.
+2. **Low — a credit begun and then silenced: agreed.** The credit must be the one clip sounding.
+3. **Low — ■ Stop doing ▶ Play's work: agreed.** The replay is left running past the credit's time.
+
+**Mutations:** GPT's three breakages, all caught.
