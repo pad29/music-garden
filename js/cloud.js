@@ -246,7 +246,7 @@ function applyProgress(){   // re-apply the progress object to the running game
   // the music box, as setVoice falls back, never this device's voice left playing (TUN-159).
   // The loaded garden's own tempo becomes the player's (TUN-164, folded in by D19): the next settings save then keeps it,
   // never the tempo this device's player had before. A garden without one leaves both the slider and the player's alone.
-  if(progress.settings){ if(typeof progress.settings.voice==="string") setVoice(progress.settings.voice); if(progress.settings.tempo){ tempoEl.value=progress.settings.tempo; ownTempo=+tempoEl.value; }
+  if(progress.settings){ if(typeof progress.settings.voice==="string") setVoice(progress.settings.voice); if(progress.settings.tempo){ tempoEl.value=progress.settings.tempo; keepOwnTempo(); }
     // A mixer left open shows the loaded gains, so moving one slider never saves the old two (TUN-159). Only when a
     // saved mix is applied: otherwise the mix is this device's, and the mixer already shows it.
     // …and the audio takes the loaded gains only then too: a garden with no mix of its own keeps this device's, already

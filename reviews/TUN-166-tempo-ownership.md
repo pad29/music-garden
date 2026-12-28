@@ -200,3 +200,73 @@ As amended, on `main` at `92ea450` (TUN-173 merged in). Three things the plan di
 Existing tests that set the slider directly and meant "the player did this" now fire its `input` too. New tests:
 `tests/own-tempo.test.mjs` (the plan's table, the ticket's case, GPT's missing tests 3–10) and two in
 `tests/cloud-sync.test.mjs` (missing tests 1 and 2).
+
+## PR review round 1 of 4 (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `2354d7a`) — changes requested (two High)
+<details><summary>GPT's review, verbatim</summary>
+
+## Findings
+
+1. **High — Cancelling a slider drag can make a borrowed tempo permanent.** `js/playback.js:424,460–482,497`, `js/persistence.js:31`  
+   Set 108, play Jukebox Taps, drag the slider towards 120, cancel the drag with Escape in Firefox, then toggle read-aloud. Firefox can restore the drag’s starting value of 40 and emit another `input` event. The handler adopts 40 as `ownTempo`, and the toggle saves it. Firefox’s [range cancellation implementation](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3375-L3425) and [Escape and touch-cancellation handlers](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L4214-L4226) establish this event path.  
+   **Required change:** Preserve the pre-drag preference across cancellation. Distinguish a cancelled gesture from a deliberate choice, without allowing cancellation to overwrite a subsequently loaded cloud preference.
+
+2. **High — Boot can adopt a browser-restored borrowed value.** `js/boot.js:31–33`, `js/playback.js:7`, `index.html:725`  
+   Start as a guest with no stored tempo, play Taps without changing any settings, reload with browser form-state restoration, then toggle read-aloud. If the browser restores 40 before boot, the absent setting skips line 31 and line 33 adopts 40. Firefox [saves modified input values and restores them during element creation](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L5927-L6004), including [range controls](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L6329-L6344). The harness always starts with the markup value.  
+   **Required change:** Establish the initial dial from its declared default when there is no stored tempo, independently of browser-restored state. Preserve the existing normalization of stored values and the absence of an unset settings field.
+
+3. **Medium — A delayed song can suppress the save of a completed drag.** `js/playback.js:424,497`, `js/boot.js:73`, `tests/own-tempo.test.mjs:122–125`  
+   Start at 96, open a delayed `#song=` whose tempo is also 96, drag to 120, let the song arrive, release without moving again, then reload immediately. Chromium compares the current value with the value before the first user edit when [deciding whether to dispatch `change`](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/text_control_element.cc#L405-L415). Both are now 96. The in-memory preference is 120, but the save handler need never run. The new test unconditionally invokes it and uses a song at 150.  
+   **Required change:** Ensure a completed manual gesture persists its captured choice even when an intervening programmatic write suppresses native `change`. Preserve cancellation semantics and avoid duplicate quest edits.
+
+4. **Low — Clearing quest runs misses a genuine level entry.** `js/boot.js:105–112`, `tests/own-tempo.test.mjs:229–230`  
+   Enable `?dev`, choose 96, enter Firefly Crossing at its default 108, then press **Clear quest runs**. The successful clear calls `restoreLastPackage()` and renders the package at 108. Entering that same package from Home gives 96. The writer-count test currently enforces this omission.  
+   **Required change:** Restore the player's tempo when a successful clear takes the player out of quest scope. Leave a failed clear untouched. Update the structural guard.
+
+5. **Low — The documentation still conflates snapshot tempo with personal tempo.** `DESIGN.md:226`, `js/doc-model.js:146–147`  
+   Reveal Taps from 108, choose 120, then undo. Playback returns to 108 while the player's tempo remains 120. Both passages say undo returns the player's tempo. That wording is now demonstrably wrong.  
+   **Required change:** Describe undo as restoring the pre-reveal song tempo. Also qualify the Jam wording in `DESIGN.md:195`, `README.md:169` and `js/playback.js:6` as **turning Jam on**. Turning it off chooses nothing.
+
+## Missing tests
+
+1. **Cancelled borrowed drag.** Start at 108, borrow 40, drag to 120, cancel with Escape or touch cancellation, then save through read-aloud. Assert playback 40 and stored, uploaded and reloaded preference 108. Verify native browser events.
+
+2. **Browser-restored slider at boot.** Prepopulate the live range with 40 before boot while its declared default remains 108 and settings contain no tempo. Assert playback and ownership 108, with the field remaining absent until a settings save.
+
+3. **Delayed song matching the drag's starting value.** Exercise 96 → drag 120 → delayed song 96 → release with no native `change`. Assert immediate reload restores 120. Include the existing different-tempo variant and a cancellation control.
+
+4. **Dev navigation.** Drive the actual `devjump` handler instead of matching its source text at `tests/own-tempo.test.mjs:147`. Extend `tests/quest-leftovers.test.mjs:128,175` with distinct personal and draft tempos for successful and failed clears.
+
+5. **Quest undo, resume and offering.** At `tests/own-tempo.test.mjs:191–205`, the last selection is A, but the test injects B's audition receipt and offers A. It never checks the saved artifact or exercises undo. Edit B, undo an ordinary note after changing tempo, switch paths, resume, audition the selected path, offer it and inspect the stored artifact's tempo independently of the preference.
+
+6. **Actual My Melodies round-trip.** `tests/own-tempo.test.mjs:95–103` clones `currentSong()` and calls `loadSong()` directly. Drive Save, inspect `getSaves()`, then invoke the saved row’s Load handler. Confirm the song retains 40 and settings retain 108.
+
+7. **Entry during playback with a pending autosave.** Start Taps, edit, enter a package or blank Studio before the rescue timer fires, then advance the timers. Assert stopped playback, empty undo history, unchanged rescue slot, and the next opening phrase booked at the personal tempo. Include a lesson-step control.
+
+The ordinary ownership split, cloud replacement, groove normalization and scripted-band changes otherwise look sound. I found no lost assertion in the edited existing tests. The navigation reset's ordering against `stop()` and `journalClear()` is sound on the covered paths.
+
+Read-only review of the pinned commit. No files changed, tests run or PR code executed. The native-browser findings are based on browser implementation sources and static tracing, without a live reproduction.
+
+Changes requested: 2354d7ab4c22bb1a3368aa6b19ae76b9187d7165
+
+</details>
+
+### My answers (PR review round 1)
+All five findings and all seven missing tests: **agreed, none disputed.** The approach is unchanged; no other browser was
+run, so the Firefox event order rests on GPT's reading of Firefox's source.
+1. **High, a cancelled drag adopts the tune's tempo — agreed, fixed.** A drag remembers the number it began at and the
+   player's own tempo then. An `input` that lands on the starting number gives the player's own back. So a drag that is
+   cancelled, *or dragged back by hand to where it began*, chooses nothing; the browser sends no `change` for the second
+   either. A cloud tempo or a groove that lands mid-drag becomes what a cancel goes back to. A key other than Escape
+   ends the drag's memory, so the arrows can still choose that same number.
+2. **High, boot adopts a number the browser restored — agreed, fixed.** Older than this ticket, and the same fault. The
+   slider starts from the page's default before any stored tempo is applied, and `autocomplete="off"` asks the browser
+   not to restore it. A guest with no stored tempo still has none until a settings save.
+3. **Medium, a late song at the drag's starting number swallows the save — agreed, fixed.** The pointer's lift saves the
+   choice if the browser's `change` has not by then. Settings only: the song on the field is not the player's edit.
+4. **Low, Clear quest runs is an entry too — agreed, fixed**, for a clear that takes the player out of a quest.
+5. **Low, "returns the player's tempo" — agreed, fixed** in `DESIGN.md`, `EDITOR-DESIGN.md` and `js/doc-model.js`; "turning
+   Jam on" in the three places named.
+
+**Missing tests, all added:** 1–3, 6, 7 and the `?dev` jump of 4 in `tests/own-tempo.test.mjs`; 1's upload in
+`tests/cloud-sync.test.mjs`; 4's successful and failed clears in `tests/quest-leftovers.test.mjs`, which now checks the
+tempo on every way out of a quest; 5 replaces the test's wrong receipt with a real edit, undo, resume and offer.

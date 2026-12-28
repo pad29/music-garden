@@ -131,6 +131,7 @@ const ROUTES = [
 for (const [route, leave, landed, keepsRun] of ROUTES) {
   test(`leaving a quest by ${route} leaves no ring, friends panel or progress line`, () => {
     const t = inQuest();
+    t.g.tempoEl.value = 96; t.g.tempoEl.oninput(); t.g.tempoEl.value = 108;   // the player's own 96, the draft's 108 (TUN-166)
     const run = JSON.stringify(t.g.QUEST_RUNS[t.runId]), stored = storedRuns(t.g);
     assert.ok(storedRun(t.g, t.runId), "the run is in storage before leaving");
     // Every write the exit makes, the cleanup included (package entry legitimately saves progress: the key is what counts).
@@ -139,6 +140,8 @@ for (const [route, leave, landed, keepsRun] of ROUTES) {
     try { leave(t); } finally { t.g.Store.set = realSet; }
     assert.ok(landed(t.g), `${route}: the player landed where the route goes`);
     assertClean(t, route);
+    // A level or an empty Studio plays at the player's own tempo; a song carried in brings its own.
+    assert.strictEqual(+t.g.tempoEl.value, /song|melody/.test(route) ? 108 : 96, `${route}: the tempo`);
     if (keepsRun) {
       assert.strictEqual(JSON.stringify(t.g.QUEST_RUNS[t.runId]), run, `${route}: the QuestRun is untouched`);
       assert.ok(!writes.includes("questRuns"), `${route}: nothing on the way out wrote questRuns (wrote: ${writes.join(", ")})`);
@@ -174,6 +177,7 @@ test("a real finale still up when the player is taken elsewhere does not stay ov
 
 test("a 🧹 Clear quest runs that cannot write leaves the player in the same quest, and the quest still saves", () => {
   const t = inQuest();
+  t.g.tempoEl.value = 96; t.g.tempoEl.oninput(); t.g.tempoEl.value = 108;   // the player's own 96, the draft's 108
   const run = JSON.stringify(t.g.QUEST_RUNS[t.runId]), stored = storedRuns(t.g);
   const realSet = t.g.Store.set;
   t.g.Store.set = (k, v) => (k === "questRuns" ? false : realSet.call(t.g.Store, k, v));
@@ -181,6 +185,7 @@ test("a 🧹 Clear quest runs that cannot write leaves the player in the same qu
   assert.strictEqual(JSON.stringify(t.g.QUEST_RUNS[t.runId]), run, "the whole run is unchanged in memory");
   assert.strictEqual(storedRuns(t.g), stored, "…and in storage");
   assertQuestShown(t, t.runId, t.expect, "after a failed clear");
+  assert.strictEqual(+t.g.tempoEl.value, 108, "the draft's tempo stays with it"); assert.strictEqual(t.g.playerTempo(), 96);
   // …and the quest still persists: the player's next note is in the saved draft.
   const notes = t.g.melTrack().notes.length, tracksBefore = JSON.stringify(t.g.currentSong().tracks);
   const c = [...Array(t.g.COLS).keys()].find((k) => !t.g.grid[0][k]);

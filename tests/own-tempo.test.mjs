@@ -18,24 +18,39 @@ const control = () => ({ value: "", style: {}, dataset: {}, options: [], classLi
 
 /** The player's own acts, through the handlers the page wires. */
 function hands(g, els) {
-  return {
+  const acts = {
     drag: v => { g.tempoEl.value = v; g.tempoEl.oninput(); },
     release: () => g.tempoEl.onchange(),
+    // A mouse or finger on the slider, as the browser sends it: the press, each number, and the lift (or not).
+    press: (pointerType = "mouse") => (g.tempoEl.__listeners.pointerdown || []).forEach(fn => fn({ pointerType, button: 0, pointerId: 1, isPrimary: true })),
+    lift: () => els.win.pointerup.forEach(fn => fn({ pointerId: 1 })),
+    key: (key, v) => { (g.tempoEl.__listeners.keydown || []).forEach(fn => fn({ key })); if (v !== undefined) acts.tempo(v); },
     tempo(v) { this.drag(v); this.release(); },
     readAloud: () => els.speak.onclick(),
     groove: name => { els.groove.value = String(g.GROOVES.findIndex(x => x.name.includes(name))); els.groove.onchange(); },
     jam: () => els.jam.onclick(),
     seed: (c = 2) => g.modelSetCell(g.ROWS - 1, c, !g.grid[g.ROWS - 1][c]),
   };
+  return acts;
 }
 const controls = () => ({ speak: control(), groove: control(), jam: control(), nextBtn: control(), congratsStudio: control(), finStudio: control() });
-/** A booted game. `store`: the saved profile it boots with. `hash`/`fetch`: a shared link. */
-function game(t, { store = null, hash = "", fetch = null, own = OWN } = {}) {
-  const els = controls(); let w;
+/**
+ * A booted game. `store`: the saved profile it boots with. `hash`/`fetch`: a shared link. `dev`: with ?dev.
+ * `restored`: the number a browser put back in the slider before the scripts ran. `extra`: more elements.
+ */
+function game(t, { store = null, hash = "", fetch = null, own = OWN, dev = false, restored = null, extra = {}, setup = null } = {}) {
+  const els = { ...controls(), ...extra }, heard = {}; let w;
+  Object.defineProperty(els, "win", { value: heard });   // the window's own listeners: a lift can land anywhere
   const g = loadGame({ fresh: true, elements: els, setup: win => { w = win;
+    win.addEventListener = (type, fn) => { (heard[type] ||= []).push(fn); };
+    win.removeEventListener = (type, fn) => { heard[type] = (heard[type] || []).filter(h => h !== fn); };
+    if (restored !== null) win.document.getElementById("tempo").value = restored;
+    if (dev) { win.location = { ...win.location, search: "?dev", pathname: "/index.html" }; win.history = { state: null, replaceState() {} }; }
+    if (setup) setup(win);
     if (store) win.localStorage.setItem("mg_progress", JSON.stringify(store));
     if (hash) { win.location = { ...win.location, hash, pathname: "/index.html" }; win.history = { state: null, replaceState() {} }; }
     if (fetch) win.fetch = fetch; } });
+  g.openLoadGate();   // as DOMContentLoaded does on the page
   t.after(() => { if (g.playing) g.stop(); g.clearFamousTimers(); clearTimeout(g.autosaveT); });
   const p = hands(g, els), profile = () => JSON.parse(w.localStorage.getItem("mg_progress") || "{}");
   if (own !== null) p.tempo(own);
@@ -92,6 +107,73 @@ test("an automatic groove fallback moves neither number", t => {
   assert.deepEqual([+x.g.tempoEl.value, x.g.playerTempo()], before);
 });
 
+const later = () => new Promise(r => setTimeout(r, 5));
+test("a cancelled drag of a borrowed slider, or one that ends where it began, chooses nothing", async t => {
+  // GPT's PR review 1, finding 1: Firefox puts the old number back on Escape or a cancelled touch, and sends "input" for it.
+  for (const [how, end] of [["Escape", p => { p.key("Escape"); p.drag(TAPS); p.lift(); }], ["a cancelled touch", p => p.drag(TAPS)],
+    ["dragged back by hand", p => { p.drag(TAPS); p.lift(); }]]) {
+    const x = game(t); jukebox(x.g, "taps"); x.p.press(how === "a cancelled touch" ? "touch" : "mouse"); x.p.drag(90); x.p.drag(120);
+    assert.equal(x.g.playerTempo(), 120, "fixture: mid-drag it is the player's"); end(x.p); await later();
+    plays(x, TAPS, how); assert.equal(x.saved(), OWN, how + ": nothing new saved"); keeps(t, x, OWN, how);
+  }
+  // After it, the same number reached on purpose is a choice again: by the keys, or by a new drag from elsewhere.
+  let x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.drag(120); x.p.drag(TAPS); x.p.lift(); await later();
+  x.p.key("ArrowRight", 41); x.p.key("ArrowLeft", TAPS); keeps(t, x, TAPS, "the keys, back to 40");
+  x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.tempo(60); x.p.lift(); x.p.press(); x.p.tempo(TAPS); x.p.lift(); keeps(t, x, TAPS, "a drag to 40 from 60");
+  // A cloud garden or a groove that lands mid-drag is what a cancel goes back to, never the number from before it.
+  x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.drag(120); x.p.groove("Ballad"); x.p.drag(TAPS); keeps(t, x, 78, "a groove mid-drag, then a cancel");
+});
+
+test("a drag released where a late song put the slider back is still saved, once, though the browser sends no change", async t => {
+  // GPT's PR review 1, finding 3: 96, dragged to 120, a #song= at 96 lands, released: the slider ends where it began.
+  const packed = [3, "pentatonic", 16, 96, 0, "musicbox", [[60, 0]], []]; let land; const gate = new Promise(r => { land = r; });
+  const x = game(t, { store: { settings: { tempo: 96 } }, own: null, hash: "#song=f", fetch: async () => { await gate; return { ok: true, status: 200, json: async () => ({ id: "f", song: ref.unpackSong(packed) }) }; } });
+  let saves = 0; const save = x.g.saveUserSettings; x.g.saveUserSettings = () => { saves++; save(); };
+  x.p.press(); x.p.drag(120); land(); await new Promise(r => setTimeout(r, 20)); plays(x, 96, "landed");
+  assert.equal(x.saved(), 96, "fixture: not saved while the drag is held"); x.p.lift(); await later();
+  assert.equal(saves, 1); assert.equal(x.saved(), 120, "saved by the lift"); keeps(t, x, 120, "the lift");
+  // An ordinary drag is saved by its own change, and not a second time.
+  saves = 0; x.p.press(); x.p.drag(100); x.p.lift(); x.p.release(); await later(); assert.equal(saves, 1, "an ordinary drag saves once"); assert.equal(x.saved(), 100);
+  // A cancel (no lift) saves nothing.
+  saves = 0; x.p.press(); x.p.drag(130); x.p.drag(100); await later(); assert.equal(saves, 0, "a cancel saves nothing"); assert.equal(x.g.playerTempo(), 100);
+});
+
+test("boot ignores a number the browser put back in the slider: the player's own is the page's default, and is not saved for them", t => {
+  // GPT's PR review 1, finding 2: a guest with no saved tempo plays Taps and reloads; the browser restores 40.
+  const x = game(t, { restored: TAPS, own: null }); plays(x, OWN, "no stored tempo");
+  assert.equal(x.g.playerTempo(), OWN); assert.equal(x.g.progress.settings.tempo, undefined, "still unset"); keeps(t, x, OWN, "after a save");
+  plays(game(t, { restored: TAPS, store: { settings: { tempo: 72 } }, own: null }), 72, "a stored tempo wins");
+  assert.match(readFileSync(new URL("../index.html", import.meta.url), "utf8"), /<input type="range" id="tempo"[^>]* autocomplete="off"/, "and the page asks the browser not to");
+});
+
+test("the real 💾 Save and My Melodies' ▶ Load: the song keeps 40, the player keeps 108", async t => {
+  const node = () => { const e = control(); e.kids = []; e.appendChild = k => { e.kids.push(k); return k; }; e.addEventListener = () => {}; e.remove = () => {}; return e; };
+  const mlist = node(), extra = { save: control(), melodies: control(), mlist, moverlay: control() };
+  const x = game(t, { extra, setup: w => { w.prompt = () => "Slow one"; } });
+  jukebox(x.g, "taps"); x.p.seed(3); extra.save.onclick();
+  assert.equal(x.g.getSaves()[0].time.tempo, TAPS, "the save holds the song's tempo");
+  x.g.openPkg("intro", 0); plays(x, OWN, "a level between");
+  const create = x.w.document.createElement; Object.defineProperty(x.w.document, "createElement", { configurable: true, value: node });
+  await extra.melodies.onclick(); Object.defineProperty(x.w.document, "createElement", { configurable: true, value: create });
+  const row = mlist.kids.find(k => k.kids.some(c => c.textContent === "Slow one")); assert.ok(row, "fixture: the saved row");
+  row.kids.find(c => c.textContent === "▶ Load").onclick();
+  plays(x, TAPS, "loaded"); assert.equal(x.g.getSaves()[0].time.tempo, TAPS); keeps(t, x, OWN, "loaded");
+});
+
+test("entering a level or an empty Studio while Taps plays, an edit waiting to be rescued: it stops, nothing is left to undo, and the opening is at the player's tempo", async t => {
+  const running = g => { const clock = g.actx; g.actx = new Proxy(clock, { get: (o, k) => (k === "state" ? "running" : Reflect.get(o, k)) }); };
+  for (const [name, go, opens] of [["a level", g => g.openPkg("intro", 4), true], ["an empty Studio", g => g.openStudio(), false]]) {
+    const undoBtn = { disabled: false }, x = game(t, { extra: { undoBtn } }), at = [];
+    x.g.playSong(x.g.famousToSong("taps")); assert.equal(x.g.playing, true, "fixture: Taps plays"); x.p.seed(3); running(x.g);
+    assert.equal(undoBtn.disabled, false, "fixture: an edit to undo"); const slot = JSON.stringify(x.g.Store.get("autosave"));
+    x.g.bookOpening = () => at.push(x.g.stepDur()); go(x.g);
+    assert.equal(x.g.playing, false, name + ": stopped"); assert.equal(undoBtn.disabled, true, name + ": nothing to undo"); plays(x, OWN, name);
+    await new Promise(r => setTimeout(r, 1700));   // past the opening's 350 ms and the rescue timer's 1.5 s
+    assert.deepEqual(at, opens ? [30000 / OWN] : [], name + ": the opening melody"); assert.equal(JSON.stringify(x.g.Store.get("autosave")), slot, name + ": the rescue slot");
+    plays(x, OWN, name + ", later"); keeps(t, x, OWN, name);
+  }
+});
+
 test("D40, Q1 B: no loaded song sets the player's tempo: a save, a round-trip through My Melodies, the rescued sprout", async t => {
   let x = game(t); x.g.loadSong(songAt(x.g, 150)); plays(x, 150, "a saved song"); keeps(t, x, OWN, "a saved song");
   x = game(t); jukebox(x.g, "taps"); x.p.seed(3);
@@ -144,7 +226,9 @@ test("D40, Q2 B: opening a level, Next onto a new one, the ?dev jump and an empt
     assert.equal(x.g.currentSong().time.tempo, OWN, name + ": what is made there carries it");
     x.g.undoEdit(); plays(x, OWN, name + ": nothing to undo back to Taps");
   }
-  assert.match(readFileSync(new URL("../js/boot.js", import.meta.url), "utf8"), /"devjump"\)\.onchange=e=>\{ levelIdx=\+e\.target\.value; playAtOwnTempo\(\); renderLevel\(\); \}/);
+  const extra = { devbar: control(), devjump: control() }, x = game(t, { dev: true, extra });
+  x.g.openPkg("intro", 0); reveal(x.g); plays(x, TAPS, "the ?dev jump, before");
+  extra.devjump.onchange({ target: { value: "2" } }); assert.equal(x.g.levelIdx, 2, "fixture: it jumped"); plays(x, OWN, "the ?dev jump"); keeps(t, x, OWN, "the ?dev jump");
 });
 
 test("a refused entry (a sign-in is out) leaves the tune's tempo with the tune", t => {
@@ -201,8 +285,21 @@ test("a quest's draft and its two paths play at their own tempos; none becomes t
   pick("A"); f.g.questPaintField(f.id); plays(x, 108, "repainted"); assert.equal(f.g.playerTempo(), 96);
   assert.equal(v("B"), 96); assert.equal(v("A"), 108, "switching wrote neither");
   f.g.saveUserSettings(); assert.equal(f.g.progress.settings.tempo, 96, "saved");
-  f.receipt("B", "audition"); assert.equal(f.g.performQuestAction("offer").ok, true);
-  assert.equal(f.g.playerTempo(), 96, "offered");
+});
+
+test("a quest path edited, undone, left, resumed and offered: the artifact has the path's tempo, the player keeps theirs", t => {
+  const f = compare(t, "firefly-crossing"), x = { g: f.g }, v = id => f.run().versions[id].song.time.tempo;
+  const set = n => { f.g.tempoEl.value = n; f.g.tempoEl.oninput(); f.g.tempoEl.onchange(); };
+  set(96); assert.equal(v("B"), 96); const col = [...Array(f.g.COLS).keys()].find(c => !f.g.grid[0][c]);
+  f.g.modelSetCell(0, col, true); set(130); assert.equal(v("B"), 130);
+  f.g.undoEdit(); plays(x, 96, "the note undone"); assert.equal(v("B"), 96, "the draft follows the field"); assert.equal(f.g.playerTempo(), 130, "the player's own does not");
+  const pick = versionId => assert.equal(f.g.performQuestAction("pick", { versionId }).ok, true);
+  pick("A"); plays(x, 108, "path A"); pick("B"); plays(x, 96, "path B");
+  f.g.leaveQuest(); f.g.openPkg("intro", 0); plays(x, 130, "a level between"); f.g.enterQuestRun(f.id); plays(x, 96, "resumed");
+  pick("B"); f.receipt("B", "audition"); const r = f.g.performQuestAction("offer"); assert.equal(r.ok, true, r.code);
+  assert.equal(f.run().artifact.versionId, "B"); assert.equal(v("B"), 96, "the offered song's tempo");
+  assert.equal(f.g.getSaves().find(s => s.meta?.artifactId || s.meta?.questId || s.time.tempo === 96)?.time.tempo, 96, "and the saved melody's");
+  f.g.saveUserSettings(); assert.equal(f.g.progress.settings.tempo, 130, "the player's own");
 });
 
 test("starting and resuming a quest leave the player's tempo alone; a level afterwards plays at it", t => {
@@ -224,9 +321,9 @@ test("only the listed places write the player's tempo, and only the listed entri
   const dir = new URL("../js/", import.meta.url);
   const count = re => Object.fromEntries(readdirSync(dir).filter(f => f.endsWith(".js"))
     .map(f => [f, (readFileSync(new URL(f, dir), "utf8").replace(/\/\/.*/g, "").match(re) || []).length]).filter(([, n]) => n));
-  assert.deepEqual(count(/\bownTempo\s*=(?!=)/g), { "boot.js": 1, "cloud.js": 1, "playback.js": 3 },
-    "boot, a cloud garden, and in playback.js: its declaration, applyGrooveTempo and the slider's input");
-  assert.deepEqual(count(/(?<!function )\bplayAtOwnTempo\(\)/g), { "boot.js": 1, "home.js": 2, "level-engine.js": 1 },
-    "the ?dev jump, openPkg and openStudio, and Next onto a new level");
+  assert.deepEqual(count(/\bownTempo\s*=(?!=)/g), { "playback.js": 3 }, "its declaration, keepOwnTempo and the slider's input");
+  assert.deepEqual(count(/(?<!function )\bkeepOwnTempo\(\)/g), { "boot.js": 1, "cloud.js": 1, "playback.js": 1 }, "boot, a cloud garden, and a groove or Jam");
+  assert.deepEqual(count(/(?<!function )\bplayAtOwnTempo\(\)/g), { "boot.js": 2, "home.js": 2, "level-engine.js": 1 },
+    "the ?dev jump and Clear quest runs, openPkg and openStudio, and Next onto a new level");
   assert.deepEqual(count(/(?<!function )\bapplyGrooveTempo\(\)/g), { "playback.js": 2 }, "only the groove control and Jam choose a groove's tempo");
 });

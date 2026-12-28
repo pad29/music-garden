@@ -783,6 +783,17 @@ test("TUN-166: the loaded garden's 96 becomes the player's; Taps from the Jukebo
   assert.equal(g.Store.get("progress").settings.tempo, 96, "stored");
 });
 
+test("TUN-166: a drag of Taps' slider, cancelled after the garden's 96 landed, keeps and uploads 96, not the 108 from before", async () => {
+  const els = { speak: speakEl() }, { g, net, runSaves } = cloudGame({ elements: els }); plainStart(g);
+  g.tempoEl.value = 108; g.tempoEl.oninput(); g.playSong(g.famousToSong("taps"));
+  g.tempoEl.__listeners.pointerdown.forEach(f => f({ pointerType: "mouse", button: 0, pointerId: 1, isPrimary: true }));
+  g.tempoEl.value = 120; g.tempoEl.oninput();
+  net.answer = answers(() => reply(200, settingsWith({ tempo: 96 }))); await g.onSignedIn(false); await runSaves();
+  g.tempoEl.value = 40; g.tempoEl.oninput();   // Firefox puts back the number the drag began at
+  assert.equal(g.playerTempo(), 96); els.speak.onclick(); await runSaves();
+  assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 96, "uploaded"); assert.equal(g.Store.get("progress").settings.tempo, 96, "stored");
+});
+
 test("TUN-166: a cloud garden with no tempo, a null one, a refused one, and one whose sign-in is over by the time it lands each leave the slider and the player's tempo as they were", async () => {
   const none = settingsWith({}); delete none.settings.tempo;
   for (const [name, body, loads] of [["absent", none, true], ["null", settingsWith({ tempo: null }), true],

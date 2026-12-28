@@ -722,7 +722,7 @@
     <!-- The Tempo number (TUN-148, js/playback.js) lives in the slider's own box, so layout carries it with the thumb
          wherever the row reflows. The label names the slider by for= and holds only its word: inside it, the tip
          would join the slider's accessible name. aria-hidden, as the slider announces its own value. -->
-    <div class="ctl" id="tempoCtl"><label for="tempo" id="tempoLabel">Tempo</label><span id="tempoBox"><input type="range" id="tempo" min="40" max="180" value="108" /><span id="tempoTip" class="notetip" hidden aria-hidden="true"></span></span></div>
+    <div class="ctl" id="tempoCtl"><label for="tempo" id="tempoLabel">Tempo</label><span id="tempoBox"><input type="range" id="tempo" min="40" max="180" value="108" autocomplete="off" /><span id="tempoTip" class="notetip" hidden aria-hidden="true"></span></span></div>
     <!-- Groove moved here from the transport row (2026-08-15): it is a set-once CHOICE like Voice and Tempo,
          not a verb, and at 157px it was over half the pinned band's width on a phone — wrapping the row and
          costing 49px of height that the field needs. Every reference to it is by id, so nothing else moved. -->
