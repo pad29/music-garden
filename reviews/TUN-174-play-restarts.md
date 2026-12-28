@@ -17,7 +17,10 @@ row has to be re-spaced, and the transport needs a way to cut notes that are alr
 
 This replaces the ticket's "the notes should always repeat" for a click made while the field plays.
 
-**D39** (GPT's findings 2 and 3, both High, which I scoped out): **open**, with the owner.
+**D43 and D39** (2026-12-28, in chat during the owner's second review, relayed by the coordinator), verbatim: **"D43: A, D39: yes"**
+
+- **D39** (GPT's design findings 2 and 3, both High, which I scoped out): **yes.** Finding 3 stays out of this ticket, as TUN-175 in Backlog. The owner has not asked for a ticket about finding 2 (■ Stop while a card or Home covers it), so none is filed.
+- **D43** (after round 4 of the pull request review): **A.** Push the two test fixes, and run one more GPT round on that difference only. No sixth round: if it is not clean, what is still open in the tests becomes a Backlog ticket, unless it is a High or a Blocker or touches game code, which goes back to the owner.
 
 ## The plan under D35 (Claude)
 
@@ -43,8 +46,8 @@ queue is shared.
 | # | Severity | Under C |
 |---|---|---|
 | 1 | High | **No longer applies as written:** no click restarts. What is left is today's behaviour: ■ Stop pressed in the instant after a quest pass ends, before the scheduler's next wake, cancels that pass uncredited. Noted on TUN-175. |
-| 2 | High | **No longer applies as written:** there is no separate ■ Stop. The fact stands for today's one button, which a card or Home covers while the field plays. With the owner (D39). |
-| 3 | High | **No longer applies as written:** no restart path. The fact stands for any ▶ Play after a failed save: TUN-175. With the owner (D39). |
+| 2 | High | **No longer applies as written:** there is no separate ■ Stop. The fact stands for today's one button, which a card or Home covers while the field plays. The owner: no ticket asked for (D39). |
+| 3 | High | **No longer applies as written:** no restart path. The fact stands for any ▶ Play after a failed save: TUN-175, where the owner leaves it (D39). |
 | 4 | Medium | **No longer applies as written.** The interrupted count-in is today's behaviour: TUN-176. |
 | 5 | Medium | **No longer applies:** nothing is cut, so ■ Stop lets sounding notes ring out as today. ▶ Play pressed at once after it starts over that ring, as today. |
 | 6 | Medium | **No longer applies:** no reveal behaves differently. |
@@ -171,6 +174,50 @@ All eight unmodified tests passed. I found no production-code regression, did no
 | Direct gain writes escape the ring-out assertion | Medium | **Agreed, fixed more widely.** Rounds 2 and 3 each found one more way to silence a note that the fake did not see. So the fake now records everything done to a gain, and the test holds that ■ does nothing at all to the sounding column's five gains, nor to the five shared buses and the master they play into. GPT's break fails it, and so do a fade, one gain disconnected, and a muted bus. This is the missing test it lists, too. |
 
 No game code changed after round 3. The skill stops after three rounds; the coordinator's kickoff for this ticket allows four.
+
+### Round 4, on 17f83ab: changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+**1. Required changes**
+
+**Medium — `tests/play-stop-button.test.mjs:24–27,117` — The fake gain treats gradual fades as immediate silence.** I replaced the pending-column mute with `setTargetAtTime(0, ct, 0.1)` in memory. All eight tests passed. Under [Web Audio’s specified behavior](https://www.w3.org/TR/webaudio-1.0/#dom-audioparam-settargetattime), the pending attack would retain at least 30% gain within the 120 ms lookahead.
+
+Keep logging every method, but only credit modeled automation as proof of silence. Unsupported automation should fail the assertion.
+
+**Low — `tests/play-stop-button.test.mjs:115–118` — The new snapshot loses the previous connection check.** I removed `gv.connect(V)` from `bookColumn()` in memory. All eight tests passed, although the melody path was disconnected from the outset. The previous revision caught this mutation.
+
+Assert that all five sounding gains are connected before taking the snapshot. Retain the unchanged-log assertion across Stop.
+
+**2. Missing tests**
+
+- Verify that a gradual fade leaving a pending attack audible fails the pending-column assertion.
+- Verify that the sounding column starts with all five gains connected before testing whether Stop leaves them untouched.
+
+**3. Verdict**
+
+CHANGES REQUESTED at 17f83ab91b91cd19c6da8ff0a8b3e07ae4168a01
+
+**Notes**
+
+The round-three finding is closed. Direct gain writes, a sounding-gain fade, disconnecting one sounding gain, and muting a shared bus or master each failed specifically at line 118. The review record accurately reports those results.
+
+I verified both proposed fixes in memory. All eight original tests passed, and both newly identified mutations failed at their intended assertions.
+
+No production-code regression found. I did not run the full suite. The workspace remains unchanged.
+
+</details>
+
+| Finding | Severity | My answer |
+|---|---|---|
+| The fake gain treats gradual fades as immediate silence | Medium | **Agreed, fixed** after the owner's D43. Only a plain set counts towards a gain's value; after anything else the value is unknown, which is no proof of silence. GPT's break fails the pending-column test. |
+| The new snapshot loses the previous connection check | Low | **Agreed, fixed.** The sounding column's five gains must each have been connected, and nothing more, before ■ is pressed. GPT's break fails there. |
+
+These are the two missing tests it lists, too. No game code changed after round 4, except that `main` was merged in (e24ddf7, TUN-172).
+
+### Round 5
+
+On the difference in the tests only, by the owner's D43. Its verdict is in the pull request, since a commit after it would be a new head.
 
 ## Plan (Claude), for option A — not built
 
