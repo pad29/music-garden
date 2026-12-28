@@ -24,7 +24,7 @@ function hands(g, els) {
     // A mouse or finger on the slider, as the browser sends it: the press, each number, and the lift (or not).
     press: (pointerType = "mouse") => (g.tempoEl.__listeners.pointerdown || []).forEach(fn => fn({ pointerType, button: 0, pointerId: 1, isPrimary: true })),
     lift: () => els.win.pointerup.forEach(fn => fn({ pointerId: 1 })),
-    key: (key, v) => { (g.tempoEl.__listeners.keydown || []).forEach(fn => fn({ key })); if (v !== undefined) acts.tempo(v); },
+    key: key => (g.tempoEl.__listeners.keydown || []).forEach(fn => fn({ key })),
     tempo(v) { this.drag(v); this.release(); },
     readAloud: () => els.speak.onclick(),
     groove: name => { els.groove.value = String(g.GROOVES.findIndex(x => x.name.includes(name))); els.groove.onchange(); },
@@ -118,7 +118,10 @@ test("a cancelled drag of a borrowed slider, or one that ends where it began, ch
   }
   // After it, the same number reached on purpose is a choice again: by the keys, or by a new drag from elsewhere.
   let x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.drag(120); x.p.drag(TAPS); x.p.lift(); await later();
-  x.p.key("ArrowRight", 41); x.p.key("ArrowLeft", TAPS); keeps(t, x, TAPS, "the keys, back to 40");
+  x.p.key("ArrowRight"); x.p.drag(41); x.p.key("ArrowLeft"); x.p.drag(TAPS);   // no change between: the key alone ends the drag
+  assert.equal(x.g.playerTempo(), TAPS, "the keys, back to 40"); x.p.release(); keeps(t, x, TAPS, "the keys, back to 40");
+  x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.drag(60); x.p.lift(); x.p.release(); x.p.tempo(TAPS);   // set with no press or key, as assistive technology does
+  keeps(t, x, TAPS, "set to 40 after a finished drag");
   x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.tempo(60); x.p.lift(); x.p.press(); x.p.tempo(TAPS); x.p.lift(); keeps(t, x, TAPS, "a drag to 40 from 60");
   // A cloud garden or a groove that lands mid-drag is what a cancel goes back to, never the number from before it.
   x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.drag(120); x.p.groove("Ballad"); x.p.drag(TAPS); keeps(t, x, 78, "a groove mid-drag, then a cancel");
