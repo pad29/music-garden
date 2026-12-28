@@ -21,6 +21,9 @@ const clone = x => JSON.parse(JSON.stringify(x));
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const QA = "question-and-answer", CALM_BOLD = 5;   // Question & Answer 6/9, "Calm Reply, Bold Reply": two steps, the same call in each
 const ECHO_PKG = "intro", ECHO_LVL = 4;            // Garden Basics 5/13, "Answer the Garden": three steps, an echo each
+// A friend's song, as a #s= link packs it and as the API returns a #song= link's.
+const LINK_PACKED = [3, "pentatonic", 16, 108, 0, "musicbox", [[60, 0]], []], LINK_SONG = loadGame().unpackSong(LINK_PACKED);
+const LINKS = [["#s=", "#s=" + loadGame().b64url(JSON.stringify(LINK_PACKED))], ["#song=", "#song=fixture"]];
 const RESUME_MODES = [["resume() before a gesture is dropped", false], ["resume() before a gesture waits for one", true]];
 
 /** Anything at all: every property, call and construction is another one. Stands in for audio nodes. */
@@ -95,10 +98,11 @@ const button = () => { const ls = {};
 
 /**
  * A page load. `progress` is the save on this device (none: a fresh visitor). `session` stands in a signed-in
- * session at load, whose cloud pull waits for `cloud.resolve(progress)`. Returns the game, the page's audio, the
+ * session at load, whose cloud pull waits for `cloud.resolve(progress)`. `hash`: the URL's, for a shared-song link
+ * (a cloud song's id answers with LINK_SONG). Returns the game, the page's audio, the
  * opening timers, the Listen / Next / Home / Loop buttons and `notes` — every note booked, as `{ freq, t, state }`.
  */
-function pageLoad({ progress = null, session = false, pendingResume = false, noUserActivation = false, holdLookup = false } = {}) {
+function pageLoad({ progress = null, session = false, pendingResume = false, noUserActivation = false, holdLookup = false, hash = "" } = {}) {
   const lookups = [];   // holdLookup: the session lookups wait here until releaseLookup() (TUN-132: boot's first one)
   const windowLs = [];  // every listener the game registers on the window (the harness drops them); win() delivers to all
   const listen = button(), next = button(), home = button(), loop = button(), play = button(), jam = button(), homeclose = button();
@@ -111,6 +115,7 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
     page = browserAudio(w, { pendingResume, noUserActivation }); timers = openingTimers(w, page);
     w.addEventListener = (type, fn) => { windowLs.push({ type, fn }); };
     w.removeEventListener = (type, fn) => { const i = windowLs.findIndex(l => l.type === type && l.fn === fn); if (i >= 0) windowLs.splice(i, 1); };
+    w.location = { ...w.location, hash };
     if (progress) w.localStorage.setItem("mg_progress", JSON.stringify(progress));
     w.localStorage.setItem("mg_settings", JSON.stringify({ speak: false }));
     // Who the shared session names, with a cached ID token that agrees (TUN-128's account checks read it): `ann` on a
@@ -122,7 +127,8 @@ function pageLoad({ progress = null, session = false, pendingResume = false, noU
         if (holdLookup) lookups.push(answer); else answer(); } });
     w.AmazonCognitoIdentity = { CognitoIdToken: FakeIdToken, CognitoUserPool: class { getCurrentUser() { return cog.user ? userNamed(cog.user) : null; } } };
     if (session) {
-      w.fetch = async () => { const p = await cloud.promise; return { ok: true, status: 200, json: async () => clone(p) }; };
+      w.fetch = async url => { if (/\/songs\//.test(url)) return { ok: true, status: 200, json: async () => ({ id: "fixture", song: clone(LINK_SONG) }) };
+        const p = await cloud.promise; return { ok: true, status: 200, json: async () => clone(p) }; };
     }
   } });
   const notes = [];
@@ -1849,3 +1855,74 @@ test("TUN-155: a booking that throws gives the buses back", async () => {
   assert.throws(() => g.bookOpening([[0, 0]]), /no phrase/);
   assert.ok(g.voiceBus === V && g.reverb === R);
 });
+
+// ---- TUN-172: the Studio is the player's navigation too, unless a shared-song link opened it ------------------------
+
+for (const [mode, pendingResume] of RESUME_MODES) {
+  const check = (name, run) => test(`TUN-172 ${name} [${mode}]`, run);
+  /** A signed-in reload on 6/9, the cloud's answer pending, the page tapped once: silent so far. Times count from here. */
+  const reloaded = async (hash = "") => {
+    const t = pageLoad({ progress: progressOn(QA, CALM_BOLD), session: true, pendingResume, hash });
+    await settle(); t.timers.fire(); t.tap(); await settle(); t.timers.fire(); await settle();
+    assert.deepEqual(t.notes, [], "the page's own draws: silent");
+    assert.equal(t.g.isStudioScope(), !!hash, "a link opened the Studio, and nothing else did");
+    let now = 0; const t0 = t.page.contexts[0].currentTime;
+    t.at = async ms => { t.timers.advance(ms - now); now = ms; await settle(); };
+    t.lands = async (pkg = ECHO_PKG, lvl = ECHO_LVL) => { t.cloud.resolve(progressOn(pkg, lvl, { updatedAt: 2 })); await settle();
+      assert.deepEqual([t.g.isPackageScope(), t.g.levelIdx], [true, lvl], "the account's level"); };
+    /** The phrase heard once and nothing else: booked at `ms`, its notes in order and in time. */
+    t.once = (phrase, ms) => { onceRunning(t.g, t.notes, phrase);
+      assert.deepEqual(heard(t.notes).map(n => [Math.round((n.t - t0) * 1000), n.freq]),
+        Array.from(phrase, ([r, c]) => [Math.round(ms + 120 + c * t.g.stepDur()), t.g.midiToFreq(t.g.MIDI[r])])); };
+    return t; };
+
+  check("a reload, Home → Studio, then the account's level lands: its melody once, 350 ms after it appears", async () => {
+    // ▶ Open Studio, and a song the player opened there (My Melodies, the Jukebox).
+    for (const [what, open] of [["▶ Open Studio", g => g.openStudio()], ["a saved melody", g => g.loadSong(clone(LINK_SONG))]]) {
+      const t = await reloaded(); t.home.onclick(); open(t.g);
+      assert.equal(t.g.isStudioScope(), true, what);
+      await t.at(450); assert.deepEqual(t.notes, [], `${what}: the Studio has no opening`);
+      await t.lands(); await t.at(799); assert.deepEqual(t.notes, [], `${what}: not before its 350 ms`);
+      await t.at(800); const echo = t.g.curStage().echo; t.once(echo, 800);
+      await t.at(9000); t.once(echo, 800);
+    }
+  });
+
+  check("…and when it lands on the level the reload had silenced: a new entry, once", async () => {
+    const t = await reloaded(); t.home.onclick(); t.g.openStudio();
+    await t.at(450); await t.lands(QA, CALM_BOLD); await t.at(9000); t.once(t.g.curCall(), 800);
+  });
+
+  check("…and when the player is back on 🏠 Home as it lands: held, once after Close", async () => {
+    const t = await reloaded(); t.home.onclick(); t.g.openStudio(); t.home.onclick();
+    await t.at(450); await t.lands(); await t.at(2000); assert.deepEqual(t.notes, [], "behind Home");
+    t.homeclose.onclick(); await t.at(9000); t.once(t.g.curStage().echo, 2350);
+  });
+
+  check("a Studio refused while a sign-in is out is no navigation: the level's pending melody still plays, once", async () => {
+    const t = pageLoad({ progress: progressOn("intro", 0), pendingResume }); await t.played();
+    t.g.openPkg(QA, CALM_BOLD); const answer = deferred(), signIn = playerSignIn(t.g, null, { pull: answer.promise }); await settle();
+    t.timers.advance(100); t.g.openStudio(); assert.equal(t.g.isStudioScope(), false, "refused");
+    t.timers.fire(); await settle(); onceRunning(t.g, t.notes, t.g.curCall());
+    answer.resolve(progressOn(QA, CALM_BOLD, { updatedAt: 2 })); await signIn; t.timers.fire(); await settle();
+    onceRunning(t.g, t.notes, t.g.curCall());
+  });
+
+  // A page opened by a link does not resume the account today (boot.js's first-load gate returns before onSignedIn), so
+  // no late load follows a link in the game. These two start that resume themselves, to hold the rule if one ever does.
+  check("a shared-song link is not the player's navigation: an account's level landing after it is silent; Listen plays it", async () => {
+    for (const [what, hash] of LINKS) {
+      const t = await reloaded(hash); t.g.onSignedIn(false); await settle();
+      await t.at(450); await t.lands(); await t.at(9000);
+      assert.deepEqual(t.notes, [], `${what}: silent, as any reload (D7)`);
+      t.listen.onclick(); await settle(); t.once(t.g.curStage().echo, 9000);
+    }
+  });
+
+  check("…until the player opens the Studio from Home themselves: then it plays once", async () => {
+    for (const [, hash] of LINKS) {
+      const t = await reloaded(hash); t.g.onSignedIn(false); await settle(); t.home.onclick(); t.g.openStudio();
+      await t.at(450); await t.lands(); await t.at(9000); t.once(t.g.curStage().echo, 800);
+    }
+  });
+}

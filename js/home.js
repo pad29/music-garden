@@ -77,11 +77,13 @@ function openStudio(){ if(enterStudio(true)) playAtOwnTempo(); }
 // discovery card (TUN-109): the visitor came to hear a song, not to meet an instrument the song may not use.
 // Returns whether the Studio opened: a pending sign-in refuses the entry (see enterStudio).
 function openSharedStudio(){ return enterStudio(false); }
-function enterStudio(discover){ if(authBusy) return false;   // as openPkg
+// byPlayer: false for a link — the page's own entry, which leaves the page's silence as it is (TUN-172).
+function enterStudio(byPlayer){ if(authBusy) return false;   // as openPkg
+  if(byPlayer) playerEnters();   // the player's own navigation, as openPkg
   setPlayScope({kind:"studio"});
   narrateReady=true;   // deliberate entry into the studio
   leaveHome();
-  applyRegionInstrument("studio", discover);   // the Studio gifts the guitar on first visit — not on a link
+  applyRegionInstrument("studio", byPlayer);   // the Studio gifts the guitar on first visit — not on a link
   finaleQuiet=true; renderLevel(); finaleQuiet=false;
   setStatus("🎵 <b>Studio</b> — build anything, then 💾 Save or 🔗 Share it."); return true; }
 // shared: from a link. A song whose Studio entry was refused mid-sign-in lands nowhere — never in the level the

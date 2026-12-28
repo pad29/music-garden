@@ -16,7 +16,7 @@ const pitchArea=document.getElementById("pitchArea"), drumArea=document.getEleme
 // (focus moved away, or a release with no click) gives what was kept aside the 350 ms pause (nothing else: a timer
 // still pending keeps its time, and a wait keeps its half-second).
 // The page's OWN draws never play it: the boot's, and a signed-in reload's cloud load, wherever it lands. Until the
-// player navigates — a package or the Studio from Home, Next, a quest — or signs in themselves (authBusy: the
+// player navigates — a package or the Studio from Home (not a link's Studio), Next, a quest — or signs in themselves (authBusy: the
 // sign-in form's load, which also gives a stage the reload silenced its entry back), every entry is silent, and
 // 🔊 Listen is how it is heard. The owner, 2026-11-25, after playtesting a build that played a reload's melody at the
 // first tap: "it feels strange that it plays together with me planting a seed"; then "let's just say always
