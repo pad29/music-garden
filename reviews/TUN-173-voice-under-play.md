@@ -52,13 +52,41 @@ laptop; 🔊 Listen has the same mix there today, so it is a fair preview of 1A.
 
 ## Choices I made that the owner might overrule
 
-- ▶ Play is one button everywhere, so in a quest it leaves the narrator going too. The quest's own buttons ("Play the whole song", hearing
-  a path, the finale) are what question 2 calls the quests' playback, and still stop it.
 - ▶ Play leaves whatever is being read, a famous tune's spoken credit included, as 🔊 Listen does. A credit not yet begun is still dropped
   by ▶ Play, as today.
 
 ## Owner's decisions
 
-1. *Should the voice stay at full loudness while the field plays?* A) Yes, as under 🔊 Listen (suggested) · B) No, make one quieter — **open**
-   (D36).
-2. *Which other ways of starting playback leave the voice going?* A) Only ▶ Play changes (suggested) · B) All of them — **open** (D36).
+1. *Should the voice stay at full loudness while the field plays?* A) Yes, as under 🔊 Listen (suggested) · B) No, make one quieter — **A**: the
+   owner, 2026-12-28 (D36, relayed by the coordinator).
+2. *Which other ways of starting playback leave the voice going?* A) Only ▶ Play changes (suggested) · B) All of them — **A**, ▶ Play
+   inside a quest included, while the quest's own playback buttons still stop the voice: the owner, 2026-12-28 (D36, relayed by the
+   coordinator).
+
+## Build and tests (Claude)
+
+Built as planned: `start()` calls `stopSpeech()` unless it is passed `keepVoice`, and ▶ Play's click passes it. 13 new tests in
+`tests/narration.test.mjs`, on the real buttons' handlers, with the real `start()`.
+
+- **On `main`'s behaviour** 8 of them fail: every one that presses ▶ Play and expects the voice to go on. The 🔊 Listen tests pass there, as
+  they should: nothing covered it before.
+- **Mutations:** 7, all caught: `main`'s call put back, the voice never stopped, ▶ Play's flag dropped, the flag given to a quest's "Play the
+  whole song", to hearing a path and to the finale, and 🔊 Listen made to stop the voice.
+
+## In a real browser
+
+Headless desktop Chrome, a throwaway profile, native mouse clicks through DevTools, on `http://`; the narration element's own events were
+recorded.
+
+| | `main`'s code | this branch |
+|---|---|---|
+| ▶ Play during the story: Garden Basics 2/13 and 5/13, Question & Answer 6/9 | paused at the click | goes on; the field plays |
+| the same on 6/9, left alone | — | the clip reaches its own end |
+| 🔊 Listen during the story: 5/13 and 6/9 | goes on | goes on |
+| ▶ Play while the browser's voice reads (clips blocked) | cancelled | not cancelled, still speaking |
+| Jam during the story | paused | paused |
+| after ▶ Play: another level, Read aloud off (its button's own handler, not a mouse click) | — | paused |
+
+**Not verified:** the mix by ear, a phone, Safari, Firefox, and `file://` (no asset loading changed).
+
+## PR review
