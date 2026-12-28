@@ -1020,4 +1020,11 @@ Findings 1 and 2 are one weakness: only the first save is taken one at a time, a
 - **C)** Merge this as it is and file the six findings as tickets. It already stops the loss the ticket is about, but adds
   finding 1.
 
-**Open.**
+**Answered** (owner, 2026-12-28, relayed by the coordinator): "D44: A, new L ticket, #265 waits." The ticket is TUN-180, which
+blocks this one. PR #265 stays a draft with round 3's six findings open, and takes TUN-180's queue in place of its own first
+save. No more source work here until TUN-180 is in `main`.
+
+**To resume then:** merge `origin/main`; replace `_first`, `firstSave`, `firstRun`, `firstAttempt`, `putProgress` and
+`sendProgress` in `js/cloud.js` with the queue, keeping the rule that a first save reads before it sends; go through the six
+findings with TUN-180's design, which says which of them are left for this PR; add their six tests; correct the two documents
+(finding 6). One review round of the four is left.
