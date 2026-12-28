@@ -48,8 +48,11 @@ a first click does: the same start column, count-in, completion session and open
   give today.
 - **Listening goals:** `ev.played` is set when playback starts from the first column, as today; a restart from a pinned cursor or later bars
   earns none. A quest's pass needs the whole span in one session, and a restart opens a new one: half of one run and half of the next is no pass.
-- **TUN-173** (the voice under ▶ Play, built in parallel) changes what `start()` does to the voice. There is one `start()` call for both
-  kinds of click, so whatever it passes holds for a restart too.
+- **TUN-173** (the voice under ▶ Play; PR #264, built in parallel) passes `keepVoice:true` from ▶ Play's click to `start()`, which otherwise stops the
+  voice. A restart must pass it too, or the second click cuts the story. It does so by construction: a first click and a restart share one
+  `start()` call, so the flag is written once. `stop({cut:true})` never reaches the voice, which does not play through the field's gains.
+  Whichever pull request merges second keeps `countIn` and `keepVoice` on that one call, and adds the test: ▶ Play clicked twice while a
+  story is being read leaves the voice going.
 
 **If the owner answers otherwise**
 
@@ -59,7 +62,7 @@ a first click does: the same start column, count-in, completion session and open
 - **1C** (keep the toggle): none of 1, 2 or 4. Only the look of the button while it is ■ Stop changes (a colour of its own). It does not do
   what the owner asked for ("the notes should always repeat").
 - **2 otherwise** (always from the first column): `start()` takes the column from its options, and the cursor pin and bars need a decision.
-- **3 = no:** `start({countIn:!wasPlaying})`.
+- **3 = no:** `countIn:!wasPlaying` in that `start()` call.
 
 **Files.** `index.html` (button, styles), `js/playback.js`, `js/grid.js` (end a ring that is sounding), tests, `DESIGN.md`, `README.md`,
 `EDITOR-DESIGN.md` where they say ▶ and ■ are one button.
