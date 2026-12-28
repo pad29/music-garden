@@ -233,5 +233,5 @@ In-scope this effort: **P1 + P2 + P3**. P4 deferred.
 
 - **Packed URL encoding** exact scheme + the precise size ceiling (measure real songs).
 - **Nearest-pitch snapping** UX when a song is opened in a narrower palette than authored (only matters once palettes that aren't strict supersets exist).
-- **Guest → account song migration:** when an anonymous user with localStorage songs signs up, do we bulk-upload them to cloud (mirrors the progress-sync first-login upload)? Lean yes, on explicit action.
+- **Guest → account song migration:** when an anonymous user with localStorage songs signs up, do we bulk-upload them to cloud (mirrors the progress upload a sign-up makes)? Lean yes, on explicit action.
 - **Studio palette selector:** auto-widest-unlocked vs. a per-creation chooser.

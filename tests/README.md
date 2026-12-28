@@ -162,6 +162,17 @@ account, an offline lookup whose account then changes, and a loss only the final
 `FakeIdToken` and `signedInSession` in `harness.mjs`); one test reads it through the vendored library itself, in
 storage of its own — the key, the decoding, an expired token, an offline refresh and a refused one that clears it.
 
+**An account with no cloud garden yet (TUN-122).** The `TUN-122:` tests in `garden-card.test.mjs` put two or more
+game contexts (`device()`) on one stand-in cloud (`cloudServer()`), whose saves can fail, or arrive with their answer
+lost, and drive the real card, Home's row, the landing and boot. A sign-in or a resume that finds `null` sends nothing,
+then or on a later save; the button asks, reads again, and sends once; a garden that got there first is never replaced;
+every first save reads first, a stalled sign-up's too, and knows its own copy when it comes back. The
+`TUN-122 first save` tests take the one-attempt-at-a-time rule apart, numbered as in the ticket's review record: a
+save that joins an attempt, a press that fails at each lookup or read, an answer that never comes (`giveUp()` spends
+the 20 seconds), a send still out when the run is replaced. `holdCall()` holds one call to the stand-in cloud, and
+`session.onSession` takes over one session lookup, to throw or to stay silent. `cloud-sync.test.mjs`
+reaches the "ready" state from an empty cloud through the button too (`chosen`), since a sign-in alone no longer does.
+
 **What a cloud load leaves behind (TUN-158).** `cloud-load-leftovers.test.mjs` boots a stored session on a fake
 clock with its `GET /progress` held, claims a reward or opens the map through the real buttons, then answers. It
 reads the field, the notes handed to `voice()`, the toasts, and which buttons are still on the map; each case

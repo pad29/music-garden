@@ -483,7 +483,7 @@ them, so treat the numbers as targets, not a guaranteed ceiling.
 | Route | Rate/s | Burst | Why |
 |---|---|---|---|
 | `PUT /progress` | 2 | 10 | every save, 900 ms after the player's last change: the busiest route |
-| `GET /progress` | 1 | 5 | once per sign-in or page load |
+| `GET /progress` | 1 | 5 | once per sign-in or page load, and before each try at an account's first save (TUN-122) |
 | `GET /songs/{id}` | 1 | 5 | every opened cloud share link; needs no account |
 | `POST /songs`, `GET /songs`, `PUT /songs/{id}`, `DELETE /songs/{id}` | 0.25 each | 2 | sharing a big song, the Melodies list, deleting: rare |
 | any route added later | 0.25 | 2 | `DefaultRouteSettings` on `Api` |
@@ -500,6 +500,20 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   your next save after it wakes, while this page stays open. Opening the game again after it wakes
   brings your cloud garden back in its place." Any failed or successful cloud call — songs included —
   moves this line; the newest call to start wins.
+- An account's **first** save (TUN-122) is made one attempt at a time (`firstSave` in `js/cloud.js`), and every
+  attempt reads the cloud before it sends, until one is known to have arrived. A save that comes while an attempt is
+  out waits for it, and brings at most one more. An attempt gives up after 20 seconds without an answer. When the read
+  fails, nothing is sent and the next save tries again; until one arrives the panel says instead that the garden "may
+  not be in the cloud yet". What the read finds decides the rest, and this device's garden is replaced in none of
+  these cases: nothing there → this garden goes up; a garden this device sent → saved; **another garden** → nothing is
+  sent, now or later, and Home offers *Open the cloud garden*; something the game can't restore → nothing is sent, as
+  for a refused row below.
+- A **load** that answers `null` replaces nothing and sends nothing: the panel says the garden isn't in the cloud yet
+  and offers *Use this device's garden* (`DESIGN.md` § 11b). A press of either button that can't be carried out — no
+  answer, offline, an error — sends nothing and gives no later save the right to: the button stays, to press again.
+- **What this can't rule out:** a save whose connection broke may still reach the cloud later, after a newer one. While
+  its answer is still awaited, no other first save of that account is sent from that tab; once the browser reports it
+  failed, the game can't know. Only a check on the server could (TUN-177).
 - A failed progress load at sign-in or page load — or a 200 that is neither `null` nor progress, or old
   progress with a field the game can't restore (TUN-159: `restoreProblem` in `js/cloud.js` lists them, a
   level that isn't a whole number from 0 to 200 among them; `checkProgress` refuses most of them on a `PUT`,
@@ -511,7 +525,7 @@ TUN-87 every such failure says one calm thing, "the cloud is resting" (`CLOUD_RE
   succeeds, the player plays on this device's progress, and the panel says "☁️ the cloud is resting just
   now. Your cloud garden is safe there, and what you play now is kept on this device. When the cloud
   wakes, reloading brings your cloud garden back in its place." The next page load or sign-in tries
-  again; a success replaces this device's progress with the cloud copy, as every load does. A refused
+  again; one that finds a garden it can restore replaces this device's progress with it. A refused
   row is refused again on every load, so for it the panel's promise doesn't hold until the row is
   repaired.
 - The game no longer uploads a tempo its loads refuse (TUN-159, D18). Start-up turns this device's own
@@ -628,7 +642,8 @@ Existing players can still sign in (sign-in never runs the sign-up trigger), and
 calmly — "the cloud is resting" (the list under [Limits and budget](#limits-and-budget)): nothing claims
 "syncs across your devices", no song is called deleted, nothing is pushed over the cloud copy (TUN-106).
 **What a player plays while it is off stays on their device**, and the first load after you switch on
-replaces it with their cloud copy, as every load does — the messages say so.
+replaces it with their cloud copy, when they have one — the messages say so. An account with none yet keeps
+this device's garden and is asked first (TUN-122).
 
 **What it cannot stop.** API Gateway's charge for the calls it refuses, if refused calls are billed
 ($1.00 per million; TUN-102 measures it), existing players' sign-ins (Cognito) and the monthly-active-user
