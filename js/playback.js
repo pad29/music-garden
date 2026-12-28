@@ -342,7 +342,7 @@ function start(opts){ initAudio(); actx.resume(); if(!(opts&&opts.keepVoice)) st
   // at their first column. Unreachable without a meter, so no shipped level's ▶ changes.
   step = startCol();
   const fromTop=step===0;                                                      // capture BEFORE tick() advances the step
-  playBtn.textContent="■ Stop"; playhead.classList.add("on");
+  playBtn.textContent="■ Stop"; playBtn.classList.add("stop"); playhead.classList.add("on");   // the same button, and a click on it stops: a colour of its own says so (the owner, TUN-174 D35)
   playhead.style.left=(10+step*38)+"px";   // AT the start column: paintCol is its only other writer and it
   // cannot run until a column actually sounds, which behind a count-in is a whole bar away — without this
   // the playhead sits lit wherever the last run happened to stop.
@@ -363,7 +363,7 @@ function start(opts){ initAudio(); actx.resume(); if(!(opts&&opts.keepVoice)) st
   if(!fromTop && !ev.played && ((curStage().goals||[]).some(g=>g.play)))
     setStatus("▶ from the cursor 🔻 — this one only counts from the very beginning. Drag 🔻 back to the start and press ▶ again."); }
 function stop(){ cancelCompletionSession("stop"); playing=false; Transport.end();
-  playBtn.textContent="▶ Play"; playhead.classList.remove("on");
+  playBtn.textContent="▶ Play"; playBtn.classList.remove("stop"); playhead.classList.remove("on");
   document.querySelectorAll(".col-playing").forEach(e=>e.classList.remove("col-playing"));
   if(revealRestore) revealRestore();                  // a reveal just finished (or was interrupted) — restore state
 }

@@ -1,19 +1,61 @@
 # TUN-174 — Start the notes again when ▶ Play is clicked while the field is already playing
 
-Branch `orchestrator/play-restart/root` · Size: labelled S, **worked as M** · `needs-owner`
+Branch `orchestrator/play-restart/root` · Size: labelled S, planned as M, **built as S after the owner's answer** · `needs-owner`
 
-**Why M.** The ticket says option A is an M "if that needs more than a small change to the row". It does (measured below): the phone's
+**Read *The plan under D35* for what was built.** *Plan* and *Design review* below it are for option A, which the owner did not choose; they are kept as they were.
+
+**Why M at first.** The ticket says option A is an M "if that needs more than a small change to the row". It does (measured below): the phone's
 row has to be re-spaced, and the transport needs a way to cut notes that are already sounding, which ■ Stop never does.
 
 ## Owner's decisions
 
-The three questions are with the owner (D35, 2026-12-28). **Open.** The plan is for the suggested answers.
+**D35** (2026-12-28, given in chat during the owner's first review, relayed by the coordinator), verbatim: **"D35: C, A, A"**
 
-1. How is playback stopped? **Open** — planned for A (a separate ■ Stop).
-2. Where does a restart begin? **Open** — planned for "where ▶ Play starts today".
-3. A count-in again on a restart? **Open** — planned for yes.
+1. How is playback stopped? **C:** "Keep today's behaviour, and make the change to '■ Stop' easier to see, so that a click does what the label says." The plan was for A.
+2. Where does a restart begin? **A:** where ▶ Play starts today.
+3. A count-in again on a restart? **A:** yes, when the click is set to count in.
 
-## Plan (Claude)
+This replaces the ticket's "the notes should always repeat" for a click made while the field plays.
+
+**D39** (GPT's findings 2 and 3, both High, which I scoped out): **open**, with the owner.
+
+## The plan under D35 (Claude)
+
+1. **The clicks do not change.** While the field plays, a click on the button stops it. While it does not, a click starts it.
+2. **The button gets a colour of its own while it reads ■ Stop** (`--stop`, a dark berry red), from the moment `start()` changes the label (so
+   during a count-in too) until `stop()` changes it back. The two are set in the same place, so they cannot disagree, whatever starts or ends
+   playback. Its size, place and words stay as they are. It is darker than the green as well as another hue, so it does not rest on
+   telling red from green.
+3. **How answers 2 and 3 apply.** Under C no single click restarts the field: a restart is ■ Stop, then ▶ Play. That ▶ Play is an ordinary one, so
+   it already starts at the chosen bars, a pinned cursor or the first column, and is already counted in when the click is set to. No code
+   changes for either; tests now hold both.
+
+**Files:** `js/playback.js` (two lines), `index.html` (two colours, two rules), `tests/play-stop-button.test.mjs`, `DESIGN.md`, `README.md`.
+
+**Size: S again.** The reasons for M (a re-spaced phone row, cutting notes that sound) belonged to option A.
+
+**GPT's re-review of the changed design: skipped** (standing delegation). An S plan gets no design review in the loop. What is left is a colour on an
+existing state, with nothing in the scheduler, the credit or the layout. The pull request review reads the same few lines as built code, and the
+queue is shared.
+
+**GPT's twelve findings under C**
+
+| # | Severity | Under C |
+|---|---|---|
+| 1 | High | **No longer applies as written:** no click restarts. What is left is today's behaviour: ■ Stop pressed in the instant after a quest pass ends, before the scheduler's next wake, cancels that pass uncredited. Noted on TUN-175. |
+| 2 | High | **No longer applies as written:** there is no separate ■ Stop. The fact stands for today's one button, which a card or Home covers while the field plays. With the owner (D39). |
+| 3 | High | **No longer applies as written:** no restart path. The fact stands for any ▶ Play after a failed save: TUN-175. With the owner (D39). |
+| 4 | Medium | **No longer applies as written.** The interrupted count-in is today's behaviour: TUN-176. |
+| 5 | Medium | **No longer applies:** nothing is cut, so ■ Stop lets sounding notes ring out as today. ▶ Play pressed at once after it starts over that ring, as today. |
+| 6 | Medium | **No longer applies:** no reveal behaves differently. |
+| 7 | Medium | **No longer applies:** one button, so the opening-melody tests stay as they are. |
+| 8 | Medium | **No longer applies:** it was about option B. |
+| 9 | Medium | **Still applies, though the scheduler is untouched:** the bookings are compared before and after. |
+| 10 | Low | **Applies in part:** the row is not re-spaced, but it is measured at the phone widths to show it did not move. |
+| 11 | Low | **No longer applies:** no gain is written differently. |
+| 12 | Low | **Applies in part:** the second click is ■ Stop, and the voice goes on under it. TUN-173's tests hold that for the clip. |
+
+## Plan (Claude), for option A — not built
 
 **One rule: a click on ▶ Play is always the same click.** While the field plays it first ends the run that is going, then does exactly what
 a first click does: the same start column, count-in, completion session and opening-melody rule. Nothing remembers that it was a restart.
@@ -85,14 +127,14 @@ Existing tests that use a second ▶ click as ■ (`tests/opening-melody.test.mj
 **Risks.** The 15 ms fade is a judgement for the ear. The four buttons of the phone's pinned row are 10 px narrower each, and 4 px apart. Holding Enter on ▶
 repeats the click, so the field restarts until the key is up (today it flips between playing and stopped).
 
-## Choices I made that the owner might overrule
+## Choices in the option A plan — not built
 
 - ■ Stop is always there, dimmed when nothing plays, so that ▶ Play never moves under the finger.
 - On a phone it is the ■ alone.
 - A restart cuts the old notes (15 ms fade); their reverb still dies away over the new start. ■ Stop still lets them ring out.
 - While a card or Home covers the row, ■ Stop is covered too, as today's button is.
 
-## Design review (gpt-6.3-astra, through `ask.sh`), on ec8cb32
+## Design review (gpt-6.3-astra, through `ask.sh`), on ec8cb32, of the option A plan
 
 Verdict: "Plan sound with changes".
 
