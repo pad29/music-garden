@@ -193,6 +193,10 @@ the coordinator, verbatim: *"D40: Q1:B, Q2:B"*.
    the browser commits it** (`change`), from the number the hand last set, and the drag tracking is deleted. Rejected: **(b)**
    keep the drag tracking and fix GPT's six findings in it; **(c)** delete it and take every `input`, leaving the older
    cancelled-drag faults to a ticket. See *The proposal (D45)*.
+4. *D3 again, reopened by the design review of (a):* **open.** GPT finds (a) not sound, with four Highs it says cannot be settled
+   inside it, so (a) is not built. **(a)** build it anyway and accept the wider losses; **(b)** as before; **(c)** delete the drag
+   tracking and take every movement of the hand at once; **(d)** a new rule that holds songs and cloud loads back while the
+   slider is held. **My pick: (c)**, changed from (a) by the replays. See *My answers (design review of D45)*.
 
 ## The build
 As amended, on `main` at `92ea450` (TUN-173 merged in). Three things the plan did not say:
@@ -418,3 +422,195 @@ differ in the order); the number read from the dial at `change` (a song that lan
 **Tests:** round 1's two gesture tests are rewritten to this rule; the tests that fire `input` alone and mean a finished move
 send `change` too; GPT's round 2 missing tests 1 to 5 as event sequences (6 and 7 are in `40dd391`); the writer guard moves
 one writer from `oninput` to `onchange`. **Docs:** `DESIGN.md`'s cancelled-drag line and `README.md`'s list of writers.
+
+## Design review of the proposal (D45) (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `037a7b8`) — not sound (four High)
+<details><summary>GPT's review, verbatim</summary>
+
+## Findings
+
+**D45's central assumption is false.** A native range control can deliver a later `change` without a fresh `input`, and an intervening programmatic write can suppress `change` even when it writes a different number from the drag's starting value.
+
+This is a read-only review of the current branch and browser implementation sources. I changed nothing and ran no tests. The browser sequences below are source-derived, without live reproduction.
+
+### 1. High — Firefox can still save a famous tune's tempo after cancellation
+
+`reviews/TUN-166-tempo-ownership.md:392–396,403–405,412–413`  
+`js/playback.js:427–440,513`
+
+1. Own 108, play Taps at 40.
+2. Drag to 120 and hold the mouse down.
+3. Press ArrowRight. Firefox changes the value to 121 and fires `input` and `change`. D45 commits 121.
+4. Press Escape. Firefox cancels the still-active drag, restores its starting value of 40 and fires `input`. D45 records 40.
+5. Release the mouse and Tab away. Firefox's blur check compares 40 with its last committed value, 121. The rollback counted as a user value change. It can therefore fire `change`, committing 40.
+6. Reload. The player's preference is the famous tune's tempo.
+
+Firefox maintains separate drag-start and change-comparison values. A keyboard adjustment updates the latter while the former survives. See its [keyboard adjustment](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3733-L3795), [drag cancellation](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3374-L3425), [blur handling](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3328-L3335) and [change decision](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L2614-L2644).
+
+**Required change:** A rollback must not supply a pending preference to a subsequent commit. Clearing the pick on Escape alone is insufficient because the restorative `input` follows it.
+
+**Cannot be settled with the proposed two handlers alone.** The rollback and a deliberate accessibility adjustment followed by blur can present the same `input`, `change` sequence.
+
+### 2. High — Chromium can commit a cancelled pick on a subsequent, motionless touch
+
+`reviews/TUN-166-tempo-ownership.md:373,392–396,412–413`  
+`js/boot.js:68–77`, `js/save-share.js:87`
+
+1. Start at 96 with a delayed `#song=` request.
+2. Touch-drag to 120. The operating system interrupts the touch. No `change` arrives.
+3. The song lands at 40.
+4. Touch the slider at its minimum, already 40, and lift without moving it.
+5. Chromium need not emit `input` for that touch. It nevertheless checks for a change on `touchend`. Its remembered pre-edit value can still be 96, and the live value is 40.
+6. D45 commits the abandoned 120.
+
+Chromium [skips an unchanged slider position](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/slider_thumb_element.cc#L153-L160), [checks for a change on touchend but omits equivalent touchcancel handling](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/slider_thumb_element.cc#L331-L376), and [retains its pre-edit value until the change check or user reversion](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/text_control_element.cc#L372-L415). A [script assignment follows a different path from a user edit](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/input_type.cc#L797-L824).
+
+A second variant needs no song. Interrupt a drag from 40 to 120, then deliberately drag from 120 to 40. Chromium can regard that as a return to the first gesture's starting value and suppress the second gesture's `change`.
+
+**Required change:** Retire cancelled picks independently of whether the browser emits a restoring event. Cover the next interaction as part of cancellation testing.
+
+**Cannot be settled inside D45 as written.** The first sequence and an uninterrupted drag followed by a late song can produce identical application-visible `input`, programmatic write, `change` sequences. They require opposite ownership decisions.
+
+### 3. High — WebKit loses completed choices for different-tempo songs too
+
+`reviews/TUN-166-tempo-ownership.md:378–381,407–409`  
+`tests/own-tempo.test.mjs:221–224`
+
+1. Start at 96.
+2. Drag to 120.
+3. A delayed song lands at **150**.
+4. Release without further movement.
+5. Reload. The preference can still be 96.
+
+WebKit's [programmatic value setter](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/HTMLInputElement.cpp#L1153-L1167) records the newly assigned value as its last form-control change value. Its [change dispatcher](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/HTMLTextFormControlElement.cpp#L264-L273) compares against that value. Thus the release compares 150 with 150. This applies to the [mouse release](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/shadow/SliderThumbElement.cpp#L211-L220) and [iOS touch release](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/shadow/SliderThumbElement.cpp#L327-L345) paths.
+
+The existing test manufactures the very event whose availability is in question.
+
+**Required change:** Preserve the completed choice across a different-tempo replacement. The owner accepted the matching-start loss only. WebKit broadens that loss to any intervening assignment that changes the dial.
+
+**Cannot be settled with `change` as the sole commit signal while permitting those assignments.** This alone prevents approval under the stated decision.
+
+### 4. High — Firefox can undo a cloud replacement on a stationary release
+
+`reviews/TUN-166-tempo-ownership.md:393–395,410–411`  
+`js/cloud.js:242–261`, `js/boot.js:163–165`
+
+1. Resume a signed-in session at local 108 while the cloud garden is loading.
+2. Drag to 120 and hold still.
+3. The cloud garden arrives at 96. `keepOwnTempo()` adopts 96 and clears the pick.
+4. Release at the same physical position, without moving again.
+5. Firefox recomputes the slider's value from the release coordinates. It can emit a fresh `input` at 120, followed by `change`. D45 saves 120 over the loaded 96.
+
+Firefox explicitly [resamples the release position before checking for change](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3359-L3373). The same issue applies to a groove or Jam-on replacement during a held gesture.
+
+There is a related keyboard loss. Focus the slider at 108, let the cloud set 107, then press ArrowRight once. Firefox can compare the resulting 108 with the still-focused baseline of 108 and suppress `change`. The player deliberately chose 108, but ownership remains 107. See the [focused script setter](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L1744-L1764) and [change comparison](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L2629-L2641).
+
+**Required change:** Define and enforce the precedence of an intervening ownership replacement against native release resampling. Preserve a genuine subsequent keyboard adjustment.
+
+**Cannot be settled inside the proposed event-only distinction.** A release-generated `input` carries no indication that the hand stayed still.
+
+### 5. Medium — An outstanding pick can create a false quest save failure
+
+`reviews/TUN-166-tempo-ownership.md:395–396`  
+`js/quest-shell.js:403–406`, `js/doc-model.js:191–202`, `js/quest-run.js:43–53,467`
+
+1. In a quest draft at 108, hold a touch drag at 120.
+2. On a hybrid device, plant a seed with the mouse while holding the drag.
+3. The seed transaction calls `noteEdit()`. `currentSong()` already reads 120 from the live slider, so the stored draft now contains 120.
+4. Release the slider at 120. D45 commits the preference and unconditionally calls `questCommitSetting("tempo")`.
+5. The reducer rejects the identical song with `no-change`. `noteEdit()` treats that rejection as an unsaved edit.
+6. Switching quest paths can now be refused as `unsaved-edit`, although the draft was saved successfully.
+
+The same underlying problem exists when a release reaches an already-restored draft after undo or a path switch. A pending tempo belongs to no particular run, version or revision. The receiving draft can lose its playback session through `cancelCompletionSession("edit")` even when nothing changed.
+
+**Required change:** Skip a redundant quest tempo transaction before cancelling playback credit. Verify that the commit applies to the draft actually edited. Keep genuine persistence failures protected.
+
+This part **can** be fixed independently of gesture tracking. It is an existing interaction that D45 leaves exposed.
+
+## Disposition of the earlier findings
+
+| Earlier finding | Disposition under D45 |
+|---|---|
+| Round 1.1 — cancelled borrowed drag | **Partially settled.** Plain Firefox Escape works. Finding 1 still promotes the borrowed value. |
+| Round 1.3 — matching delayed song | **Accepted exception.** The exact case is settled by D45. Finding 3 establishes an additional, unaccepted loss. |
+| Round 2.1 — unrelated key | **Settled for Shift.** Shift no longer destroys ownership state. A genuine adjustment during the drag exposes finding 1. |
+| Round 2.2 — cancellation without restoring input | **Partially settled.** The immediate fallback is gone. Chromium's outstanding edit survives cancellation. WebKit's native cancellation commit counts under the owner's rule. |
+| Round 2.3 — non-primary finger | **Settled for the reported sequence.** There is no primary-pointer filter. Overlapping inputs still share one pending pick. |
+| Round 2.4 — cross-gesture timer | **Settled.** The timer is deleted. |
+| Round 2.5 — stale drag and accessibility adjustment | **Settled for the reported sequence.** A fresh accessibility `input` replaces the pick. The broader stale-pick assumption fails in finding 2. |
+| Round 2.6 — unrelated settings save | **Settled for the reported sequence.** `saveUserSettings()` reads the committed `ownTempo`. Subsequent native blur commits remain a separate risk. |
+
+## Other paths examined
+
+- **Level entry and empty Studio** — `js/home.js:64–75`, `js/level-engine.js:376`, `js/boot.js:90,113`. They correctly restore the committed preference at entry. They leave an outstanding pick alive. A subsequent release can change ownership after the new field has already started at the old preference.
+- **Undo and redo** — `js/doc-model.js:206–219`. The snapshot remains playback state. A pending pick survives the restore and is exposed to the same browser-dependent commit outcomes as a song landing.
+- **Cloud without a tempo** — `js/cloud.js:249`. Neither value is replaced, consistent with TUN-129. Refused and stale loads should likewise leave the pending interaction alone.
+- **Groove and Jam-on** — `js/playback.js:404–420`. Clearing the pick works until a browser supplies another `input`. Jam-off and scripted band activation correctly avoid taking ownership.
+- **Wheel, pen and accessibility** — Firefox's [preference-gated wheel adjustment](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3850-L3881) uses the same change comparison as its keys. Pen interactions can follow compatibility mouse handling. [Chromium](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/modules/accessibility/ax_node_object.cc#L5069-L5081) and [WebKit](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/accessibility/AccessibilitySlider.cpp#L133-L142) explicitly request input and change for direct accessibility adjustments. [Firefox's accessibility setter](https://github.com/mozilla-firefox/firefox/blob/main/accessible/html/HTMLFormControlAccessible.cpp#L582-L588) can [defer change until blur](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L2403-L2421). A blanket blur cleanup would therefore introduce another loss.
+- **Tempo tip** — `js/playback.js:441–512`. Its listeners are presentation-only. Leave them independent.
+
+## Simpler alternative
+
+There is **no equivalent two-event implementation** satisfying all the stated outcomes. Findings 1–3 demonstrate why. The [HTML event rules](https://html.spec.whatwg.org/multipage/input.html#common-input-element-events) provide no gesture identity on `change` and allow different commit timing.
+
+Keep the independent `ownTempo`. If deleting gesture tracking is absolute, the simplest defensible alternative is to separate the slider's preview from an explicit preference commit, or to prevent programmatic replacements from overwriting a pending native edit until it is resolved. Either requires an additional interaction rule. Neither is equivalent to the owner's current one-cost decision.
+
+I would return those concrete browser outcomes to the owner before building D45. Reading the dial on `change`, testing `isTrusted`, or adding a timeout does not resolve the ambiguity.
+
+## Missing tests
+
+1. **Firefox rollback after an actual adjustment.** Taps → drag → ArrowRight → Escape → release → blur. Repeat with an enabled wheel adjustment. Assert that 40 never becomes the preference.
+2. **Chromium cancellation followed by a no-op interaction.** Interrupt at 120, load 40, touch the existing minimum and release. Also test a second completed drag to the first gesture's baseline.
+3. **WebKit's different-tempo replacement.** Extend `tests/own-tempo.test.mjs:212–228` with 96 → 120 → 150 and no `change`. Include a control where the player moves again after the replacement.
+4. **Cloud precedence.** Exercise stationary Firefox release resampling, a genuine subsequent movement, Escape, and the focused 108 → cloud 107 → ArrowRight case. Repeat the replacement cases with groove and Jam-on.
+5. **Pending entry and undo.** Exercise a level, blank Studio, refused entry, lesson step, undo and redo between `input` and a possible `change`. Check both the current field and the next entry.
+6. **Quest concurrency.** Plant a seed during a held drag, then release. Check `editRev`, `questUnsavedEdit`, playback credit, switching, resume and the saved artifact. Separately switch drafts before release.
+7. **Accessibility and blur.** Exercise direct input with immediate change, focused input with deferred change, and a prior cancelled gesture. Confirm that a no-op adjustment cannot consume an old pick.
+8. **Persistence independently of the read-aloud helper.** Inspect storage, actual cloud PUT contents and immediate reload before invoking `keeps()`. Its extra settings save can conceal a missing original commit.
+9. **Native browser verification.** The harness's range stub at `tests/harness.mjs:122–136` reproduces value normalization and records listeners. It cannot establish native event ordering. Capture real sequences in Chromium, Firefox, desktop WebKit and iOS WebKit, including touch interruption and pen input. Record `input`, `change`, focus, blur, cancellation, release and intervening programmatic writes.
+
+The strengthened artifact-identity and pending-rescue tests at `tests/own-tempo.test.mjs:166–192,307–324` address round 2's missing tests 6 and 7.
+
+Not sound
+
+</details>
+
+### My answers (design review of D45)
+**Agreed: the assumption I asked GPT to attack is false, and I have not built the proposal.** I replayed GPT's sequences in a
+throwaway copy, as the events GPT reads from the browsers' source. No real Firefox, Safari or phone was used.
+
+1. **High, Firefox's cancelled drag after an arrow key: agreed,** reproduced (40 saved). (c) has it too, and also the plain Escape
+   that (a) gets right.
+2. **High, Chromium's touch cut off and then tapped: agreed on the facts,** both variants reproduced under (a). Under (c) the
+   second is right and the first saves 120. I disagree that saving 120 there is a High: the hand did put it there, and it is
+   not the tune's tempo.
+3. **High, Safari loses the drag whatever the song's tempo: agreed,** reproduced. It is the finding that decides against (a): the
+   owner accepted this loss for one matching number, not for every song. Under (c) the choice is kept and is saved with the
+   next setting; it is lost only if the page is closed or reloaded before that.
+4. **High, a cloud load during a drag: agreed on the facts, disagreed in part.** Saving 120 when the player lets go at 120 is
+   defensible, under either rule. The arrow key pressed after a load is a real loss under (a) (108 lost, 107 kept), and right under (c).
+5. **Medium, a false "not saved" in a quest: agreed.** Reproduced on `main`'s own source, so it is older than this pull request
+   and independent of the choice. It goes to its own ticket.
+
+GPT's missing tests 1 to 8 wait for the answer. 9 (real browsers) cannot be done here beyond Chromium.
+
+| Sequence (the player's own is 108 unless said) | (a) | (c) |
+|---|---|---|
+| Taps, then another setting (this ticket's bug) | right | right |
+| Taps, then drag to 120 | right | right |
+| Firefox: Taps, drag, Escape | right | **40 saved** |
+| Firefox: Taps, drag, arrow key, Escape, Tab away (1) | **40 saved** | **40 saved** |
+| Another setting saved mid-drag, then Escape | right | **40 saved** |
+| Touch cut off at 120, song at 40, tap at 40 (2) | **120 saved** | 120 saved |
+| Touch cut off at 120, then dragged to 40, no `change` (2) | **40 lost** | right |
+| Song at another number mid-drag, no `change` (3) | **120 lost** | right, unless reloaded before the next save |
+| Song at the starting number mid-drag, no `change` | **120 lost** | right, unless reloaded before the next save |
+| Song mid-drag, `change` arrives | right | right |
+| Cloud 96 mid-drag, released at 120 (4) | 120 | 120 |
+| Cloud 107, then an arrow key to 108, no `change` (4) | **108 lost** | right |
+
+**Why (c).** I picked (a) before, on a shorter table. Every 40 in (c)'s column is one thing: Firefox putting a cancelled drag back
+where it started while a tune has the slider. As I read it the live game does the same. Under (a), ordinary finished choices
+can be lost. (c) is the plan as the first design review settled it (amendment 2), it is the least code, and it needs no
+guess about what the browser is doing. **(d)** would keep a song from landing under the hand, but does not settle 1 or the first
+half of 2, and has to know when the slider is held, which is the tracking that failed in rounds 1 and 2. If (c) is chosen, its Firefox case
+is recorded as accepted and goes to a Backlog ticket, and `DESIGN.md`'s cancelled-drag line is corrected.
