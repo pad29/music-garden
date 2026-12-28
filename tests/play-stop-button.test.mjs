@@ -17,9 +17,9 @@ const shipped = () => { const m = PAGE.match(/<button id="play"([^>]*)>([^<]*)<\
   return button(m[2], ((m[1].match(/class="([^"]*)"/) || [])[1] || "").split(/\s+/).filter(Boolean)); };
 const buttons = () => ({ play: shipped(), loop: button(), jam: button() });
 
-/** A gain that keeps what is written to it; `at(t)` is its value at time `t`. */
+/** A gain that keeps what is written to it, and whether it is still connected; `at(t)` is its value at time `t`. */
 const gain = () => { const writes = [], put = (v, t) => { writes.push([v, t]); };
-  return { connect() {}, disconnect() {}, writes, gain: { setValueAtTime: put, linearRampToValueAtTime: put },
+  return { connected: false, connect() { this.connected = true; }, disconnect() { this.connected = false; }, writes, gain: { setValueAtTime: put, linearRampToValueAtTime: put },
     at: t => writes.reduce((v, [x, when]) => when <= t ? x : v, 1) }; };
 
 /** A silent audio context on the test's clock. `booked` keeps each column booked, when, and its five gains; `clicks` each click of a
@@ -33,7 +33,9 @@ function silence(g) {
   g.bookColumn = (col, tk) => { real(col, tk); booked.push({ col, t: g.tick2time(tk), gains: [...g.colGains.at(-1).g] }); };
   /** The clock moves on by `s` seconds, pumped every 25 ms as in a browser, whether the field plays or not. */
   const run = s => { const end = clock.now + s; while (clock.now < end) { clock.now += 0.025; g.pump(); } };
-  return { clock, booked, clicks, run };
+  /** …until `n` columns are booked: at most 30 s of its time, so a field that never books them fails here and does not hang. */
+  const runTo = n => { for (let i = 0; i < 1200 && booked.length < n; i++) run(0.025); assert.ok(booked.length >= n, `${n} columns booked`); };
+  return { clock, booked, clicks, run, runTo };
 }
 function game(t, scope = { kind: "studio" }) {
   const b = buttons(), g = loadGame({ fresh: true, elements: b });
@@ -102,12 +104,13 @@ test("▶ after a ■ is counted in again when the click is set to count in, and
 });
 
 test("■ silences the column booked but not yet begun, on all five of its gains, and lets the one that is sounding ring out", t => {
-  const { g, b, clock, booked, run } = game(t);
-  b.play.onclick(); while (booked.length < 2) run(0.025);
+  const { g, b, clock, booked, run, runTo } = game(t);
+  b.play.onclick(); runTo(2);
   const [now, next] = booked; assert.ok(now.t < clock.now && next.t > clock.now, "one sounds, the next is booked ahead");
   b.play.onclick(); says(g, b.play, false, "■ between the two");
   assert.equal(next.gains.length, 5); assert.deepEqual(next.gains.map(x => x.at(next.t)), [0, 0, 0, 0, 0], "the next attack is never heard");
   assert.deepEqual(now.gains.map(x => x.writes), [[], [], [], [], []], "the sounding column is left alone");
+  assert.deepEqual(now.gains.map(x => x.connected), [true, true, true, true, true], "…and still connected, or its notes would be cut");
   run(2); assert.equal(booked.length, 2, "and nothing is booked after it");
 });
 
@@ -123,11 +126,11 @@ test("■ during a count-in, after its first click: the clicks already scheduled
 });
 
 test("a quest: ■ half-way credits no listen, and the whole pass after it is credited, once", t => {
-  const b = buttons(), { g } = launch(t, "firefly-crossing", { elements: b }), { booked, run } = silence(g);
+  const b = buttons(), { g } = launch(t, "firefly-crossing", { elements: b }), { run, runTo } = silence(g);
   const passes = []; g.onCompletePass = r => { passes.push(r); };
   g.looping = false;
   b.play.onclick(); says(g, b.play, true, "▶ in a quest");
-  while (g.playing && booked.length < g.COLS / 2) run(0.025);
+  runTo(g.COLS / 2);
   b.play.onclick(); says(g, b.play, false, "■ half-way"); run(1); assert.deepEqual(passes, []);
   b.play.onclick(); run(60); says(g, b.play, false, "heard to its end");
   assert.equal(passes.length, 1);

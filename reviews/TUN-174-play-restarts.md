@@ -101,6 +101,43 @@ The new tests, narration tests and opening-melody tests passed. I did not run th
 
 No game code changed after round 1.
 
+### Round 2, on c57bbe4: changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+**1. Required changes**
+
+**Medium — `tests/play-stop-button.test.mjs:22,110` — The ring-out assertion misses disconnected gains.** I introduced an in-memory mutation that disconnects every column’s gains in `Transport.end()`. All eight tests passed. This would cut off sounding notes immediately, violating the behavior the new test promises to preserve.
+
+Record `disconnect()` calls and assert that all five gains of the sounding column remain connected after Stop. `tests/held-note-tempo.test.mjs:26` provides an existing pattern.
+
+**Low — `tests/play-stop-button.test.mjs:106` — The new booking loop can hang indefinitely.** If Play fails to start or playback stops before booking the second column, `pump()` returns without making progress. The synchronous loop never exits, leaving CI to hit its 20-minute job timeout.
+
+Bound the simulated waiting time and assert that two columns were booked before examining their gains.
+
+**2. Missing tests**
+
+- Extend the existing pending-column case to verify that Stop leaves every sounding gain connected. A mutation that disconnects those gains must fail the test.
+
+**3. Verdict**
+
+CHANGES REQUESTED at c57bbe42d688c05372632cc0d20e9e26d18b5fc9
+
+**Notes**
+
+The review record accurately describes the changes and the original mutation results. I independently confirmed that removing `Transport.end()` fails exactly two tests. Mutations affecting the initial label, initial class, individual pending gains, sounding gain automation and count-in cancellation also failed for the intended reasons.
+
+All eight unmodified tests passed. No game code changed in round two. I did not run the full suite. The workspace remains unchanged.
+
+</details>
+
+| Finding | Severity | My answer |
+|---|---|---|
+| The ring-out assertion misses disconnected gains | Medium | **Agreed, fixed.** The fake gains record `disconnect()`, and the sounding column's five must still be connected after ■. GPT's break fails that test now. This is the missing test it lists, too. |
+| The new booking loop can hang | Low | **Agreed, fixed,** in the quest test's loop as well: both wait at most 30 s of the test's own clock, then fail. With ▶ Play broken so that it never starts, the file fails in seconds. |
+
+No game code changed after round 2.
+
 ## Plan (Claude), for option A — not built
 
 **One rule: a click on ▶ Play is always the same click.** While the field plays it first ends the run that is going, then does exactly what
