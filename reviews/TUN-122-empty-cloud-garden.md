@@ -1,6 +1,6 @@
 # TUN-122 — Don't let a second device fill an account's empty cloud garden
 
-Branch `orchestrator/cloud-garden-overwrite/root` · Size M · `needs-owner`
+Branch `orchestrator/cloud-garden-overwrite/root` · PR #265 · Size M · `needs-owner`
 
 ## Plan (Claude)
 
@@ -235,12 +235,34 @@ the server closes that; it would be a separate ticket.
 
 ## Owner's decisions
 
-1. *What should a device do when it signs in and finds no cloud garden?* — **open** (D37). Claude and GPT both
-   recommend **A, asked only when the child presses the button**.
-   - **A)** Wait, upload nothing, and offer *Use this device's garden* with a warning. No backend change.
-   - **B)** Never upload from a sign-in, and offer no button. Safest against a wrong tap, but an account whose
-     first upload failed can never get a garden once the sign-up page is closed, unless the laptop keeps a
-     record, which GPT's findings 1, 4 and 5 show going wrong.
-   - **C)** Mark the account on the server. The strongest guarantee, but a backend change and an owner's deploy.
+Both: the owner, 2026-12-28 (D37), relayed by the project's coordinating session.
+
+1. *What should a device do when it signs in and finds no cloud garden?* — **A**: wait, upload nothing, and offer
+   *Use this device's garden*, which warns first. No backend change. (The others were B, never upload from a sign-in
+   and offer no button; and C, mark the account on the server.)
 2. *With A, is the remaining race acceptable (two devices sending a first garden at almost the same moment)?* —
-   **open**. Claude recommends **yes**, with a Backlog ticket for the server's conditional write.
+   **yes**, for now. The server's side is TUN-177, in Backlog.
+
+## What was built, and where it differs from the revised plan
+
+`js/cloud.js` (`FIRST_GARDEN`, `_firstSave`, `cloudChoice`), `js/boot.js` (`showLandingWait`, `resumeSession`),
+`js/garden-card.js` and `index.html`, as the revised plan says, except:
+
+- **No *Keep playing here* button** beside *Open the cloud garden*: the words say the garden here is still here and
+  can be played, and doing nothing is that choice.
+- **A signed-up account found on a retry counts as "read first".** The card sends without reading only when the
+  account was made in that same press.
+- **A cloud garden that can't be restored** found by the read before a first save ends as the ordinary failed load
+  does (TUN-106): nothing is sent, and no *Open* is offered.
+- **An account check right after the question was written, then removed:** its mutant survived, because the run
+  itself checks the account before it reads or sends.
+
+**Tests:** 13 new in `garden-card.test.mjs`, one new in `cloud-sync.test.mjs`; the older ones that leaned on a `null`
+load uploading now press the button. **Mutation check:** 20 mutants of the new guards; 19 caught (one only after its test
+was tightened: the retired toolbox in the comparison), and the twentieth was the redundant check above.
+
+**Browser:** two separate profiles of headless Edge against a stand-in sign-in service and cloud, 11 steps, no page errors:
+a failed first upload; the phone told on the landing and sending nothing, even after a save; the reopened laptop at its
+level; Cancel sending nothing and OK sending the laptop's garden; the phone's late press leaving the cloud garden as it
+was; *Open the cloud garden* bringing it. Phone-size screenshots of the landing and the World map row looked at. **Not
+checked:** the real cloud (previews can't reach it), a real phone, `file://`.

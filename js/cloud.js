@@ -48,7 +48,7 @@ function cloudCall(){ const run=_cloudRun, seq=++_callSeq;
 const CLOUD_RESTING={
   load:" — ☁️ the cloud is resting just now. Your cloud garden is safe there, and what you play now is kept on this device. When the cloud wakes, reloading brings your cloud garden back in its place.",
   save:" — ☁️ the cloud is resting just now. What you play is kept on this device, and goes up with your next save after it wakes, while this page stays open. Opening the game again after it wakes brings your cloud garden back in its place.",
-  first:" — ☁️ the cloud is resting just now, and your garden isn't in the cloud yet. What you play is kept on this device, and goes up with your next save after it wakes, while this page stays open. If you close the page first, open the game here again and press “Use this device's garden” in Home.",
+  first:" — ☁️ the cloud is resting just now, and your garden isn't in the cloud yet. What you play is kept on this device, and goes up with your next save after it wakes, while this page stays open. If you close the page first, open the game here again and press “Use this device's garden” on the 🗺️ World map.",
   songLink:"☁️ The cloud is resting just now, so this song can't open yet. Try the link again later.",
   share:"☁️ The cloud is resting just now — try sharing this song again later.",
   song:"☁️ The cloud is resting just now — try again later.",
@@ -57,12 +57,12 @@ const CLOUD_RESTING={
 };
 // An account whose garden isn't in the cloud, or has one this device didn't expect (TUN-122).
 const FIRST_GARDEN={
-  waiting:"🌱 Your garden isn't in the cloud yet. If it's on another device, open the game there and press “Use this device's garden” in Home. What you play here stays on this device. When your garden is in the cloud, opening the game here again brings it, in place of this one.",
-  waitingToast:"🌱 Your garden isn't in the cloud yet. Open Home to see what to do.",
+  waiting:"🌱 Your garden isn't in the cloud yet. If it's on another device, open the game there and press “Use this device's garden” on the 🗺️ World map. What you play here stays on this device. When your garden is in the cloud, opening the game here again brings it, in place of this one.",
+  waitingToast:"🌱 Your garden isn't in the cloud yet. Open the 🗺️ World map to see what to do.",
   use:"Use this device's garden",
   useAsk:"Make the garden on this device your account's garden?\n\nIf your real garden is on another device, this one will take its place there too.\n\nOK uses this one. Cancel keeps waiting.",
   found:"🌱 There is already a garden in the cloud for this account, so nothing was sent. The garden on this device is still here. You can keep playing it here for now; opening the game again brings the cloud garden, in place of this one.",
-  foundToast:"🌱 There is already a garden in the cloud for this account. Open Home to choose.",
+  foundToast:"🌱 There is already a garden in the cloud for this account. Open the 🗺️ World map to choose.",
   open:"Open the cloud garden",
   openAsk:"Open the cloud garden?\n\nIt takes the place of the garden on this device.\n\nOK opens it. Cancel keeps this one.",
   notYet:" — your garden isn't in the cloud yet: it goes up with your next save.",
@@ -417,8 +417,7 @@ function cloudChoice(state,out){ const run=_cloudRun, name=_syncUser, sub=_syncS
   const mine=()=> run===_cloudRun && cloudSync===state && accountIs(name,sub);
   const go=mkBtn(use ? FIRST_GARDEN.use : FIRST_GARDEN.open, async()=>{ if(authBusy) return;
     if(!mine()){ renderAuth(); return; }   // another tab changed the account: the redraw ends this tab's sync
-    if(!confirm(use ? FIRST_GARDEN.useAsk : FIRST_GARDEN.openAsk)) return;
-    if(!mine()){ renderAuth(); return; }
+    if(!confirm(use ? FIRST_GARDEN.useAsk : FIRST_GARDEN.openAsk)) return;   // …and if it changed meanwhile, the run below finds out before it sends or loads
     initAudio(); actx.resume();   // the click is the gesture an opened garden's level plays on (as signInWith)
     authBusy++; go.disabled=out.disabled=true; msg.textContent=FIRST_GARDEN.busy;
     _authForm=_authFormBusy=box; _authShowsSignedIn=false;   // reopening Home leaves this up until the outcome is known

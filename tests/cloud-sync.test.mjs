@@ -234,7 +234,7 @@ const puts = net => net.requests.filter(r => r.method === "PUT");
 // The other upload besides a sign-up's (TUN-122): the player, on an account with nothing in the cloud, chose this
 // device's garden. The button and its question are garden-card.test.mjs's; this is the run it starts.
 const chosen = (g, name = "ann") => g.onSignedIn(true, name, "sub-" + name, { recheck: true, asked: true });
-const WAITING = /Your garden isn't in the cloud yet\. If it's on another device, open the game there and press “Use this device's garden” in Home\. What you play here stays on this device\./;
+const WAITING = /Your garden isn't in the cloud yet\. If it's on another device, open the game there and press “Use this device's garden” on the 🗺️ World map\. What you play here stays on this device\./;
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const tick = () => new Promise(r => setImmediate(r));
 // The real server's PUT (backend/src/validate.mjs): it must accept the body, and its GET hands back the stored text
@@ -1241,7 +1241,7 @@ test("TUN-87: a sign-up whose first save fails says the cloud is resting, never 
   net.answer = routes({ put: () => reply(503, {}) });
   await g.onSignedIn(true);
   // TUN-122: no garden of this account is in the cloud, so the line doesn't promise that reopening brings one back.
-  assert.match(panel(), /the cloud is resting just now, and your garden isn't in the cloud yet\. .*If you close the page first, open the game here again and press “Use this device's garden” in Home\./);
+  assert.match(panel(), /the cloud is resting just now, and your garden isn't in the cloud yet\. .*If you close the page first, open the game here again and press “Use this device's garden” on the 🗺️ World map\./);
   assert.doesNotMatch(panel(), /⚠️|sync failed|syncs across|brings your cloud garden back/);
 });
 

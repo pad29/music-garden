@@ -84,7 +84,7 @@ async function reload(local, { holdLookup = false } = {}) {
     field: () => JSON.stringify([g.COLS, g.grid.map(row => row.map(Boolean)), g.drumG.map(row => row.map(Boolean))]),
     level: () => g.activePackageId() + " " + g.levelIdx,
     async land(cloud, status = 200) { answer({ ok: status === 200, status, json: async () => clone(cloud) }); await flush();
-      assert.equal(g.cloudSync, status === 200 ? "ready" : "unreachable", "the load was answered"); } };
+      assert.equal(g.cloudSync, status !== 200 ? "unreachable" : cloud === null ? "waiting" : "ready", "the load was answered"); } };
 }
 const claim = b => { b.g.stageComplete(); assert.equal(b.el.powoverlay.style.display, "flex", "the power card is up"); b.el.powclose.onclick(); };
 
@@ -103,7 +103,7 @@ test("a famous tune claimed before the load never plants or plays in the loaded 
 for (const [what, land] of [
   ["nothing has loaded yet", null],
   ["the load failed", b => b.land({}, 503)],
-  ["the account was empty, so this garden goes up to it", b => b.land(null)],
+  ["the account has no garden yet, so this one plays on (TUN-122)", b => b.land(null)],
   ["the level is only drawn again", b => b.g.renderLevel()],
 ]) {
   test(`a claimed famous tune still plays when ${what}`, async () => {

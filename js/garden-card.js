@@ -11,9 +11,9 @@ const GARDEN_SAYS={
   offline:"☁️ Can't reach the garden just now. Keep your card, and press Try again.",
   saved:"☁️ Your garden is saved in the cloud ✓",
   notSaved:"Your account is made, but your garden isn't in the cloud yet. Keep this page open and press Try again.",
-  // The upload was held back for the garden's tempo (cloudPush, D18): the same garden would be held again, so no Try again.
   // Try again found a garden in the cloud that this card's garden didn't put there (TUN-122): Home has the choice.
-  found:"There is already a garden in the cloud for this account, so nothing was sent. Your garden is still on this device. Press Done, then choose in Home.",
+  found:"There is already a garden in the cloud for this account, so nothing was sent. Your garden is still on this device. Press Done, then choose on this page.",
+  // The upload was held back for the garden's tempo (cloudPush, D18): the same garden would be held again, so no Try again.
   tempoHeld:"Your account is made, but your whole garden is kept only on this device for now: its tempo can't go up to the cloud as it is. Press Done, then move the Tempo slider, and the game will try again.",
   madeNotIn:"Your account is made, but your garden isn't in the cloud yet. Keep your card, and press Try again on this device to send your garden up.",
   noRandom:"🌱 This browser can't make a garden name. Keep playing as a guest: your garden is saved on this device.",

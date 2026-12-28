@@ -1536,7 +1536,8 @@ test("TUN-122: a page left open whose first upload failed sends its garden with 
 
 test("TUN-122: a first upload that arrived though its answer was lost is this device's own: the next save goes up, on the card and in play", async () => {
   for (const how of ["Try again", "a save"]) {
-    const server = cloudServer(), t = device(server, { level: 10, garden: gardenAt(10, { toolbox: [], settings: { tempo: 96, mix: { voice: 1, band: 0.5, drums: 0 } } }) });
+    const server = cloudServer(), t = device(server, { level: 10, garden: gardenAt(10, { settings: { tempo: 96, mix: { voice: 1, band: 0.5, drums: 0 } } }) });
+    t.g.progress.toolbox = [];   // an old guest's retired global bag, which the server drops
     server.lostAnswer = true; openCard(t); keep(t); await go(t);
     assert.match(said(t), /isn't in the cloud yet/); assert.equal(server.level(), 10, "it did arrive");
     server.lostAnswer = false;
@@ -1551,7 +1552,7 @@ test("TUN-122: the card's Try again reads first: a garden another device sent me
   server.down = false; server.row = JSON.stringify(gardenAt(3, { name: undefined }));
   const puts = server.puts(); await go(laptop);
   assert.equal(server.puts(), puts); assert.equal(server.level(), 3); assert.equal(laptop.level(), 10);
-  assert.match(said(laptop), /There is already a garden in the cloud for this account, so nothing was sent.*choose in Home/);
+  assert.match(said(laptop), /There is already a garden in the cloud for this account, so nothing was sent.*choose on this page/);
   assert.equal(button(laptop.gardencard, "Try again"), undefined);
   button(laptop.gardencard, "Done").onclick();
   assert.ok(button(laptop.authbox, OPEN));
@@ -1610,6 +1611,6 @@ test("TUN-122: a device with a garden of its own, resumed to an empty account, p
   let read = 0; t.g.narrate = () => { read++; };
   release(); await settle();
   assert.equal(t.g.cloudSync, "waiting"); assert.equal(read, 1);
-  assert.deepEqual(t.toasts, ["🌱 Your garden isn't in the cloud yet. Open Home to see what to do."]);
+  assert.deepEqual(t.toasts, ["🌱 Your garden isn't in the cloud yet. Open the 🗺️ World map to see what to do."]);
   assert.notEqual(t.elements.landingoverlay.style.display, "flex");
 });
