@@ -856,3 +856,9 @@ now answer the read with an empty account and check that the PUT went (round 2, 
 **Mutation check:** 28 mutants of the new code. The first run caught 25. The other three showed gaps in the tests, not the
 code (a throw inside a lookup's callback after it had returned; a follow-up send that never answers; an account replaced just
 as an attempt settles, with no newer play). Cases were added, and all three are now caught.
+
+**Checks on the merged build** (`origin/main` with TUN-173 in): syntax check; full suite 1,863 tests, 1,856 passed, 6 skipped,
+1 failed: a time-budget test of the backend's cost switch, untouched here, over its limit (472 ms) while other test runs
+shared the machine. Its file passed alone straight after, 23 of 23. A two-device walk in headless Edge, with sign-in and
+the cloud stood in for: every step passed, no page errors, a press with the cloud down and a save after it included.
+Not checked: the real cloud, a real phone, `file://`.
