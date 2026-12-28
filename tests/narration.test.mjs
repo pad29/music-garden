@@ -16,7 +16,7 @@ const deferred = () => { let resolve; const promise = new Promise(r => { resolve
 
 /** Install the fake voices on a game window (before or after load). Returns the log: every clip made, every line spoken. */
 function voices(w) {
-  const log = { clips: [], spoken: [], cancels: 0 };
+  const log = { clips: [], spoken: [], cancels: 0, speaking: null };   // speaking: what the browser's voice is in the middle of
   class FakeAudio {
     constructor(src) { this.src = src; this.paused = true; this.ls = {}; log.clips.push(this); }
     addEventListener(type, fn) { (this.ls[type] ||= []).push(fn); }
@@ -31,7 +31,7 @@ function voices(w) {
   }
   w.Audio = FakeAudio;
   w.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-  w.speechSynthesis = { getVoices: () => [], cancel() { log.cancels++; }, speak(u) { log.spoken.push(u.text); } };
+  w.speechSynthesis = { getVoices: () => [], cancel() { log.cancels++; log.speaking = null; }, speak(u) { log.spoken.push(u.text); log.speaking = u.text; } };
   return log;
 }
 const game = (opts = {}) => { const g = loadGame({ fresh: true, ...opts }); return { g, log: voices(g.__window) }; };
@@ -469,20 +469,22 @@ for (const spoken of [false, true]) test(`Jam joining a field that ▶ Play star
   const r = reading(t, ...find("Call the Band")), { g, log } = r;
   if (spoken) r.story.missing(); else r.story.start();
   await tick();
-  if (spoken) assert.deepEqual(log.spoken, [g.toSpeech(g.curStage().intro)], "the browser's voice reads it");
+  const text = spoken ? g.toSpeech(g.curStage().intro) : null;
+  if (spoken) assert.deepEqual(log.spoken, [text], "the browser's voice was asked to read it");
   const untouched = watch(r);
   r.b.play.onclick(); await tick();
-  untouched("▶ Play left it going"); if (!spoken) assert.equal(r.story.paused, false);
+  untouched("▶ Play left it going"); assert.equal(log.speaking, text); if (!spoken) assert.equal(r.story.paused, false);
   const cancels = log.cancels, spokenSoFar = log.spoken.length, T = g.Transport; let restarts = 0;
   for (const how of ["begin", "end"]) { const real = T[how]; T[how] = function (...a) { restarts++; return real.apply(this, a); }; }
   r.b.jam.onclick(); await tick();
   assert.equal(g.jamMode, true); assert.equal(g.playing, true); assert.equal(restarts, 0, "the field was not restarted");
   assert.ok(log.cancels > cancels); assert.equal(g.curClip, null); assert.deepEqual(sounding(log), []);
-  assert.equal(log.spoken.length, spokenSoFar);
+  assert.equal(log.spoken.length, spokenSoFar); assert.equal(log.speaking, null);
 });
 
 // A famous tune's reveal sounds without start(): it relied on ▶ Play, which wins the level, having hushed the story.
-for (const replay of [false, true]) test(`Breathing Grove won during its story: the famous tune stops the story, and its credit is ${replay ? "dropped by ▶ Play" : "read, once"}`, async t => {
+for (const [replay, stopped, credit] of [[false, false, "read, once"], [true, false, "dropped by ▶ Play"], [true, true, "dropped by ▶ Play, stopped early or not"]])
+  test(`Breathing Grove won during its story: the famous tune stops the story, and its credit is ${credit}`, async t => {
   const r = reading(t, ...find("Breathing Grove")), { g, log } = r; r.story.start(); await tick();
   g.voice = () => {};
   const { advance, now } = heldTimers(g.__window);
@@ -494,10 +496,12 @@ for (const replay of [false, true]) test(`Breathing Grove won during its story: 
   assert.equal(r.story.paused, true, "the tune has the garden to itself"); assert.deepEqual(sounding(log), []);
   assert.equal(log.clips.length, before);
   if (replay) r.b.play.onclick();
+  if (stopped) { advance(now() + 500); r.b.play.onclick(); }      // ■ Stop, well before the credit is due
   advance(now() + 120000);                                        // well past the credit: the other case hears it by then
-  assert.equal(g.playing, replay, "the replay is still going: ■ Stop is not what dropped the credit");
+  assert.equal(g.playing, replay && !stopped, "a replay left alone is still going: ■ Stop is not what dropped the credit");
   assert.deepEqual(log.clips.slice(before).map(c => c.src), replay ? [] : [clipOf(g, g.FAMOUS.charleston.credit)]);
   assert.deepEqual(sounding(log), log.clips.slice(before), "and it is left to sound");
+  assert.equal(g.curClip, log.clips[before] || null, "…as the current clip, so Read aloud off can stop it");
   assert.deepEqual(log.spoken, []);
 });
 

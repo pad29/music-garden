@@ -68,7 +68,7 @@ laptop; 🔊 Listen has the same mix there today, so it is a fair preview of 1A.
 ## Build and tests (Claude)
 
 Built as planned: `start()` calls `stopSpeech()` unless it is passed `keepVoice`, and ▶ Play's click passes it. 13 new tests in
-`tests/narration.test.mjs` (25 after PR review round 2), on the real buttons' handlers, with the real `start()`.
+`tests/narration.test.mjs` (26 after PR review round 4), on the real buttons' handlers, with the real `start()`.
 
 - **On `main`'s behaviour** 8 of them fail: every one that presses ▶ Play and expects the voice to go on. The 🔊 Listen tests pass there, as
   they should: nothing covered it before.
@@ -229,3 +229,42 @@ Run, not skipped: round 2's fix changed what Jam does.
 3. **Low — ■ Stop doing ▶ Play's work: agreed.** The replay is left running past the credit's time.
 
 **Mutations:** GPT's three breakages, all caught.
+
+### Round 4 (`gpt-6.3-astra`, effort high, on `4fcf843`, the delta): changes requested, in the tests only
+
+Run, not skipped: the last of the four rounds agreed for this ticket.
+
+<details><summary>GPT's review, verbatim</summary>
+
+## Required changes
+
+1. **Low — The fallback narrator can already be silent before Play.** `tests/narration.test.mjs:472–475`. Move `speechSynthesis.cancel()` in `speakStory()` immediately after `speechSynthesis.speak(u)`. The fallback test still passes. The utterance is logged, the cancellation happens before `watch()` takes its baseline, and Jam cancels again. Track the active utterance in the fake and assert that it remains active through Play.
+
+2. **Low — The credit test still omits the current-clip assertion.** `tests/narration.test.mjs:499–500`. Set `curClip=null` immediately after `narrate(f.credit)` in the delayed callback. The credit remains unpaused, so the test passes. Turning Read aloud off then cannot silence it. Assert that `g.curClip` is the sole credit clip, as requested in round 3.
+
+## Missing tests
+
+1. Strengthen the fallback Jam case and uninterrupted credit case as described above.
+2. Retain the previous early-Stop replay case alongside the continuing replay case (`tests/narration.test.mjs:496–501`). A credit timeout removed from `famousTimers` and guarded only by `!playing` passes both revised cases. Press Play during the reveal, stop before the deadline, then advance past it. The unwanted credit would be heard.
+
+## Notes
+
+- The transport spies catch the direct restart. The three specific mutations reported in the round 3 record are caught by inspection.
+- No game code changed. Read-only review of the specified delta. I did not execute PR code or independently verify browser audio.
+
+**CHANGES REQUESTED**
+
+</details>
+
+**My answers.** Both agreed, and both missing tests added. No game code changes.
+
+1. **Low — a browser's voice already silent before ▶ Play: agreed.** The fake voice now keeps what it is in the middle of saying. Jam's test
+   asks that it is still the story after ▶ Play, and nothing after Jam.
+2. **Low — a credit that sounds but is not the current clip: agreed.** Round 3 asked for it and I had left it out. The test now asks that the
+   credit is `curClip`, which is what turning Read aloud off stops.
+3. **Missing test — a replay stopped early: agreed.** It is back as a third case, beside the replay left running.
+
+**Mutations:** GPT's three breakages, all caught.
+
+**The owner's decision (D41 = A, 2026-12-28, relayed by the coordinator):** push these test fixes and run a fifth round on them alone. If it is clean, or finds only
+points about the tests, the review ends there, with no sixth round; anything about the game's code, or a High or Blocker, goes back to the owner.
