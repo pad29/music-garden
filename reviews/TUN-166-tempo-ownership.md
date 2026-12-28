@@ -188,10 +188,11 @@ the coordinator, verbatim: *"D40: Q1:B, Q2:B"*.
    used to save that song's tempo as yours, and no longer does. Rejected: **(a)** the player's own songs set it.
 2. *D2, when does a borrowed tempo leave the slider?* **(b): also on entering a level or opening the Studio with no song,**
    where the slider returns to the player's tempo. Rejected: **(a)** as before, only when something else replaced it.
-3. *D3, open (from PR review round 2) — how is a hand-set tempo taken?* **(a)** when the browser commits it (`change`), from the
-   number the hand last set, and the drag tracking is deleted (recommended); **(b)** keep the drag tracking and fix GPT's six
-   findings in it; **(c)** delete the drag tracking and take every `input`, as in round 1's code, leaving the older
-   cancelled-drag faults to a ticket of their own. See *PR review round 2*, *Proposed instead*.
+3. *D3 (from PR review round 2), how is a hand-set tempo taken?* **D45**, the owner in chat during Review 2, about 5:15 PM Central
+   on 2026-12-28, relayed by the coordinator, verbatim: *"D45: A, with GPT reading the proposal before it's built"*. **(a): when
+   the browser commits it** (`change`), from the number the hand last set, and the drag tracking is deleted. Rejected: **(b)**
+   keep the drag tracking and fix GPT's six findings in it; **(c)** delete it and take every `input`, leaving the older
+   cancelled-drag faults to a ticket. See *The proposal (D45)*.
 
 ## The build
 As amended, on `main` at `92ea450` (TUN-173 merged in). Three things the plan did not say:
@@ -379,3 +380,41 @@ Tried in a throwaway copy, replaying the events GPT describes (not in real Firef
 
 The last row is the cost: a shared link still loading, a drag under way, and the song's tempo equal to the player's old one.
 Existing tests that fire `input` without `change` would send both, as a release does.
+
+## The proposal (D45), for GPT's design review before it is built
+It replaces amendment 2 of the plan and the drag tracking in `f870def`. Everything else built stays: `ownTempo`, its other
+writers, the three entries and the two `?dev` ones, boot from the page's default.
+
+**The rule.** The hand's number is a *pick* until the browser commits it. `input` records the pick and plays at it. `change`
+makes the pick the player's own and saves it. Anything else that sets the player's own drops the pick.
+
+```js
+let tempoPicked=null;   // what the player's hand last put on the slider, until the browser commits it with "change"
+function keepOwnTempo(){ ownTempo=+tempoEl.value; tempoPicked=null; }                  // boot, a cloud tempo, a groove, Jam on
+tempoEl.oninput=()=>{ tempoPicked=+tempoEl.value; Transport.retime(); drawTempoTip(); };
+tempoEl.onchange=()=>{ if(tempoPicked!==null){ ownTempo=tempoPicked; tempoPicked=null; }
+  saveUserSettings(); questCommitSetting("tempo"); };
+```
+
+**Deleted:** `tempoDrag`, `tempoUnsaved`, the slider's added `pointerdown` and `keydown` listeners, the window's added `pointerup`
+listener and its timer. The Tempo number tip's own listeners (TUN-148, TUN-150) are not touched.
+
+**What it means, case by case** (the table under *Proposed instead*, and these):
+- A cancelled drag never counts where the browser sends no `change` for it. Where the slider stays at the dragged number (Chromium
+  on an interrupted touch) it plays there until something moves it, and the player's own is unchanged. Where the browser does
+  send `change` (iOS, as GPT reads it), it counts: the slider shows that number and the browser calls it chosen.
+- A settings save mid-drag stores the player's own from before the drag.
+- A song that lands mid-drag: `change` commits the pick, never the song's number. If the song's tempo is exactly the drag's
+  starting number, no `change` comes and the drag is lost; the slider then shows that number, which the player had before
+  unless a tune had the slider. Accepted by the owner in choosing (a).
+- A cloud garden, a groove or Jam mid-drag drops the pick. If the hand then moves on, that is a new pick; if it only lets go,
+  `change` saves what the garden or the groove set.
+- A pick left behind by a cancel without `change` is harmless only if every later `change` has an `input` of its own before it.
+  **This is the assumption to attack.**
+
+**Alternatives not taken:** the pick dropped on `pointercancel`, `touchcancel` or Escape as well (listeners again, and the browsers
+differ in the order); the number read from the dial at `change` (a song that landed mid-drag would become the player's).
+
+**Tests:** round 1's two gesture tests are rewritten to this rule; the tests that fire `input` alone and mean a finished move
+send `change` too; GPT's round 2 missing tests 1 to 5 as event sequences (6 and 7 are in `40dd391`); the writer guard moves
+one writer from `oninput` to `onchange`. **Docs:** `DESIGN.md`'s cancelled-drag line and `README.md`'s list of writers.
