@@ -138,6 +138,40 @@ All eight unmodified tests passed. No game code changed in round two. I did not 
 
 No game code changed after round 2.
 
+### Round 3, on ebd3ebd: changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+**1. Required changes**
+
+**Medium — `tests/play-stop-button.test.mjs:21–23,112` — Direct gain writes escape the ring-out assertion.** I modified `Transport.end()` in memory to set every column’s `g.gain.value = 0`. All eight tests passed, although this would immediately silence sounding notes.
+
+Give the fake gain a `value` setter that records writes at the simulated current time. I verified this fix in memory. All eight original tests passed, and the mutation failed specifically at the sounding-column assertion.
+
+**2. Missing tests**
+
+- Extend the existing pending-column case to detect direct `gain.value` assignments that silence sounding notes, alongside the existing automation and disconnection checks.
+
+**3. Verdict**
+
+CHANGES REQUESTED at ebd3ebd7b0fe559fae48f97ffef753002e747c3d
+
+**Notes**
+
+Both round-two findings are closed. Disconnecting all gains or just one sounding gain fails the intended assertion. Preventing playback from starting or stalling after one booking produces bounded failures.
+
+The review record accurately describes the round-two fixes. Removing `Transport.end()` still fails exactly two tests.
+
+All eight unmodified tests passed. I found no production-code regression, did not run the full suite, and left the workspace unchanged.
+
+</details>
+
+| Finding | Severity | My answer |
+|---|---|---|
+| Direct gain writes escape the ring-out assertion | Medium | **Agreed, fixed more widely.** Rounds 2 and 3 each found one more way to silence a note that the fake did not see. So the fake now records everything done to a gain, and the test holds that ■ does nothing at all to the sounding column's five gains, nor to the five shared buses and the master they play into. GPT's break fails it, and so do a fade, one gain disconnected, and a muted bus. This is the missing test it lists, too. |
+
+No game code changed after round 3. The skill stops after three rounds; the coordinator's kickoff for this ticket allows four.
+
 ## Plan (Claude), for option A — not built
 
 **One rule: a click on ▶ Play is always the same click.** While the field plays it first ends the run that is going, then does exactly what

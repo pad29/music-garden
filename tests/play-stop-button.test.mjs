@@ -17,16 +17,21 @@ const shipped = () => { const m = PAGE.match(/<button id="play"([^>]*)>([^<]*)<\
   return button(m[2], ((m[1].match(/class="([^"]*)"/) || [])[1] || "").split(/\s+/).filter(Boolean)); };
 const buttons = () => ({ play: shipped(), loop: button(), jam: button() });
 
-/** A gain that keeps what is written to it, and whether it is still connected; `at(t)` is its value at time `t`. */
-const gain = () => { const writes = [], put = (v, t) => { writes.push([v, t]); };
-  return { connected: false, connect() { this.connected = true; }, disconnect() { this.connected = false; }, writes, gain: { setValueAtTime: put, linearRampToValueAtTime: put },
+/** A gain that keeps everything done to it, in `log`: connecting, disconnecting, any call on its `gain` and any value set on it
+ *  directly. `at(t)` is its value at time `t`. A method the node does not have throws. */
+const gain = clock => { const log = [], writes = [];
+  const param = new Proxy({}, {
+    get: (_, how) => (v, t) => { log.push(how); if (!how.startsWith("cancel")) writes.push([v, t]); },
+    set: (_, what, v) => { log.push(what + "="); writes.push([v, clock.now]); return true; } });
+  return { log, gain: param, connect() { log.push("connect"); }, disconnect() { log.push("disconnect"); },
     at: t => writes.reduce((v, [x, when]) => when <= t ? x : v, 1) }; };
 
 /** A silent audio context on the test's clock. `booked` keeps each column booked, when, and its five gains; `clicks` each click of a
- *  count, and the gain it goes through. */
+ *  count, and the gain it goes through. `shared` is what every column plays into: the five buses and the master. */
 function silence(g) {
   const clock = { now: 10 }, booked = [], clicks = [];
-  g.actx = { state: "running", get currentTime() { return clock.now; }, resume() {}, createGain: gain };
+  g.actx = { state: "running", get currentTime() { return clock.now; }, resume() {}, createGain: () => gain(clock) };
+  const shared = ["master", "voiceBus", "jamBus", "drumBus", "reverb", "clickBus"].map(name => g[name] = gain(clock));
   g.initAudio = () => {}; g.playRow = () => {}; g.jamStep = () => {}; for (const d of g.DRUMS) d.play = () => {};
   g.clickAt = t => { clicks.push({ t, bus: g.clickBus }); };
   const real = g.bookColumn;
@@ -35,7 +40,7 @@ function silence(g) {
   const run = s => { const end = clock.now + s; while (clock.now < end) { clock.now += 0.025; g.pump(); } };
   /** …until `n` columns are booked: at most 30 s of its time, so a field that never books them fails here and does not hang. */
   const runTo = n => { for (let i = 0; i < 1200 && booked.length < n; i++) run(0.025); assert.ok(booked.length >= n, `${n} columns booked`); };
-  return { clock, booked, clicks, run, runTo };
+  return { clock, booked, clicks, shared, run, runTo };
 }
 function game(t, scope = { kind: "studio" }) {
   const b = buttons(), g = loadGame({ fresh: true, elements: b });
@@ -104,13 +109,13 @@ test("▶ after a ■ is counted in again when the click is set to count in, and
 });
 
 test("■ silences the column booked but not yet begun, on all five of its gains, and lets the one that is sounding ring out", t => {
-  const { g, b, clock, booked, run, runTo } = game(t);
+  const { g, b, clock, booked, shared, run, runTo } = game(t);
   b.play.onclick(); runTo(2);
   const [now, next] = booked; assert.ok(now.t < clock.now && next.t > clock.now, "one sounds, the next is booked ahead");
+  const heardThrough = () => [...now.gains, ...shared].map(x => x.log.join()), before = heardThrough();
   b.play.onclick(); says(g, b.play, false, "■ between the two");
   assert.equal(next.gains.length, 5); assert.deepEqual(next.gains.map(x => x.at(next.t)), [0, 0, 0, 0, 0], "the next attack is never heard");
-  assert.deepEqual(now.gains.map(x => x.writes), [[], [], [], [], []], "the sounding column is left alone");
-  assert.deepEqual(now.gains.map(x => x.connected), [true, true, true, true, true], "…and still connected, or its notes would be cut");
+  assert.deepEqual(heardThrough(), before, "nothing at all is done to what the sounding column is heard through: its notes ring out");
   run(2); assert.equal(booked.length, 2, "and nothing is booked after it");
 });
 
