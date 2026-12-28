@@ -12,6 +12,8 @@ const GARDEN_SAYS={
   saved:"☁️ Your garden is saved in the cloud ✓",
   notSaved:"Your account is made, but your garden isn't in the cloud yet. Keep this page open and press Try again.",
   // The upload was held back for the garden's tempo (cloudPush, D18): the same garden would be held again, so no Try again.
+  // Try again found a garden in the cloud that this card's garden didn't put there (TUN-122): Home has the choice.
+  found:"There is already a garden in the cloud for this account, so nothing was sent. Your garden is still on this device. Press Done, then choose in Home.",
   tempoHeld:"Your account is made, but your whole garden is kept only on this device for now: its tempo can't go up to the cloud as it is. Press Done, then move the Tempo slider, and the game will try again.",
   madeNotIn:"Your account is made, but your garden isn't in the cloud yet. Keep your card, and press Try again on this device to send your garden up.",
   noRandom:"🌱 This browser can't make a garden name. Keep playing as a guest: your garden is saved on this device.",
@@ -44,12 +46,12 @@ const wordsDontOpenIt=e=> authCode(e)==="NotAuthorizedException" && /^Incorrect 
 
 // Makes the account on the card, signs in, uploads. Resumable: called again after a failure, it skips what is
 // done. { ok:true, saved } when signed in (saved: this device's current garden reached the cloud; held too when its
-// tempo kept it from going up, D18); { ok:false,
+// tempo kept it from going up, D18; found when another garden was there already, TUN-122); { ok:false,
 // renamed } when the name is someone else's (a.name is new: show the card again); { ok:false, stop, msg } when
 // sign-ups are closed or full and this card's account was not made; { ok:false, msg } for anything else, to try
 // again with the same card.
 async function createGarden(a,say=()=>{},pick=gardenPick){
-  const password=a.words.join("-");
+  const password=a.words.join("-"); let fresh=false;   // fresh: the account was made in this very go
   if(!a.made && a.uncertain){ say("🌱 Checking your garden…");
     let acct=null;
     try{ acct=sessionAccount(await cogSignIn(a.name,password)); }
@@ -59,7 +61,7 @@ async function createGarden(a,say=()=>{},pick=gardenPick){
       if(!acct || acct.name!==a.name) return { ok:false, msg:GARDEN_SAYS.cantCheck };   // it doesn't: still unsettled, the same card
       a.made=a.signedIn=true; a.uncertain=false; a.sub=acct.sub; } }
   if(!a.made){ say("🌱 Making your garden…");
-    try{ const r=await cogSignUp(a.name,password); a.made=true; a.sub=(r&&r.userSub)||null; }   // the account's permanent id
+    try{ const r=await cogSignUp(a.name,password); a.made=fresh=true; a.sub=(r&&r.userSub)||null; }   // the account's permanent id
     catch(e){
       if(authCode(e)==="UsernameExistsException"){ nextGardenName(a,pick); return { ok:false, renamed:true }; }
       if(signUpTriggerFailed(e)) return { ok:false, stop:true, msg:friendlyAuthError(e,"up") };   // refused: nothing was made
@@ -75,9 +77,12 @@ async function createGarden(a,say=()=>{},pick=gardenPick){
     if(!a.sub) a.sub=acct.sub;
     a.signedIn=true; }
   say("☁️ Saving your garden to the cloud…");
-  const r=await onSignedIn(true,a.name,a.sub);   // only this card's account, by name and id, with its own token
+  // Only this card's account, by name and id, with its own token. On any later go, the card may have been used on another
+  // device meanwhile, so the cloud is read before anything is sent (TUN-122).
+  const r=await onSignedIn(true,a.name,a.sub,{ recheck:!fresh });
   const saved=r.signedIn && r.saved;
   if(r.signedIn && r.held) return { ok:true, saved:false, held:true };   // signed in and writing: only the tempo holds it back
+  if(r.signedIn && r.found) return { ok:true, saved:false, found:true };
   if(!saved) a.signedIn=false;   // the next try signs in with the card again: its session may be gone or replaced
   return { ok:true, saved }; }
 
@@ -151,6 +156,7 @@ function showGardenCard(a,notice){ _gardenCard=a; gardencard.innerHTML="";
     cancel.remove(); addDone();
     if(r.saved){ msg.textContent=GARDEN_SAYS.saved; go.remove(); done.focus(); }
     else if(r.held){ msg.textContent=GARDEN_SAYS.tempoHeld; go.remove(); done.focus(); }   // Try again would send the same garden
+    else if(r.found){ msg.textContent=GARDEN_SAYS.found; go.remove(); done.focus(); }
     else { msg.textContent=GARDEN_SAYS.notSaved; go.textContent="Try again"; go.focus(); } };
   gardencard.append(face,note,tools,kept,msg,actions);
   cardoverlay.style.display="flex"; document.body.classList.add("cardopen"); setCardModal(true);

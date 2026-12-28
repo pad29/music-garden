@@ -130,10 +130,17 @@ let _landingInerted=[];
 function setLandingModal(on){
   for(const el of _landingInerted) el.inert=false; _landingInerted=[];
   if(on) for(const el of Array.from(document.body.children||[])) if(el!==landingoverlay && el!==toastEl && !el.inert && el.tagName!=="SCRIPT"){ el.inert=true; _landingInerted.push(el); } }
-function showLanding(){ landingMain.style.display=""; landingAuth.style.display="none";
+function showLanding(){ landingMain.style.display=""; landingAuth.style.display="none"; document.getElementById("landingwait").style.display="none";
   document.getElementById("landingSignin").style.display = cognitoReady() ? "" : "none";   // hide sign-in if cloud unavailable
   landingoverlay.style.display="flex"; setLandingModal(true); }
 function hideLanding(){ landingoverlay.style.display="none"; setLandingModal(false); }
+// Signed in to an account with no garden in the cloud yet (TUN-122), on a device with no garden of its own to show: the
+// landing says so, since Home, where the choice is, is closed. Playing on starts as ▶ Start playing does.
+const landingWait=document.getElementById("landingwait"), landingPlay=document.getElementById("landingPlay");
+function showLandingWait(){ showLanding(); landingMain.style.display="none"; landingWait.style.display="";
+  document.getElementById("landingWaitMsg").textContent=FIRST_GARDEN.waiting; landingPlay.focus(); }
+landingPlay.onclick=()=>{ hideLanding(); if(!progress.companion) showCompPicker(); else if(!narrateReady) enterPlay(); };
+document.getElementById("landingSignout").onclick=()=>{ doSignOut(); showLanding(); };
 document.getElementById("landingStart").onclick=()=>{ hideLanding(); showCompPicker(); };
 document.getElementById("landingSignin").onclick=()=>{ landingMain.style.display="none"; landingAuth.style.display="";
   document.getElementById("landingUser").focus(); };
@@ -152,13 +159,21 @@ async function doLandingSignIn(){ if(landingBusy) return;
   let r; try{ r=await signInWith(landingUser.value, landingPass.value); }   // pulls cloud progress → applyProgress resumes the game
   finally{ landingBusy=false; landingBackBtn.disabled=false; }
   if(!r.ok){ msg.textContent=r.msg; return; }
-  clearPassBox(landingPass, landingShow); msg.textContent=""; renderPkgs(); hideLanding(); }
+  clearPassBox(landingPass, landingShow); msg.textContent=""; renderPkgs();
+  if(r.waiting) showLandingWait(); else hideLanding(); }
 document.getElementById("landingDo").onclick=doLandingSignIn;
 document.getElementById("landingPass").addEventListener("keydown",e=>{ if(e.key==="Enter") doLandingSignIn(); });
 
+// A stored session, resumed at page load. When its account has no garden in the cloud yet (TUN-122), this device's plays:
+// a device with no friend yet gets the landing's words, then its picker; any other gets a line, and its level's story.
+// A player who has already gone somewhere (Home, a level) is left there.
+async function resumeSession(){ const r=await onSignedIn(false); if(!r.waiting) return;
+  if(!progress.companion && !narrateReady && !homeUp()){ showLandingWait(); return; }
+  if(!homeUp()) toast(FIRST_GARDEN.waitingToast);
+  if(!narrateReady) enterPlay(); }
 // First-load gate: shared link → straight to the studio; signed-in session → resume; else fresh visitor → landing.
 (function(){ if(/[#&](?:s|song)=/.test(location.hash)) return;
-  if(cognitoReady() && userPool && userPool.getCurrentUser()){ onSignedIn(false); return; }   // resume an existing session (narration starts after the cloud load)
+  if(cognitoReady() && userPool && userPool.getCurrentUser()){ resumeSession(); return; }   // resume an existing session (narration starts after the cloud load)
   if(!progress.companion){ showLanding(); return; }                                            // brand-new / signed-out visitor → wait on the landing screen (no narration yet)
   enterPlay();                                                                                 // returning local player lands straight on a level → narrate it now
 })();

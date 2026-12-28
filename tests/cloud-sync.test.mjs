@@ -231,6 +231,10 @@ const answers = (get, put = () => reply(200, { ok: true })) => req =>
   /\/progress$/.test(req.url) ? (req.method === "PUT" ? put(req) : get(req)) : (() => { throw new Error("unexpected " + req.url); })();
 const methods = net => net.requests.map(r => r.method);
 const puts = net => net.requests.filter(r => r.method === "PUT");
+// The other upload besides a sign-up's (TUN-122): the player, on an account with nothing in the cloud, chose this
+// device's garden. The button and its question are garden-card.test.mjs's; this is the run it starts.
+const chosen = (g, name = "ann") => g.onSignedIn(true, name, "sub-" + name, { recheck: true, asked: true });
+const WAITING = /Your garden isn't in the cloud yet\. If it's on another device, open the game there and press “Use this device's garden” in Home\. What you play here stays on this device\./;
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const tick = () => new Promise(r => setImmediate(r));
 // The real server's PUT (backend/src/validate.mjs): it must accept the body, and its GET hands back the stored text
@@ -267,10 +271,26 @@ test("a pull that returns progress loads it, says so, and later saves push the l
   assert.ok(!("name" in JSON.parse(put.body)), "the name stays on this device (TUN-93)");
 });
 
-test("a pull that returns 200 null (nothing saved yet) pushes this device's progress", async () => {
+test("TUN-122: a pull that returns 200 null (nothing saved yet) waits: nothing goes up, now or on a later save, and the garden here stays", async () => {
+  const { g, net, panel, runSaves, queuedSaves } = cloudGame();
+  net.answer = answers(() => reply(200, null), () => assert.fail("a PUT nobody asked for"));
+  const before = g.__window.localStorage.getItem("mg_progress");
+  assert.deepEqual({ ...await g.onSignedIn(false) }, { signedIn: true, saved: false, waiting: true });
+  assert.equal(g.cloudSync, "waiting");
+  assert.match(panel(), WAITING); assert.doesNotMatch(panel(), /syncs across|saved to cloud/);
+  assert.equal(g.__window.localStorage.getItem("mg_progress"), before, "this device's garden is untouched");
+  g.progress.packages.intro.level = 6; g.commitProgress();
+  assert.equal(queuedSaves(), 0, "no push is queued"); await runSaves();
+  assert.equal(await g.cloudPush(), false, "a direct push is refused");
+  assert.equal(lvl(g.Store.get("progress")), 6, "the save lands on this device");
+  await g.onSignedIn(false); await g.onSignedIn(false);   // later loads
+  assert.equal(g.cloudSync, "waiting"); assert.deepEqual(methods(net), ["GET", "GET", "GET"]);
+});
+
+test("the player's choice of this device's garden, with nothing in the cloud, reads once more, then pushes it", async () => {
   const { g, net, panel } = cloudGame();
   net.answer = answers(() => reply(200, null));
-  await g.onSignedIn(false);
+  await chosen(g);
   assert.deepEqual(methods(net), ["GET", "PUT"]);
   assert.equal(lvl(JSON.parse(net.requests[1].body)), 1);
   assert.ok(!("name" in JSON.parse(net.requests[1].body)), "the name stays on this device (TUN-93)");
@@ -544,13 +564,13 @@ test("D18: a damaged gain in this device's own save becomes the default at boot;
   assert.equal(lvl(sent), 4, "with the loaded level");
 });
 
-test("D18: a package-only upload of this device's own garden carries the repaired mix, and the server takes it (sign-up and an explicit-null load)", async () => {
+test("D18: a package-only upload of this device's own garden carries the repaired mix, and the server takes it (sign-up and the player's choice)", async () => {
   for (const up of [true, false]) {
     const local = { ...clone(LOCAL), settings: { mix: { voice: THROWS, band: 0, drums: 0.295, loud: 2 } } };
     const { g, net } = cloudGame({ local });
     net.answer = answers(() => reply(200, null));
-    await g.onSignedIn(up);
-    const body = puts(net); assert.equal(body.length, 1, up ? "the sign-up's one PUT" : "the explicit-null load's one PUT");
+    await (up ? g.onSignedIn(true) : chosen(g));
+    const body = puts(net); assert.equal(body.length, 1, up ? "the sign-up's one PUT" : "the choice's one PUT");
     assert.deepEqual(serverKeeps(body[0].body).settings.mix, { voice: 1, band: 0, drums: 0.295 }, "only the three gains, the damaged one the default");
   }
   // A stored mix that isn't a record is dropped from the device's save: the server would refuse the whole garden.
@@ -666,7 +686,7 @@ test("TUN-165: a gain above 0 and below 1% is labelled <1%, a mute 0%, a whole p
 });
 
 // D18 (missing test 3, as the design follow-up revised it): boot aligns this device's own tempo with the dial.
-test("D18: boot turns this device's stored tempo into the number the dial plays; sign-up and an explicit-null load send it, the server takes it, and a fresh device loads it", async () => {
+test("D18: boot turns this device's stored tempo into the number the dial plays; sign-up and the player's choice send it, the server takes it, and a fresh device loads it", async () => {
   // A plain object converts to text the native range input can't read: it takes its midpoint, 110. An object whose
   // conversion throws is never taken: the dial keeps its starting 108 (GPT's review 10, finding 5).
   const CASES = [["96.5", 96.5, 97], ["the legacy string \"96\"", "96", 96], ["300", 300, 180], ["0, which the dial never took", 0, 108],
@@ -678,8 +698,8 @@ test("D18: boot turns this device's stored tempo into the number the dial plays;
     assert.equal(g.progress.settings.tempo, plays, `${name}: the device's save says what plays`);
     assert.equal(g.Store.get("progress").settings.tempo, plays, `${name}: boot's own first save stores it`);
     net.answer = answers(() => reply(200, null));
-    await g.onSignedIn(up);
-    assert.equal(puts(net).length, 1, `${name}: ${up ? "sign-up" : "explicit null"} sends once`);
+    await (up ? g.onSignedIn(true) : chosen(g));
+    assert.equal(puts(net).length, 1, `${name}: ${up ? "sign-up" : "the choice"} sends once`);
     assert.match(panel(), /— saved to cloud/, name);
     const fresh = await freshDeviceLoads(serverKeeps(puts(net)[0].body));
     assert.equal(+fresh.tempoEl.value, plays, `${name}: the fresh device plays it`);
@@ -689,12 +709,12 @@ test("D18: boot turns this device's stored tempo into the number the dial plays;
 });
 
 const HELD = /your garden is kept on this device for now: its tempo can't go up to the cloud as it is\. Move the Tempo slider, and the game tries again\./;
-test("D18: a tempo the cloud can't take back holds the upload — sign-up and an explicit-null load send nothing, say so truthfully, keep the garden; moving the slider sends it", async () => {
+test("D18: a tempo the cloud can't take back holds the upload — sign-up and the player's choice send nothing, say so truthfully, keep the garden; moving the slider sends it", async () => {
   for (const up of [true, false]) {
     const { g, net, runSaves, panel } = cloudGame();
     g.progress.settings.tempo = 96.5;   // a state only an old garden's load can leave now: boot aligns this device's own
     net.answer = answers(() => reply(200, null), req => (JSON.parse(req.body).settings.tempo === 97 ? reply(200, { ok: true }) : assert.fail("a PUT of the held tempo")));
-    const r = await g.onSignedIn(up);
+    const r = await (up ? g.onSignedIn(true) : chosen(g));
     assert.deepEqual({ ...r }, { signedIn: true, saved: false, held: true });
     assert.equal(puts(net).length, 0, "nothing sent");
     assert.equal(g.cloudSync, "ready", "writes stay on"); assert.equal(g.cloudResting, false, "no outage is reported");
@@ -958,7 +978,7 @@ test("D18: a push waiting for its token checks the garden as it is when the toke
   for (const [from, to, sent] of [[96.5, 97, true], [97, 96.5, false]]) {
     const { g, net, runSaves, panel, holdTokens } = cloudGame();
     net.answer = answers(() => reply(200, null)); g.progress.settings.tempo = 97;
-    await g.onSignedIn(false); const n = puts(net).length;
+    await chosen(g); const n = puts(net).length;
     g.progress.settings = { ...g.progress.settings, tempo: from }; g.commitProgress();
     const release = holdTokens("ann"); const pushing = runSaves(); await tick();
     g.progress.settings = { ...g.progress.settings, tempo: to };   // a new settings object while the lookup waits, as a settings save makes
@@ -1220,8 +1240,9 @@ test("TUN-87: a sign-up whose first save fails says the cloud is resting, never 
   const { g, net, panel } = cloudGame();
   net.answer = routes({ put: () => reply(503, {}) });
   await g.onSignedIn(true);
-  assert.match(panel(), RESTING_SAVE);
-  assert.doesNotMatch(panel(), /⚠️|sync failed|syncs across/);
+  // TUN-122: no garden of this account is in the cloud, so the line doesn't promise that reopening brings one back.
+  assert.match(panel(), /the cloud is resting just now, and your garden isn't in the cloud yet\. .*If you close the page first, open the game here again and press “Use this device's garden” in Home\./);
+  assert.doesNotMatch(panel(), /⚠️|sync failed|syncs across|brings your cloud garden back/);
 });
 
 test("TUN-87: within one sign-in, the newer save's result wins whichever finishes first", async () => {
@@ -1386,7 +1407,7 @@ test("TUN-87: a cloud result never redraws over a sign-in form", async () => {
 test("TUN-87: a sign-up's first save succeeding after a newer save failed does not say 'saved to cloud'", async () => {
   const { g, net, runSaves, panel } = cloudGame();
   const first = deferred(); let n = 0;
-  net.answer = routes({ put: () => (++n === 1 ? first.promise : reply(503, {})) });
+  net.answer = routes({ get: () => reply(200, null), put: () => (++n === 1 ? first.promise : reply(503, {})) });
   const signUp = g.onSignedIn(true); await tick();
   assert.equal(n, 1, "the first save is out");
   g.commitProgress(); await runSaves();
@@ -1426,7 +1447,7 @@ test("TUN-87: signing in from the landing screen against a resting cloud keeps t
 test("TUN-87: a sign-up's first save never says 'saved to cloud' once a newer save began, even if the cloud answers again", async () => {
   const { g, net, runSaves, panel } = cloudGame();
   const first = deferred(); let n = 0;
-  net.answer = routes({ put: () => (++n === 1 ? first.promise : reply(503, {})), songs: () => reply(200, { songs: [] }) });
+  net.answer = routes({ get: () => reply(200, null), put: () => (++n === 1 ? first.promise : reply(503, {})), songs: () => reply(200, { songs: [] }) });
   const signUp = g.onSignedIn(true); await tick();
   g.progress.packages.intro.level = 8; g.commitProgress(); await runSaves();   // B: the changed progress, refused
   assert.deepEqual(await g.cloudSongList(), []);                           // the cloud answers again
@@ -1459,11 +1480,11 @@ test("TUN-87: a save queued while the sign-up's first save is out stops it sayin
 
 // ---------- PR review round 4 (TUN-87) ----------
 test("TUN-87: a 'saved to cloud' already shown goes away once newer progress is queued, and stays away while it hangs", async () => {
-  for (const [what, signUp, get] of [["sign-up", true, undefined], ["sign-in to an empty account", false, () => reply(200, null)]]) {
+  for (const [what, signUp, get] of [["sign-up", true, undefined], ["the player's choice", false, () => reply(200, null)]]) {
     const { g, net, runSaves, panel } = cloudGame();
     const pending = deferred(); let n = 0;
     net.answer = routes({ get, put: () => (++n === 1 ? reply(200, { ok: true }) : pending.promise) });
-    await g.onSignedIn(signUp);
+    await (signUp ? g.onSignedIn(true) : chosen(g));
     assert.match(panel(), /saved to cloud/, what);
     g.progress.packages.intro.level = 8; g.commitProgress();
     assert.doesNotMatch(panel(), /saved to cloud/, `${what}: gone before the debounce fires`);
@@ -1477,7 +1498,7 @@ test("TUN-87: a 'saved to cloud' already shown goes away once newer progress is 
 test("TUN-87: queuing a save never redraws over a sign-in form", async () => {
   const { g, net, signIn, authbox } = cloudGame();
   net.answer = routes({ get: () => reply(200, null) });
-  await g.onSignedIn(false);
+  await chosen(g);
   assert.match(authbox.textContent, /saved to cloud/);
   signIn(null); g.renderAuth(); g.showSignInForm();
   const form = authbox.kids[0];
@@ -2171,7 +2192,7 @@ test("TUN-128 round 3: boot's own resume, its first lookup held: a new sub under
   assert.equal(t.g.cloudSync, "off");
 });
 
-test("TUN-128 round 3 (1): a sign-in begun while boot's resume is still out ends that resume: nothing of ann's lands, and bea's first save is this device's own garden", async () => {
+test("TUN-128 round 3 (1): a sign-in begun while boot's resume is still out ends that resume: nothing of ann's lands, and bea's empty account waits, this device's own garden kept", async () => {
   const ANNS = withLevel(clone(CLOUD), 6);
   const t = cloudGame({ bootUser: "ann", holdBoot: true,
     answer: answers(req => reply(200, req.token.startsWith("token-bea") ? null : clone(ANNS)), () => reply(200, { ok: true })) });
@@ -2189,10 +2210,9 @@ test("TUN-128 round 3 (1): a sign-in begun while boot's resume is still out ends
   assert.equal(JSON.stringify(g.progress), device);
   assert.equal(puts(net).length, 0, "no first save for ann");
   heldB.resolve(); assert.equal((await b).ok, true);
-  const sent = puts(net);
-  assert.equal(sent.length, 1, "bea's cloud copy was empty: her first save");
-  assert.equal(sent[0].token, "token-bea:sub-bea");
-  assert.equal(lvl(JSON.parse(sent[0].body)), local, "this device's own garden, not ann's");
+  assert.equal(puts(net).length, 0, "bea's cloud copy is empty: nothing goes up unasked (TUN-122)");
+  assert.equal(g.cloudSync, "waiting"); assert.equal(net.requests.at(-1).token, "token-bea:sub-bea");
+  assert.equal(lvl(g.progress), local, "this device's own garden, not ann's");
 });
 
 test("TUN-128 round 3: a lookup that saw nobody, or another sub, stays lost even if ann is back before its caller goes on", async () => {
@@ -2231,7 +2251,7 @@ const bigShare = () => ({ v: 3, meta: { title: "Hi", created: 1, updated: 1 }, p
 test("TUN-145: a big share while every account lookup throws says the cloud is resting, raised; local saves after it go on", async () => {
   const { g, net, panel, queuedSaves } = cloudGame();
   net.answer = answers(() => reply(200, null));
-  await g.onSignedIn(false);
+  await chosen(g);
   assert.match(panel(), /Signed in as ann — progress syncs across your devices\. — saved to cloud/, "set-up: the saved row");
   assert.equal(g.cloudResting, false, "set-up: the cloud is awake");
   const toasts = [], raised = [], copied = [], pool = g.userPool, broken = throwingPool();
@@ -2261,7 +2281,7 @@ test("TUN-145: a big share while every account lookup throws says the cloud is r
 test("TUN-145: closing Home while the account lookup throws still empties the panel, so no passphrase stays in it", async () => {
   const homeoverlay = { style: { display: "flex" } }, { g, net, authbox } = cloudGame({ elements: { homeoverlay } });
   net.answer = answers(() => reply(200, null));
-  await g.onSignedIn(false);
+  await chosen(g);
   authbox.appendChild({ textContent: "", value: "acorn map tulip wren" });   // stands for a sign-in form with its words typed in
   const pool = g.userPool; g.userPool = throwingPool();
   try {
