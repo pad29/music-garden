@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadGame, FakeIdToken, cachedIdToken } from "./harness.mjs";
-import { loadQuestGame, continueQuest } from "./helpers/quest-fixtures.mjs";
+import { continueQuest } from "./helpers/quest-fixtures.mjs";
 import { launch } from "./helpers/quest-e6-fixtures.mjs";
 
 const tick = () => new Promise(r => setImmediate(r));
@@ -361,12 +361,12 @@ const QA = "question-and-answer";
 const STORIES = [["a plain level (Garden Basics 2/13)", "intro", 1], ["an echo level (Garden Basics 5/13)", "intro", 4],
   ["a Question & Answer level (6/9)", QA, 5]];
 const button = () => ({ onclick: null, style: {}, textContent: "", title: "", classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {} });
-const BUTTONS = ["play", "listen", "jam", "nextBtn", "speak"];
+const BUTTONS = ["play", "listen", "jam", "nextBtn", "speak", "home"];
 const buttons = () => Object.fromEntries(BUTTONS.map(id => [id, button()]));
 
 /** A level opened with Read aloud on, its story asked for but not yet loaded. */
-function reading(t, pkg = "intro", lvl = 4) {
-  const b = buttons(), { g, log } = game({ elements: b });
+function reading(t, pkg = "intro", lvl = 4, elements = {}) {
+  const b = buttons(), { g, log } = game({ elements: { ...b, ...elements } });
   t.after(() => { if (g.playing) g.stop(); clearTimeout(g.autosaveT); });
   g.speakOn = true; g.narrateReady = true;
   g.openPkg(pkg, lvl);
@@ -374,6 +374,8 @@ function reading(t, pkg = "intro", lvl = 4) {
   assert.equal(story.src, clipOf(g, g.curStage().intro), "the level's story was asked for");
   return { g, log, b, story };
 }
+/** Where a level sits, by its name. */
+const find = name => { const { PACKAGES } = loadGame(); for (const id in PACKAGES) { const i = PACKAGES[id].levels.findIndex(l => l.name === name); if (i >= 0) return [id, i]; } };
 /** From here on: `untouched()` fails if anything stopped a voice, or if a second one began. */
 function watch({ g, log }) {
   const clips = log.clips.length, spoken = log.spoken.length, cancels = log.cancels, clip = g.curClip;
@@ -437,9 +439,8 @@ test("after ▶ Play, the voice still stops: Read aloud off, another level, the 
   }
 });
 
-test("Jam, a reveal and the Jukebox start the field and stop the story, as before", async t => {
-  for (const [what, begin] of [["Jam", r => r.b.jam.onclick()], ["a reveal", r => r.g.runReveal({ sync: true, msg: "Watch" })],
-    ["the Jukebox", r => { r.g.applyRegionInstrument = () => {}; r.g.playSong(r.g.currentSong()); }]]) {
+test("Jam and a reveal start the field and stop the story, as before", async t => {
+  for (const [what, begin] of [["Jam", r => r.b.jam.onclick()], ["a reveal", r => r.g.runReveal({ sync: true, msg: "Watch" })]]) {
     const r = reading(t); r.story.start(); await tick();
     const cancels = r.log.cancels;
     begin(r); await tick();
@@ -449,34 +450,91 @@ test("Jam, a reveal and the Jukebox start the field and stop the story, as befor
   }
 });
 
-test("in a quest, ▶ Play leaves the narrator going, and the quest's own playback buttons stop it", async t => {
-  for (const [what, press, goesOn] of [["▶ Play", (g, b) => b.play.onclick(), true],
-    ["Play the whole song", g => assert.equal(g.performQuestAction("play-whole", { versionId: "A" }).ok, true), false]]) {
-    const b = buttons(), g = loadQuestGame({ fresh: true, elements: b }), log = voices(g.__window);
-    t.after(() => { if (g.playing) g.stop(); clearTimeout(g.autosaveT); });
-    g.speakOn = true; g.narrateReady = true;
-    assert.equal(g.startQuestRun("firefly-crossing").ok, true);
-    const story = log.clips.at(-1); assert.equal(story.src, clipOf(g, g.curStage().intro), "the phase's text was asked for");
-    story.start(); await tick();
-    press(g, b); await tick();
-    assert.equal(g.playing, true, `${what}: the field plays`); assert.equal(!story.paused, goesOn, what);
-  }
+// The Studio has no story, so only its first visit has anything to read: the guitar's card. (An empty story stops the
+// voice before start() is reached: without the card this would pass whatever start() did — GPT, PR review round 1.)
+test("a Jukebox song on the first visit to the Studio stops the guitar's introduction, as before", async t => {
+  const instroverlay = { style: { display: "none" } }, r = reading(t, "intro", 4, { instroverlay });
+  assert.ok(!r.g.progress.instruments.includes("guitar"), "the guitar is still to be met");
+  let atStart; const start = r.g.start; r.g.start = o => { atStart = sounding(r.log).map(c => c.src); start(o); };
+  r.g.playSong(r.g.currentSong()); await tick();
+  assert.deepEqual(atStart, [clipOf(r.g, r.g.INSTR_INFO.guitar.intro)], "its introduction had begun");
+  assert.equal(r.g.playing, true); assert.deepEqual(sounding(r.log), []);
 });
 
-test("hearing a quest's path, and its finale, stop the narrator, as before", async t => {
-  const f = launch(t, "firefly-crossing"), { g } = f, log = voices(g.__window);
-  for (let phase = 0; phase < 2; phase++) { f.ready(); assert.equal(continueQuest(g).ok, true); }
-  g.speakOn = true; g.narrateReady = true;
-  const stops = async (what, act) => {
-    g.narrate(g.curStage().intro); const story = log.clips.at(-1); story.start(); await tick();
-    act(); await tick();
-    assert.equal(g.playing, true, `${what}: the field plays`); assert.equal(story.paused, true, what);
-    g.stop();
-  };
-  for (const versionId of ["A", "B"]) {
-    await stops(`path ${versionId}`, () => assert.equal(g.performQuestAction("pick", { versionId }).ok, true));
-    f.receipt(versionId, "audition");
-  }
-  const offered = g.performQuestAction("offer"); assert.equal(offered.ok, true, offered.code);
-  await stops("the finale", () => assert.equal(g.questShowFinale(f.id), true));
+// Two reveals sound without start(): they relied on ▶ Play, which wins the level, having hushed the story already.
+test("Breathing Grove won during its story: the famous tune stops the story, and its credit is still read", async t => {
+  const r = reading(t, ...find("Breathing Grove")), { g, log } = r, w = g.__window; r.story.start(); await tick();
+  g.voice = () => {};
+  const real = w.setTimeout, held = [];
+  w.setTimeout = (fn, ms, ...a) => ms === 450 || ms > 2000 ? (held.push({ fn, ms }), 0) : real(fn, ms, ...a);
+  t.after(() => g.clearFamousTimers());
+  g.curStage().hint(); r.b.play.onclick(); await tick();
+  assert.equal(g.levelDone, true, "▶ Play won the level"); assert.equal(r.story.paused, false, "with the story still going");
+  g.closePow();
+  const reveal = held.find(x => x.ms === 450); held.length = 0; reveal.fn(); await tick();
+  assert.equal(r.story.paused, true, "the tune has the garden to itself"); assert.deepEqual(sounding(log), []);
+  const credit = held.reduce((a, b) => a.ms > b.ms ? a : b); credit.fn();
+  assert.deepEqual(sounding(log).map(c => c.src), [clipOf(g, g.FAMOUS.charleston.credit)], "the credit, after it");
 });
+
+test("the Tower's reveal stops the story", async t => {
+  const r = reading(t); r.story.start(); await tick();
+  r.g.voice = () => {}; r.g.toolbox.push({ offs: [0, 2, 4], midis: [60, 64, 67] });
+  r.g.structureReveal(); assert.equal(r.story.paused, true);
+});
+
+// A quest's text has no baked clip, so its narrator is the browser's voice; the baked case is run too.
+for (const spoken of [true, false]) {
+  const how = spoken ? "the browser's voice" : "a baked clip";
+  /** Reads the quest's current text; `goesOn(what)` and `stopped(what)` say what became of it. */
+  const narrator = async (g, log, story) => {
+    if (spoken) story.missing(); else story.start();
+    await tick();
+    if (spoken) assert.equal(log.spoken.at(-1), g.toSpeech(g.curStage().intro));
+    const cancels = log.cancels, n = log.spoken.length;
+    return { goesOn: what => { assert.equal(log.cancels, cancels, what); assert.equal(log.spoken.length, n, what); if (!spoken) assert.equal(story.paused, false, what); },
+      stopped: what => { assert.ok(log.cancels > cancels, what); assert.equal(log.spoken.length, n, what); if (!spoken) assert.equal(story.paused, true, what); } };
+  };
+  const questReading = async (t, prepare = () => {}) => {
+    const b = buttons(), f = launch(t, "firefly-crossing", { elements: b }), { g } = f, log = voices(g.__window);
+    prepare(f);
+    g.speakOn = true; g.narrateReady = true; g.renderStage();   // the quest is resumed: its text is read
+    return { ...f, b, log, voice: await narrator(g, log, log.clips.at(-1)) };
+  };
+
+  test(`in a quest read by ${how}: ▶ Play leaves the narrator going, and "Play the whole song" stops it`, async t => {
+    const q = await questReading(t);
+    q.b.play.onclick(); await tick();
+    assert.equal(q.g.playing, true); q.voice.goesOn("▶ Play");
+    assert.equal(q.g.performQuestAction("play-whole", { versionId: "A" }).ok, true); await tick();
+    assert.equal(q.g.playing, true); q.voice.stopped("the whole song");
+  });
+
+  test(`in a quest read by ${how}: after ▶ Play, the next phase and Home stop the narrator`, async t => {
+    for (const [what, prepare, leave] of [
+      ["the next phase", f => f.ready(), q => assert.equal(continueQuest(q.g).ok, true)],
+      ["Home", () => {}, q => q.b.home.onclick()]]) {
+      const q = await questReading(t, prepare);
+      q.b.play.onclick(); await tick(); q.voice.goesOn(`${what}: ▶ Play first`);
+      leave(q); await tick(); q.voice.stopped(what);
+    }
+  });
+
+  test(`in a quest read by ${how}: a refused step leaves the narrator going`, async t => {
+    const q = await questReading(t);
+    assert.equal(continueQuest(q.g).ok, false); await tick(); q.voice.goesOn("refused");
+  });
+
+  test(`in a quest read by ${how}: hearing a path, and the finale, stop the narrator`, async t => {
+    const q = await questReading(t, f => { for (let i = 0; i < 2; i++) { f.ready(); assert.equal(continueQuest(f.g).ok, true); } }), { g, log } = q;
+    const again = async () => { g.narrate(g.curStage().intro); return narrator(g, log, log.clips.at(-1)); };
+    let v = q.voice;
+    for (const versionId of ["A", "B"]) {
+      assert.equal(g.performQuestAction("pick", { versionId }).ok, true); await tick();
+      assert.equal(g.playing, true); v.stopped(`path ${versionId}`); g.stop(); q.receipt(versionId, "audition"); v = await again();
+    }
+    const offered = g.performQuestAction("offer"); assert.equal(offered.ok, true, offered.code);
+    assert.equal(g.questShowFinale(q.id), true); await tick();
+    assert.equal(g.playing, true); v.stopped("the finale");
+  });
+}

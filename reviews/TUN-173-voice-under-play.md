@@ -24,7 +24,7 @@ stands: ▶ Play never starts a voice, it only stops ending one.
 - *■ Stop* does not stop the voice today, and still does not. TUN-174's restart is a click on ▶ Play too: if it calls `start()`, it passes
   `keepVoice` as well. Whichever pull request is second checks this.
 
-**Files.** `js/playback.js` (two lines and the comment); `tests/narration.test.mjs`; `DESIGN.md` and `README.md` (the narration entries).
+**Files** (as planned; PR review round 1 added four more). `js/playback.js` (two lines and the comment); `tests/narration.test.mjs`; `DESIGN.md` and `README.md` (the narration entries).
 
 **Tests**, on the real buttons' handlers, with the fake voices of `tests/narration.test.mjs`:
 
@@ -52,6 +52,8 @@ laptop; 🔊 Listen has the same mix there today, so it is a fair preview of 1A.
 
 ## Choices I made that the owner might overrule
 
+- 🏠 Home opened over an ordinary level leaves the voice going, with ▶ Play pressed or not, as `main` does without it: the field plays on
+  under Home too. Leaving a quest for Home stops both. The alternative is that Home always stops the voice.
 - ▶ Play leaves whatever is being read, a famous tune's spoken credit included, as 🔊 Listen does. A credit not yet begun is still dropped
   by ▶ Play, as today.
 
@@ -66,7 +68,7 @@ laptop; 🔊 Listen has the same mix there today, so it is a fair preview of 1A.
 ## Build and tests (Claude)
 
 Built as planned: `start()` calls `stopSpeech()` unless it is passed `keepVoice`, and ▶ Play's click passes it. 13 new tests in
-`tests/narration.test.mjs`, on the real buttons' handlers, with the real `start()`.
+`tests/narration.test.mjs` (22 after PR review round 1), on the real buttons' handlers, with the real `start()`.
 
 - **On `main`'s behaviour** 8 of them fail: every one that presses ▶ Play and expects the voice to go on. The 🔊 Listen tests pass there, as
   they should: nothing covered it before.
@@ -90,3 +92,52 @@ recorded.
 **Not verified:** the mix by ear, a phone, Safari, Firefox, and `file://` (no asset loading changed).
 
 ## PR review
+
+### Round 1 (`gpt-6.3-astra`, effort high, on `4ccdea5`): changes requested
+
+<details><summary>GPT's review, verbatim</summary>
+
+## Required changes
+
+1. **High — A quest's previous story continues into the next phase.** `js/quest-run.js:453`, `js/quest-shell.js:290–300`. Resume a Firefly Crossing run whose first phase already qualifies for advancement. Press ▶ Play during narration, then **Make another way across**. The phase changes through `questPaintField()`, bypassing `renderStage()` and `stopSpeech()`. The previous phase's instructions continue over the new one. Stop the outgoing narration on successful advancement.
+
+2. **Medium — Leaving a quest can leave its narrator speaking over Home.** `js/quest-shell.js:417–420`. Enter a quest, press ▶ Play during narration, then open Home. `leaveQuest()` stops the transport but leaves speech untouched. Previously Play had already silenced it. Stop narration on quest exit.
+
+3. **Medium — A famous-tune reveal can inherit the level's narration.** `js/famous.js:270–275`, `js/level-engine.js:248`. Open *Breathing Grove*, immediately press Hint, Play, and claim the power card. The automatic reveal starts 450 ms later through `playFamous()`, which bypasses `start()` and never calls `stopSpeech()`. The introduction can continue over the reward. This contradicts the reveal guarantee in `reviews/TUN-173-voice-under-play.md:23`. Preserve the existing delayed-credit rules.
+
+4. **Medium — The Jukebox regression test passes with the wrong playback policy.** `tests/narration.test.mjs:440–448`. The test disables `applyRegionInstrument()`. Entering the Studio then calls `narrate("")`, which already stops the old story before `start()` runs. Giving the Jukebox `keepVoice:true` would still pass. Exercise the first-visit guitar introduction that the review record explicitly identifies.
+
+## Missing tests
+
+1. Resume an advancement-ready quest, press Play during actual browser-voice fallback, advance, and assert cancellation of the outgoing narration.
+2. Press Play during quest narration, leave through Home, and assert silence.
+3. Complete *Breathing Grove* during narration and trigger its real delayed famous-tune reveal. Assert the story stops and the credit remains eligible.
+4. Play a Jukebox song on first Studio entry with the guitar still locked. Assert its discovery narration is stopped by playback.
+5. Exercise quest Play, whole-song playback, path audition and finale with `story.missing()` and cancellation counts. The current quest tests at `tests/narration.test.mjs:452–481` simulate successful baked clips, although shipped quest text uses browser speech.
+
+## Notes
+
+- The explicit `keepVoice` option is sound. The ordinary Play and Listen paths preserve narration without changing loudness, fallback selection or TUN-169's opening-call fade.
+- `tests/narration.test.mjs:392` checks transport state only. The default harness audio clock cannot book field notes. Existing opening-melody tests and the author's browser evidence provide complementary coverage.
+- No hard-invariant conflict found. This was a read-only source review of the requested SHA. I did not execute PR code or independently verify browser audio.
+
+**CHANGES REQUESTED**
+
+</details>
+
+**My answers.** All four findings agreed, and all five missing tests added.
+
+1. **High — a quest's story over its next phase: agreed, fixed.** `continue` calls `stopSpeech()` once the phase has advanced; a refused step
+   leaves the voice alone. `main` has the same overlap when ▶ Play was not pressed, and that is fixed with it.
+2. **Medium — a quest's narrator over Home: agreed, fixed** in `leaveQuest()`. Home over an ordinary level is a different case (*Choices*).
+3. **Medium — a famous tune over the story: agreed, fixed** in `playFamous()`. `narrateSeq` does not move, so TUN-121's credit is still read.
+4. **Medium — the Jukebox test proved nothing: agreed.** It now meets the guitar's card for real, and checks that its introduction had begun
+   when `start()` was called.
+
+**One GPT did not list, found while checking 3:** the Tower's reveal (`structureReveal()`) also sounds without `start()`. Fixed and tested.
+
+**Mutations on the round's changes:** 5, all caught: each of the four new calls taken out, and `keepVoice` given to the Jukebox. The quest
+tests run twice, with the browser's voice (what a quest really uses) and with a baked clip.
+
+**The suite:** the full local run on `4ccdea5` was stopped by its 15-minute limit, on a machine short of memory with other sessions'
+suites running. It showed four failures, in tests that use a time budget or a mutation audit; CI's full run on the same commit passed.
