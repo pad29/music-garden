@@ -852,7 +852,7 @@ Safari or phone was used.
 for keys and accessibility) is the thorough answer, but it is a new control with touch and accessibility checks on real
 devices: a ticket of its own, probably L.
 
-### C with one added rule (GPT has not read this)
+### C with one added rule, as first tried (written up as C+ below; GPT has not read this)
 **While a tune has the slider, landing on the tune's own number chooses nothing,** until a move is finished (`change`). Every other
 move by hand counts at once, as in C. The game remembers the number it last put there for a tune, and the player's own from before.
 There is no tracking of pointers, keys or time. GPT accepted the same idea in round 1 ("dragging back to the starting number
@@ -877,3 +877,54 @@ What the next settings save stores, the player's own being 108:
 Trial result: the cloud suite passed; two tests in `tests/own-tempo.test.mjs` failed, both written for the drag tracking. One
 reaches 40 by keys with no `change` in between, and stops there, so its later cases did not run. The other expects a save on
 release when no `change` comes, the gap in the seventh row. GPT asks that such assertions not be weakened merely to pass.
+
+## The proposal (C+), for GPT's design review if the owner asks for one
+**Not built, and not yet read by GPT.** Whether to go this way is the owner's choice (*Owner's decisions*, item 4). It is C, with one
+rule more. Everything else on the branch stays: `ownTempo`, D40's loads and entries, the boot correction.
+
+**The rule.** Every move of the slider by hand counts at once. The exception: while a song, a famous tune, an undo or the arc
+reveal's band has put its tempo on the slider, a move that lands on exactly that number chooses nothing, and the player's own
+goes back to what it was before. A finished move (`change`) ends the exception.
+
+```js
+let lentTempo=null, ownBefore=ownTempo;   // the number the game last put on the slider, and the player's own from before the hand moved it
+function lendTempo(v){ tempoEl.value=v; lentTempo=+tempoEl.value; ownBefore=ownTempo; }     // a song, a reveal, undo and redo, the arc reveal's band
+function keepOwnTempo(){ ownBefore=ownTempo=+tempoEl.value; }                               // boot, a cloud tempo, a groove, Jam on
+function playAtOwnTempo(){ tempoEl.value=ownTempo; lentTempo=null; }                        // a level, an empty Studio
+tempoEl.oninput=()=>{ ownTempo=+tempoEl.value===lentTempo ? ownBefore : +tempoEl.value; Transport.retime(); drawTempoTip(); };
+tempoEl.onchange=()=>{ lentTempo=null; saveUserSettings(); questCommitSetting("tempo"); };
+```
+**Deleted:** `tempoDrag`, `tempoUnsaved`, the added `pointerdown`, `keydown` and `pointerup` listeners, and the timer. **Changed to call
+`lendTempo`:** `applySong` (`js/save-share.js`), `placeFamous` (`js/famous.js`), `restoreSnapshot` (`js/doc-model.js`), `playAtGrooveTempo`.
+
+**What it fixes that `main` gets wrong:** this ticket's bug; a cancelled drag of a tune's slider (Firefox's Escape), alone, before a
+level or after picking a groove; a song landing mid-drag being saved as the player's. The table above has each, as replayed.
+
+**What stays wrong, against `main`:**
+| Case | `main` | C+ |
+|---|---|---|
+| Firefox: a tune's slider dragged, an arrow key mid-drag, Escape | the tune's tempo is saved | the same |
+| Firefox: a tune's slider dragged, another song lands, Escape | the first tune's tempo is saved | the same |
+| A song lands mid-drag and no `change` comes | the song's tempo is what the next save stores | the hand's number is, but not until that save |
+| Another setting changed mid-drag, then Escape | 120 stored, then the tune's 40 | 120 stored, then the player's own |
+| A touch the phone cuts off | the number under the finger counts | the same |
+| Dragged off the tune's number and back in one drag | chooses it | chooses nothing: by the rule |
+| **Worse than `main`:** after a tune, a groove, Jam or a cloud garden sets the tempo, and the first move after it goes to exactly the tune's number | chooses it | ignored once; a second move works. From reading the sketch, not replayed |
+
+The last row can be closed by ending the exception at a groove, Jam or cloud load, but then Escape after one of them brings
+finding 2 back. I would keep it as sketched: one ignored move, on one number, against a lost choice.
+
+**GPT's eight findings on C and D:**
+| Finding | C+ |
+|---|---|
+| 1. High: a cancelled famous tempo survives undoing the reveal | **Answered** for Escape and a restoring touch cancel; not after an arrow key mid-drag |
+| 2. High: a cancelled drag overwrites a newer choice | **Answered** for the cancel (Ballad replayed; the cloud test passes). **Not** for a release that re-reads 120: I dispute that it is wrong |
+| 3. Medium: an unfinished move can reach disk and the cloud | **Not answered;** memory is right and the next save corrects it. As on `main` |
+| 4 to 7. High: D's late loads, hold, sync and waits | **Do not apply:** no load waits |
+| 8. Medium: the false "not saved" in a quest | **Not answered here:** TUN-181 |
+
+**Tests:** GPT's missing tests 1 to 6 and 8 as event sequences; 7 only where C+ has a rule for it; 9 needs real browsers. Of the
+two tests that failed in the trial, the keys case gets the `change` that browsers send with each key. The late-song case
+would assert what C+ does (right in memory, stored by the next save), and that is weaker than today's assertion: the owner
+should know it. **Where to attack:** a real order of events in which a player's finished choice equals `lentTempo` and is
+ignored, or a cancel that restores a number other than `lentTempo`.
