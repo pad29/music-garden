@@ -1334,3 +1334,191 @@ checks that a finished move after the garden landed is what is stored and upload
 throwaway copy: six caught; the seventh (a move of the slider no longer retimes what is playing) was caught by nothing, on `main` either, so the
 first test now checks it. Browser, on these files: 110 set, *Taps* at 40, read-aloud off, reload: 110. A real drag off *Taps*' 40 to 155, reload: 155.
 Not checked: Firefox, Safari, a phone, a screen reader, sound, sign-in on a preview.
+
+## PR review round 3 of 4 (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `1582931`) — changes requested (one High)
+<details><summary>GPT's review, verbatim</summary>
+
+# PR #269 — TUN-166, review round 3
+
+**Changes requested.** One High and two Medium findings outside the four accepted faults. One Low documentation finding.
+
+Reviewed `15829313dbcb946fe699c1af216a2ac133eab2b2` against `origin/main` at `0411016`, including the TUN-166 delta since `f870def`. I excluded the merged TUN-173 and TUN-174 work.
+
+The original Jukebox bug is fixed. The implementation follows design C as selected by D47. The remaining disagreement concerns the consequences of that design.
+
+## 1. Findings requiring changes
+
+### 1. High — Cancelling an earlier drag can overwrite a newer preference, including the cloud garden's
+
+`js/playback.js:400–415,423–426,499` · `js/cloud.js:247–249` · `js/persistence.js:30–32`
+
+This is the explicitly unaccepted relative of fault 1.
+
+1. Start a signed-in session with local tempo 108 and a delayed cloud garden containing 96.
+2. Drag the slider to 120 and hold it.
+3. The cloud garden arrives. Both the slider and `ownTempo` become 96.
+4. Cancel the original drag with Escape in Firefox.
+5. Toggle read-aloud and allow the cloud save to finish.
+
+The slider and `ownTempo` return to **108**. The settings save can overwrite the cloud's 96 with 108.
+
+No borrowed song is necessary. Starting from Taps makes the consequence worse because the replacement can be **40**. Picking Ballad at 78 or turning Jam on during the drag exposes the same ownership error.
+
+Firefox [records the drag's starting value](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3343-L3357) and [restores it on cancellation through the ordinary input path](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3374-L3425).
+
+**Main:** Same underlying failure. A subsequent playback assignment can repair what main's next settings save reads. The independent preference here can preserve the mistaken choice across that assignment.
+
+**Required change:** A cancelled earlier gesture must not supersede an intervening cloud tempo, groove selection or Jam-on choice. A genuine subsequent adjustment must still work.
+
+The existing D47 handlers cannot reliably distinguish those cases. That remains an objection to the selected design, even though the implementation follows it.
+
+### 2. Medium — A deliberate choice can fail to persist without any song arriving
+
+`js/playback.js:426,499` · `tests/own-tempo.test.mjs:112–118`
+
+1. Save 108.
+2. Play Taps at 40.
+3. In one continuous drag, move to 120 and deliberately return to 40.
+4. Release and reload without changing another setting.
+
+D47 recognizes 40 as the player's choice. Entering a level immediately uses 40. Reloading can instead restore **108**.
+
+The test at line 115 supplies a `change` through `p.tempo(TAPS)`. Its assertion that the choice was saved by its own change therefore assumes the event whose absence causes the failure.
+
+[Chromium compares against the value before the first user edit](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/text_control_element.cc#L372-L415). [Firefox compares against its recorded starting value](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L2614-L2643). Both can suppress `change` here.
+
+There is also a keyboard variant. Focus the slider at 108, let a cloud garden set it to 107, then press ArrowRight once. Firefox can retain the focused baseline of 108 through the [programmatic assignment](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L1744-L1764). The genuine adjustment restores ownership of 108 in memory without necessarily saving it.
+
+Neither sequence is accepted fault 4. Neither requires a song to land during the adjustment.
+
+**Main:** Same immediate-reload exposure. Round 2 deliberately treated a return to the starting value as choosing nothing. D47 expressly changes that rule, and the new test claims persistence.
+
+**Required change:** Preserve a completed deliberate choice across reload even when the browser suppresses `change`, without treating cancellation as confirmation. Correct the test's claim about the event sequence.
+
+### 3. Medium — An interrupted touch can establish a preference without any intervening settings save
+
+`js/playback.js:423–426,499` · `js/doc-model.js:212` · `js/persistence.js:30–32`
+
+1. Set 108 and plant a seed.
+2. Start dragging the slider to 120 on a phone.
+3. Have the operating system interrupt the gesture.
+4. Undo the seed edit, restoring the slider to 108.
+5. Toggle read-aloud and reload.
+
+Where the interruption leaves the last input intact, this branch saves **120**, despite the slider having returned to 108.
+
+[Chromium's touch handler](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/html/forms/slider_thumb_element.cc#L331-L376) has no corresponding rollback for `touchcancel`. [iOS WebKit handles cancellation alongside release](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/shadow/SliderThumbElement.cpp#L327-L375) and can dispatch `change`, allowing storage immediately on interruption.
+
+This is outside all four accepted faults. There is no borrowed tune, matching incoming song, mid-drag settings change or completed choice coinciding with a song load.
+
+**Main:** The interrupted value can be retained there too. In the seed-undo sequence, however, main's subsequent settings save reads the restored 108. This branch retains 120 independently. That is a regression beyond the simple comparison recorded at `reviews/TUN-166-tempo-ownership.md:1325`.
+
+**Required change:** Prevent an interrupted adjustment from surviving as a preference when it was never completed. Handle both cancellation without another event and cancellation followed by native `change`.
+
+### 4. Low — Several current comments and test descriptions overstate the guarantees
+
+- `js/playback.js:423–425,499` describes browser cancellation as indistinguishable and `change` as a deliberate set. The two value handlers cannot reliably establish intent, but cancellation events do exist and cancellation can produce `change`.
+- `tests/own-tempo.test.mjs:2,5–6` says “Jam pressed” and that saving always uses the read-aloud toggle. Jam **on** is the writer, and multiple tests now inspect the slider's own save or call `saveUserSettings()` directly.
+- `tests/own-tempo.test.mjs:146` says “until the next save.” Only a **settings** save can reconcile the preference. A package save preserves the existing settings.
+- `tests/README.md:144–146` makes an unconditional claim about a borrowed tempo never overwriting the cloud garden. Finding 1 contradicts it.
+
+**Required change:** Qualify the guarantees and describe the actual handlers and test boundaries.
+
+## 2. Accepted faults — separate from required changes
+
+I am excluding these four faults from the reasons for requesting changes.
+
+| Fault | Assessment |
+|---|---|
+| **Accepted fault 1** | Correctly demonstrated at `tests/own-tempo.test.mjs:136–140`. The cancellation adopts 40 in memory. A later settings save persists it. The statement about main's undo repairing it applies to an undoable reveal. A Jukebox load clears the journal. |
+| **Accepted fault 2** | Correctly represented at lines 141–145. With no restoring input, the unfinished 120 survives independently of the slider's 96. Persistence follows the next settings save. |
+| **Accepted fault 3** | Correctly represented at lines 146–149. The unfinished value can also reach the cloud and survive subsequent package saves. The test only establishes the local-storage case. |
+| **Accepted fault 4** | Correctly represented for the matching-start case at lines 141–145. The wording in `DESIGN.md:195` appropriately allows a broader incoming-song case. WebKit can suppress `change` after a different-tempo assignment too. |
+
+The combined test for faults 2 and 4 is legitimate as a test of the same observable application state. It does not establish that every browser produces the same event sequence on release and cancellation.
+
+The general statement in `DESIGN.md:195` that the browser cannot tell the game a drag was cancelled is too broad. The reliable limitation is that `input` and `change` alone cannot establish the distinction.
+
+## 3. Round 2 disposition
+
+| # | Previous finding | Round 3 |
+|---|---|---|
+| 1 | Unrelated keypress defeats cancellation | **Gone as a tracking defect.** The borrowed-tempo cancellation outcome is accepted fault 1. |
+| 2 | Cancellation without restoring `input` | **Partly accepted, partly still there.** Matching incoming song is accepted fault 2. Interrupted touch remains finding 3 above. |
+| 3 | Non-primary finger bypasses tracking | **Gone as a tracking defect.** Every native input now follows the same rule. A deliberate return can still lose persistence, finding 2 above. |
+| 4 | Previous release timer saves a later gesture | **Gone.** No fallback timer remains. |
+| 5 | Release without `change` leaves stale drag ownership | **Gone.** No gesture record can reject a later accessibility adjustment. |
+| 6 | Unrelated settings save preserves a subsequently cancelled choice | **Accepted fault 3.** The old reconciliation mechanism is gone. |
+
+The two additional round 2 test requests concerning quest artifact identity and pending rescue/opening playback have been addressed satisfactorily. The artifact test now identifies the actual saved quest melody beside a decoy. The playback test checks a pending rescue, populated destinations and booked note times.
+
+## 4. D47 conformity and the replaced cloud test
+
+**The implementation matches D47.** I found no surviving `tempoDrag`, `tempoUnsaved`, ownership-related pointer listeners, key listener or release timer in active code or tests.
+
+The remaining `tempoTip.drag`, pointer, touch and keyboard listeners at `js/playback.js:435–492` belong to the pre-existing tempo-number display. They do not participate in preference ownership. Earlier designs quoted in the historical review record are appropriate to retain.
+
+The D40 song-loading distinction, level and empty-Studio resets, lesson-step exception, boot correction and separation of scripted versus player-selected groove tempo look sound.
+
+The replacement at `tests/cloud-sync.test.mjs:786–795` is **accurate but materially weaker**:
+
+- It verifies that the arriving 96 supersedes the unfinished 120.
+- It verifies that a subsequent `input` **with `change`** at 40 stores and uploads 40.
+- It does not verify cancellation, a subsequent input without change, or preservation of the garden after an unrelated settings save.
+
+Its comment acknowledges the cancellation problem. The replacement is therefore honest about its coverage. It does not resolve finding 1, and the previous regression assertion was valuable.
+
+The existing redundant quest transaction problem remains independently reproducible by static tracing through `js/quest-shell.js:406`, `js/doc-model.js:191–202` and `js/quest-run.js:49,467`. I continue to accept its separate treatment under TUN-181. I found no additional quest commit introduced here.
+
+## 5. Missing tests
+
+These are application-level cases the existing harness can exercise. Native event generation remains a separate verification matter.
+
+1. **Cloud replacement followed by rollback.** Start at ordinary 108 and separately at borrowed 40. Input 120, apply cloud 96, supply the restoring input without `change`, then toggle read-aloud. Check ownership, stored progress, uploaded body and a fresh device. Preserve the genuine subsequent-choice control.
+2. **Groove and Jam replacement.** Repeat the intervening replacement with Ballad and Jam-on. Check both cancellation and a genuine subsequent adjustment.
+3. **Return without `change`.** Taps, input 120, input 40, no `change`. Check immediate ownership, storage before another save, level entry and reload separately. The current line 115 forces the successful path.
+4. **Focused keyboard adjustment after cloud replacement.** Begin at 108, apply 107, input 108 without `change`. Check storage and reload separately from a later settings save.
+5. **Interrupted touch consequences.** Exercise the application state after the last input, both with and without a subsequent `change`. Undo an ordinary seed edit and check ownership, storage and reload. Include a quest draft to distinguish preference persistence from song edits.
+6. **Different-tempo late song without `change`.** Start at 96, input 120, receive 150, omit `change`. Assert playback and serialized song at 150, ownership at 120, storage still at 96 and the subsequent settings save at 120. The existing different-tempo case at lines 228–231 always calls release.
+7. **Accepted fault 3 through cloud sync.** Save another setting mid-drag, flush the debounce, restore the starting input, perform a package save, then perform a settings save. Check which number each upload carries.
+8. **Jam-on persistence in isolation.** At lines 279–287 the Jam branch replaces the selected tempo with 133 before the next settings save. Also test Jam-on followed directly by read-aloud, upload and reload.
+
+For cases where the application requires a reliable cancellation or completion signal, the harness can test the resulting application logic once that distinction exists. Supplying invented native events cannot establish browser behavior.
+
+### Unverified
+
+- Firefox Escape, touch cancellation, focused keyboard adjustments and release-coordinate resampling.
+- A stationary Firefox release when the cloud load changes the centered settings row's geometry. [Firefox calculates the release value using the current range geometry](https://github.com/mozilla-firefox/firefox/blob/main/layout/forms/nsRangeFrame.cpp#L259-L338), so a value the player never selected remains possible.
+- Chromium and Safari touch interruption, multiple pointers, pen input and assistive adjustments.
+- Real sign-in and cloud synchronization, phone interaction and sound by ear.
+
+This was a read-only review. I inspected both diffs and browser implementation sources. I changed no files, ran no tests and executed no PR code. The reported suite and browser results are the author's evidence, not independent reproductions.
+
+Changes requested on 15829313dbcb946fe699c1af216a2ac133eab2b2
+
+</details>
+
+### My answers (PR review round 3)
+**Stopped here, nothing fixed:** the High is not one of the owner's four accepted faults, so it goes back to the owner first. GPT confirms the
+ticket's bug is fixed and that the build is what D47 describes. I replayed its findings 1 to 3 in the test harness, on `main` and on this
+branch, supplying the events GPT describes; no real Firefox, Safari or phone. The number stored by the next settings save:
+
+| Finding | Sequence | `main` | This branch |
+|---|---|---|---|
+| 1 | 108, drag, cloud garden at 96 lands, cancel | 108 | 108 |
+| 1 | *Taps*, drag, cloud garden at 96 lands, cancel | 40 | 40 |
+| 1 | *Taps*, drag, *Ballad*, cancel, then a song at 150 loads | 150 | **40** |
+| 2 | *Taps*, one drag to 120 and back to 40, no `change`: reload at once | 108 | 108 |
+| 3 | 108, a seed, a touch cut off at 120, undo | 108 | **120** |
+
+1. **High, a cancelled earlier drag replaces a newer cloud, groove or Jam tempo: agreed.** It is the case I named as outside the four. **I
+   understated it** when I wrote that the live game ends on the same number: it does at that moment, but there a later song or undo moves the
+   number the next save reads, and here the mistaken choice stays.
+2. **Medium, a deliberate return to the drag's first number is not stored at once: agreed,** as on `main`. The next settings save stores
+   it. My test supplies a `change` the browser may not send, so its claim is too strong.
+3. **Medium, an interrupted touch outlives an undo: agreed.** New here: `main` stores 108.
+4. **Low, comments and descriptions too strong: agreed,** all four.
+
+**Missing tests:** all eight agreed; not added yet.
+
+**No small fix covers 1 to 3.** GPT says so for the High, and four designs before it failed on the same point. TUN-182 is the cure for all three.
