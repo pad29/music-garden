@@ -1548,3 +1548,191 @@ claims a `change` within one drag. Each gives the game the events GPT traced; no
 Same outcome, same cause; reported to the coordinator, not claimed as accepted. Missing test 4 records it.
 
 **Checked.** Full suite: 1887 tests, 1881 pass, 0 fail, 6 skipped. Browser: not repeated, as only comments changed in `js/`.
+
+## PR review round 4 of 4 (`gpt-6.3-astra`, `ask.sh` fresh, read-only, on `e8dc65e`) — changes requested (no High; three Medium)
+<details><summary>GPT's review, verbatim</summary>
+
+# PR #269 — TUN-166, review round 4 of 4
+
+**Changes requested.** Three Medium findings outside the seven accepted faults, one of which still needs real-browser confirmation. Two Low findings concern documentation and test coverage.
+
+Reviewed `e8dc65e270835b5439075e0a6bfe7d979ac7582b` against `origin/main` at `0411016`, including the delta since `1582931`.
+
+The original Jukebox bug is fixed. The implementation matches D40 and D47. I confirm that the only game-script changes since round 3 are comments.
+
+## 1. Findings requiring changes
+
+### 1. Medium — A completed keyboard adjustment can still be lost
+
+`js/playback.js:427,488,500` · `js/cloud.js:249` · `tests/cloud-sync.test.mjs:817–821`
+
+1. Resume a signed-in garden with local tempo 108 and a delayed cloud tempo of 107.
+2. Focus the slider while it still displays 108.
+3. Let the cloud garden arrive.
+4. Press ArrowRight once, returning the slider to 108.
+5. Reload without changing another setting.
+
+The player deliberately chose 108. The game recognizes 108 in memory, but the saved preference remains **107**.
+
+Firefox can preserve the focused comparison value through a [programmatic assignment](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L1744-L1764). Its [keyboard handler](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3733-L3795) applies the adjustment and then checks whether to dispatch `change`. The [comparison against the focused value](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L2614-L2644) can suppress that event.
+
+This is outside accepted fault 6. There was no drag, cancellation or ambiguous completion. The player completed a single keyboard action.
+
+**Main** has the same immediate-reload exposure.
+
+**Required change** — Persist an actual completed keyboard adjustment even when native `change` is suppressed. Preserve ordinary keyboard operation, avoid duplicate settings writes and avoid manufacturing quest edits for keys that did not change the value.
+
+I retain the Medium severity from round 3. The new test records the failure but does not resolve it.
+
+### 2. Medium — Cancelling a drag can change a newly arrived song's tempo
+
+`js/boot.js:68–77` · `js/save-share.js:19,87,187–192` · `js/playback.js:427`
+
+1. Start at the player's own 96.
+2. Open a delayed `#song=` link carrying a song at 150.
+3. While waiting, drag the slider to 120.
+4. Let the song arrive. It now occupies the Studio at 150.
+5. Press Escape in Firefox.
+6. Play, save or share the song.
+
+Firefox can restore the drag's original **96**. The incoming song now plays and is serialized at **96**, despite the player cancelling the adjustment that preceded its arrival.
+
+Firefox records the [starting value at drag initiation](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3343-L3357) and [restores that value on cancellation](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3374-L3425).
+
+This is the converse of accepted fault 1. The drag began at the player's own tempo, and the incoming tune loses its tempo. Fault 2 requires the incoming song to land on the starting number. Fault 4 concerns a completed choice.
+
+**Main** has the same playback and song-serialization failure.
+
+**Required change** — Cancelling an adjustment that predates a different-tempo song load must preserve the incoming song's tempo and the previous personal preference. A genuine adjustment after arrival must still be allowed to change the song.
+
+The new different-tempo test stops before the restoring `input` that exposes this case.
+
+### 3. Medium — A stationary release can select a tempo the player never chose
+
+`index.html:53,59,700–733` · `js/cloud.js:249–261` · `js/level-engine.js:107–110` · `js/playback.js:427,500`
+
+This remains a source-supported browser risk requiring confirmation.
+
+1. Resume a signed-in session on an early Garden Basics level without Groove visible.
+2. Drag the slider to 120 and hold the mouse still.
+3. Let the cloud garden restore a later level with Groove visible and tempo 96.
+4. Allow the centered settings row to reflow.
+5. Release without moving the mouse.
+
+Firefox's [release handler](https://github.com/mozilla-firefox/firefox/blob/main/dom/html/HTMLInputElement.cpp#L3359-L3373) calculates the final value from the pointer position using the slider's [current geometry](https://github.com/mozilla-firefox/firefox/blob/main/layout/forms/nsRangeFrame.cpp#L259-L338).
+
+Adding Groove can move the slider left underneath the pointer. The resulting value can be higher than 120, potentially reaching 180. The ordinary `input` and `change` handlers can then adopt, save and upload that value.
+
+This is outside accepted fault 5 because the player released normally. It is also distinct from the previously discussed stationary release at an unchanged 120, which I consider a defensible interpretation of the player's choice.
+
+**Main** shares the native release exposure.
+
+**Required change** — Verify this scenario in Firefox with a genuine change in slider geometry. Prevent a layout displacement alone from establishing a new preference. The harness can exercise the resulting application logic, but cannot establish the browser's coordinate behavior.
+
+I have not reproduced this in a running browser.
+
+## 2. Round 3 finding 4 — documentation disposition
+
+**Low — Substantially answered, with some remaining overstatements.**
+
+| Round 3 objection | Round 4 assessment |
+|---|---|
+| Cancellation and `change` comments | **Answered.** `js/playback.js:423–427,500` correctly limits the distinction to the two value events and acknowledges interrupted touches and missing changes. |
+| Jam pressed versus Jam on, and how saves are exercised | **Answered.** `tests/own-tempo.test.mjs:2–6` now describes those boundaries accurately. |
+| “Until the next save” | **Answered.** Line 146 specifies a settings save. Lines 147–149 also demonstrate why a package save is insufficient. |
+| Unconditional cloud protection | **Partly answered.** `tests/README.md:144–146` adds the cancellation exception, but its placement leaves the preceding TUN-164 guarantee unnecessarily ambiguous. |
+
+Remaining corrections:
+
+- `js/playback.js:3–5` and `tests/own-tempo.test.mjs:3–4` still say no later settings save can store the borrowed tempo as the player's. Restrict that guarantee to the programmatic assignment itself. Accepted faults 1 and 5 demonstrate the exception.
+- `js/cloud.js:247–248` similarly promises that the next settings save never keeps the previous device's tempo, despite accepted fault 5.
+- `DESIGN.md:195` correctly lists the seven accepted faults. Fault 6 should specify that storage waits **when the browser omits `change`**. The known keyboard exception should be documented separately if it remains.
+- `tests/own-tempo.test.mjs:299–308` names Jam off but never invokes it. A separate test at line 315 does.
+- `tests/cloud-sync.test.mjs:827` says Jam is turned on while Taps plays, although `plainStart()` disables playback at lines 773 and 799. The test establishes a loaded Taps arrangement, not an active transport.
+- The umbrella comment at `tests/cloud-sync.test.mjs:797` should make clear that the keyboard case below is outside the accepted list.
+
+The revised two-drag description at `tests/own-tempo.test.mjs:115` is accurate.
+
+## 3. Audit of the eight requested tests
+
+All eight scenarios are represented. **I consider five satisfactory for their requested application-level purpose and three incomplete.**
+
+| # | Requested case | Assessment |
+|---|---|---|
+| 1 | Cloud replacement followed by rollback | **Satisfactory.** `cloud-sync:798–816` covers both starting values, ownership, local storage, validated uploads, fresh-device loading and a genuine subsequent adjustment. |
+| 2 | Groove and Jam replacement | **Satisfactory.** `own-tempo:156–166` covers both replacements, ordinary and borrowed starting values, cancellation and subsequent genuine adjustment. |
+| 3 | Return without `change` | **Incomplete.** `own-tempo:167–172` checks ownership, original storage, immediate reload and later saving. The level-entry assertion starts with the slider already at 40, so a broken level reset could pass. |
+| 4 | Focused keyboard adjustment | **Incomplete.** `cloud-sync:817–821` checks the supplied input, storage, absence of upload and eventual settings save. It never boots from the pre-save profile. The assertion message claims a reload result that the test does not observe. |
+| 5 | Interrupted touch and quest draft | **Incomplete.** `own-tempo:173–185` thoroughly checks the ordinary seed case. The quest branch checks the final draft but omits the intermediate draft state that distinguishes the two event sequences. |
+| 6 | Different-tempo late song without `change` | **Satisfactory.** `own-tempo:151–155` checks playback, `currentSong()`, ownership, storage, immediate reload and reconciliation. |
+| 7 | Accepted fault 3 through cloud sync | **Satisfactory.** `cloud-sync:822–826` checks all three uploads and confirms that the intervening package save really uploads. |
+| 8 | Jam-on persistence in isolation | **Satisfactory for persistence.** `own-tempo:324–325` and `cloud-sync:827–831` cover local reload, upload and fresh-device loading. Neither exercises Jam joining running Taps playback. |
+
+### Low — Tests that can pass with the described behavior broken
+
+The following are concrete weaknesses in the assertions.
+
+- **Test 1:** `garden()` never asserts that its borrowed fixture actually reached 40 before initiating the drag. The test supplies the expected restoration value independently. A broken Taps fixture could pass this particular test.
+- **Test 2:** The Ballad branch loads the subsequent 150 BPM song without asserting that it landed. Removing that load would leave the assertions passing.
+- **Test 3:** Move the playback slider independently to a different song tempo before entering the level. That would distinguish a genuine restoration from merely leaving the slider untouched.
+- **Test 4:** Boot a fresh game from the stored 107 profile before invoking `x.setting()`. The supplied event sequence also contains no focus or key event, which matters if keyboard-specific handling is added.
+- **Test 5:** Before undo, assert that the quest draft remains 96 without `change` and becomes 120 with `change`. Currently a spurious input-time quest commit could be hidden by the subsequent undo.
+- **Test 8:** A defect limited to `playing === true` would escape both new persistence paths because both Jukebox helpers suppress `start()`.
+
+These are weaknesses of the individual tests. Some corresponding defects would be caught elsewhere in the suite.
+
+## 4. Remaining harness-level coverage
+
+In addition to strengthening the tests above, I would add:
+
+1. **Different-tempo song followed by restoring input.** Exercise finding 2 using the existing `songLandsMidDrag(t, 150)` helper. Check playback, personal preference, the serialized song and a subsequent settings save.
+2. **Jam off with distinct tempos.** Turn Jam on, undo an earlier edit so playback and personal tempo differ, then turn Jam off. The current 133/133 case cannot detect an accidental adoption of the playback value on Jam-off.
+3. **Jam joining active playback.** Use real `playSong()` as the existing test at `own-tempo:209–234` does. Assert that playback is active, turn Jam on, change read-aloud and reload.
+4. **Cloud replacement followed only by `change`.** Apply 96 during an unfinished 120 adjustment, supply no further input, then supply `change`. Check that 96 remains the preference locally and in the uploaded body.
+5. **Keyboard completion without native `change`.** Once fixed, assert immediate storage and upload, followed by reload, with controls for ordinary `input` plus `change`, an unrelated key and a key already at the range endpoint.
+
+The geometry-dependent part of finding 3 requires a real browser. Inventing a different final `input` in the harness cannot prove that the pointer remained stationary.
+
+## 5. Accepted faults — separate from required changes
+
+I exclude all seven from my reasons for requesting changes.
+
+| Accepted fault | Assessment |
+|---|---|
+| 1 | Correctly recorded. Undo on `main` repairs an undoable reveal. A Jukebox load itself clears the journal. |
+| 2 | Correctly recorded. The unfinished preference survives until a settings save persists it. |
+| 3 | Correctly recorded, including the cloud and subsequent package-save consequences. |
+| 4 | Correctly recorded for matching and different-tempo arrivals without `change`. |
+| 5 | **My previous High remains an open disagreement.** The new cloud test demonstrates that the incorrect replacement can reach another device. The owner has explicitly accepted it. |
+| 6 | Correctly demonstrated for a drag returning to its starting value without `change`. The keyboard case remains separate. |
+| 7 | Correctly demonstrated for the ordinary seed undo, with and without `change`. The quest coverage needs the intermediate assertion described above. |
+
+I found no new redundant quest transaction introduced by this PR. The existing TUN-181 issue remains separate.
+
+## Verification limits
+
+This was a read-only review of both requested diffs, the relevant implementation, documentation, test harness and Firefox source. I changed no files and executed no PR code.
+
+The reported 1,887-test suite result is the author's evidence. Firefox, Safari, phone interruption, screen-reader behavior, audio by ear and real cloud synchronization remain independently unverified.
+
+The original defect is fixed. My reasons for withholding approval are the outstanding keyboard persistence failure, the incoming-song cancellation case and the unresolved stationary-release geometry risk. The seven accepted faults are excluded.
+
+Changes requested on e8dc65e270835b5439075e0a6bfe7d979ac7582b
+
+</details>
+
+### My answers (PR review round 4)
+**Stopped: this was the last round, and nothing has been fixed after it.** The owner decides. The fallback the coordinator named is that TUN-166
+waits for TUN-182. GPT excludes the seven accepted faults from its reasons, and says again that the reported bug is fixed.
+
+I replayed findings 1 and 2 in the test harness with the events GPT describes. `main` and this branch give the same numbers: in 1, 107
+is stored until the next settings save, then 108; in 2, the song that arrived at 150 plays and shares at 96, and 96 is what settings store.
+
+1. **Medium, a finished keyboard adjustment can be lost: agreed.** The case I had named as outside the seven. As on `main`.
+2. **Medium, a cancelled drag changes a newly arrived song's tempo: agreed.** As on `main`.
+3. **Medium, a still release after the row reflows: plausible, not confirmed.** GPT has not reproduced it, and neither have I. By GPT's account `main` shares it.
+4. **Low, wording: agreed,** all of it.
+5. **Low, tests that can pass with the behaviour broken: agreed,** and the five further cases are fair. Three of the eight tests I
+   had called added are incomplete by GPT's audit (3, 4 and 5).
+
+**Rounds:** 4 of 4 used, none skipped.
