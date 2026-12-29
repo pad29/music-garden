@@ -142,8 +142,8 @@ back and then answered or offline. While that save is out the panel says what
 the last cloud answer left: progress syncs, or, if an earlier cloud call had failed (a song list, say), the cloud
 is resting. A save that fails or can't be sent says it is resting; one that goes up says progress syncs. If the
 redraw that clears the line finds the account gone or replaced, nothing is sent (TUN-128). TUN-164: a famous tune's borrowed
-tempo from before a load is never saved over the loaded garden's; TUN-166: nor is a Jukebox tune's after it, and a
-load that brings no tempo, is refused or comes back too late moves neither the slider nor the player's own tempo. The harness's Tempo range sanitizes as a
+tempo from before a load is never saved over the loaded garden's; TUN-166: nor is a Jukebox tune's after it, unless
+a drag of the tune's slider is cancelled (the known faults, recorded as they are for TUN-182), and a load that brings no tempo, is refused or comes back too late moves neither the slider nor the player's own tempo. The harness's Tempo range sanitizes as a
 native one does (text it can't read becomes the midpoint, 110). A failed load must
 send no `PUT` — not at sign-in, not on a later save, not from `cloudPush` — and the sign-in panel must say
 the cloud couldn't be reached. Users can switch and their tokens can be held back, so a load or push that

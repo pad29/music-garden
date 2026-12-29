@@ -784,7 +784,7 @@ test("TUN-166: the loaded garden's 96 becomes the player's; Taps from the Jukebo
 });
 
 test("TUN-166: the slider moved after the garden's 96 landed is a newer choice, and is what is stored and uploaded", async () => {
-  // Firefox cancelling a drag begun at Taps' 40 sends the same "input", without the change: it is taken the same way (TUN-182).
+  // This is a finished move, with its change. The same number put back by a cancel is known fault 5, below (TUN-182).
   const els = { speak: speakEl() }, { g, net, runSaves } = cloudGame({ elements: els }); plainStart(g);
   g.tempoEl.value = 108; g.tempoEl.oninput(); g.playSong(g.famousToSong("taps")); g.tempoEl.value = 120; g.tempoEl.oninput();
   net.answer = answers(() => reply(200, settingsWith({ tempo: 96 }))); await g.onSignedIn(false); await runSaves();
@@ -792,6 +792,42 @@ test("TUN-166: the slider moved after the garden's 96 landed is a newer choice, 
   g.tempoEl.value = 40; g.tempoEl.oninput(); g.tempoEl.onchange(); await runSaves();
   assert.equal(g.playerTempo(), 40); assert.equal(g.Store.get("progress").settings.tempo, 40, "stored");
   assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 40, "uploaded");
+});
+
+// As the known faults in own-tempo.test.mjs: NOT what the game should do, but what it does and what the owner accepted (D47, D49).
+const garden = async (own, tempo, { taps = false, drag = null } = {}) => {
+  const els = { speak: speakEl(), jam: { onclick: null, style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false } } }, c = cloudGame({ elements: els }), { g, net, runSaves } = c; plainStart(g);
+  g.tempoEl.value = own; g.tempoEl.oninput(); g.tempoEl.onchange(); if (taps) g.playSong(g.famousToSong("taps"));
+  const move = v => { g.tempoEl.value = v; g.tempoEl.oninput(); }; if (drag !== null) move(drag);
+  net.answer = answers(() => reply(200, settingsWith({ tempo }))); await g.onSignedIn(false); await runSaves();
+  assert.equal(g.playerTempo(), tempo, "fixture: the garden's tempo landed");
+  const up = () => serverKeeps(puts(net).at(-1).body), stored = () => g.Store.get("progress").settings.tempo;
+  return { ...c, els, move, up, stored, setting: async () => { els.speak.onclick(); await runSaves(); } };
+};
+test("TUN-166, known fault 5 (TUN-182): a drag from before the garden landed, cancelled after it, replaces the garden's 96 here, in the cloud and on a fresh device; a fresh move is a choice", async () => {
+  for (const [taps, first] of [[false, 108], [true, 40]]) {
+    let x = await garden(108, 96, { taps, drag: 120 }); x.move(first);
+    assert.equal(x.g.playerTempo(), first); assert.equal(x.stored(), 96, "the cancel itself stores nothing");
+    await x.setting(); assert.equal(x.stored(), first, "stored"); assert.equal(x.up().settings.tempo, first, "uploaded");
+    assert.equal(+(await freshDeviceLoads(x.up())).tempoEl.value, first, "a fresh device");
+    x = await garden(108, 96, { taps, drag: 120 }); x.move(130); x.g.tempoEl.onchange(); await x.runSaves();
+    assert.equal(x.stored(), 130); assert.equal(x.up().settings.tempo, 130, "a fresh move, uploaded");
+  }
+});
+test("TUN-166 (TUN-182): a key that brings the slider back to the number it was focused at, after the garden moved it, is the player's but waits for the next settings save when the browser sends no change", async () => {
+  const x = await garden(108, 107), n = puts(x.net).length; x.move(108); await x.runSaves();
+  assert.equal(x.g.playerTempo(), 108); assert.equal(x.stored(), 107, "not stored yet: a reload now plays 107"); assert.equal(puts(x.net).length, n, "nor uploaded");
+  await x.setting(); assert.equal(x.stored(), 108); assert.equal(x.up().settings.tempo, 108, "the next setting carries it");
+});
+test("TUN-166, known fault 3 (TUN-182): an unfinished number stored with another setting is uploaded, stays through a level's save, and goes with the next setting", async () => {
+  const x = await garden(108, 96); x.move(150); await x.setting(); assert.equal(x.up().settings.tempo, 150, "mid-drag"); x.move(96);
+  const n = puts(x.net).length; x.g.savePackageProgress(); await x.runSaves(); assert.equal(puts(x.net).length, n + 1, "fixture: a level's save uploads");
+  assert.equal(x.up().settings.tempo, 150, "a level's save"); await x.setting(); assert.equal(x.up().settings.tempo, 96, "the next setting"); assert.equal(x.stored(), 96);
+});
+test("TUN-166: Jam turned on while Taps plays is a choice: the next setting stores and uploads the band's tempo", async () => {
+  const x = await garden(108, 96, {}); x.g.playSong(x.g.famousToSong("taps")); x.els.jam.onclick(); const bpm = x.g.GROOVES[x.g.grooveIdx].bpm;
+  assert.ok(![40, 96, 108].includes(bpm), "fixture: the band's own speed"); await x.setting();
+  assert.equal(x.stored(), bpm); assert.equal(x.up().settings.tempo, bpm); assert.equal(+(await freshDeviceLoads(x.up())).tempoEl.value, bpm, "a fresh device");
 });
 
 test("TUN-166: a cloud garden with no tempo, a null one, a refused one, and one whose sign-in is over by the time it lands each leave the slider and the player's tempo as they were", async () => {

@@ -421,8 +421,9 @@ craftBtn.onclick=()=>{
   fuseField();                                                    // no pick: a lone 2–3-seed stack fuses in ONE press; an ambiguous field arms Scoop with a hint
 };
 // The player set it by hand: every move counts at once. Only here, never in onchange: a song can land between the drag and
-// the release, and the release must not take that song's tempo for the player's. A cancelled drag counts too, because the
-// browser's events cannot tell it from a choice (the owner accepted its faults by name, TUN-166 D47; TUN-182 is the cure).
+// the release, and the release must not take that song's tempo for the player's. A cancelled drag counts too: "input" and
+// "change" alone cannot tell it from a choice. The owner accepted seven faults of this rule by name (TUN-166, D47 and D49; DESIGN.md
+// lists them); TUN-182 is the cure.
 tempoEl.oninput=()=>{ ownTempo=+tempoEl.value; Transport.retime(); drawTempoTip(); };
 // ---- the Tempo number: shown the way a cell shows its note name (TUN-148) ----
 // The tip keeps no copy of the tempo: it reads tempoEl.value each time it is drawn. Code sets the slider
@@ -496,7 +497,7 @@ addEventListener("visibilitychange",()=>{ if(document.hidden) dropTempoTip(); })
 function tempoTipAfterGate(active=document.activeElement){
   if(loadGateOpen && active===tempoEl && keyboardOnTempo()){ tempoTip.key=true; drawTempoTip(); } }
 document.addEventListener("DOMContentLoaded",()=>tempoTipAfterGate());
-tempoEl.onchange=()=>{ saveUserSettings(); questCommitSetting("tempo"); };   // "change", not "input": a deliberate set, not a drag
+tempoEl.onchange=()=>{ saveUserSettings(); questCommitSetting("tempo"); };   // "change", not "input": once a move, not at every number. Browsers can skip it, or send it for a cut-off touch (TUN-182)
 instrEl.onchange=()=>{ if(SAMPLED[instrEl.value]) loadSamples(instrEl.value); saveUserSettings(); questCommitSetting("voice"); };
 document.getElementById("clear").onclick=()=>{ tx("clear",()=>{ wipe(); if(drumsOn) wipeDrums(); }); checkLevel(); };   // one press = one undo step
 // A patch is a BAR when the song has one, and 16 steps when it does not (today's behaviour, untouched).

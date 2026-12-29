@@ -211,6 +211,18 @@ the coordinator, verbatim: *"D40: Q1:B, Q2:B"*.
    3. Another setting changed mid-drag stores the unfinished number, as on `main`.
    4. A choice finished just as a song lands may not be stored if the page is closed before the next settings change. `main` loses
       it outright.
+   **D49**, the owner on 2026-12-28, 8:08 PM Central, relayed by the coordinator: option 1 of the three after PR review round 3. **The owner also
+   accepts these three, as named, and nothing beyond the seven:**
+   5. Firefox: a groove, Jam or cloud garden's tempo lands while the slider is held, and that drag is then cancelled: the number the
+      drag began at becomes the player's, and in a signed-in garden it can replace the cloud's.
+   6. A drag away and back to its first number is not stored until the next settings change (as on `main`).
+   7. A phone drag the system cuts off stays the player's tempo, even after an undo. New here.
+
+   **Open disagreement.** Fault 5 is GPT's High in round 3. It is accepted by the owner, not fixed, and GPT has not withdrawn it: *"Cancelling an
+   earlier drag can overwrite a newer preference, including the cloud garden's"*; *"**Required change:** A cancelled earlier gesture must
+   not supersede an intervening cloud tempo, groove selection or Jam-on choice. A genuine subsequent adjustment must still work."*;
+   *"The existing D47 handlers cannot reliably distinguish those cases. That remains an objection to the selected design, even though
+   the implementation follows it."*
 
 ## The build
 As amended, on `main` at `92ea450` (TUN-173 merged in). Three things the plan did not say:
@@ -1522,3 +1534,17 @@ branch, supplying the events GPT describes; no real Firefox, Safari or phone. Th
 **Missing tests:** all eight agreed; not added yet.
 
 **No small fix covers 1 to 3.** GPT says so for the High, and four designs before it failed on the same point. TUN-182 is the cure for all three.
+
+### After D49
+**No game behaviour changed.** Findings 1 to 3 are accepted faults 5, 6 and 7. Finding 4 is fixed: the two comments in `js/playback.js`, the header and
+titles in `tests/own-tempo.test.mjs`, `tests/README.md`, and `DESIGN.md`, which now lists all seven faults and blames `input` and `change`, not the browser.
+
+**GPT's eight missing tests, all added.** 1 (cloud, from 108 and from 40, with a fresh move as the control), 4, 7 and the uploading half of 8 are in
+`tests/cloud-sync.test.mjs`; 2, 3, 5 (with a quest's draft), 6 and the rest of 8 in `tests/own-tempo.test.mjs`. The test of a return to 40 no longer
+claims a `change` within one drag. Each gives the game the events GPT traced; none proves that a browser sends them.
+
+**One thing outside the seven, as worded:** the keyboard form of round 3's finding 2. The slider is focused at 108, a cloud garden sets it to 107, one arrow key brings it back to
+108, and the browser may send no `change`: 108 is the player's, but stored only by the next settings save. Fault 6 says *a drag*.
+Same outcome, same cause; reported to the coordinator, not claimed as accepted. Missing test 4 records it.
+
+**Checked.** Full suite: 1887 tests, 1881 pass, 0 fail, 6 skipped. Browser: not repeated, as only comments changed in `js/`.

@@ -1,9 +1,9 @@
 // TUN-166: the Tempo slider is what plays now; the player's own tempo (ownTempo, js/playback.js) is what they chose.
-// Only the slider moved by hand, a groove picked, Jam pressed, boot and a loaded cloud garden's tempo may set it. A
+// Only the slider moved by hand, a groove picked, Jam turned on, boot and a loaded cloud garden's tempo may set it. A
 // Jukebox tune, a famous reveal, any loaded song, undo, redo, a quest's draft and an arc reveal's band move only the
 // slider, so no later settings save can store their tempo as the player's (the owner, D40, Q1: B). A borrowed tempo
-// leaves the slider when the player enters a level or opens the Studio with no song (Q2: B). Saving is always the real
-// read-aloud toggle, and "saved" is what localStorage holds. The cloud half is in cloud-sync.test.mjs (TUN-166).
+// leaves the slider when the player enters a level or opens the Studio with no song (Q2: B). "Saved" is what
+// localStorage holds. keeps() saves with the real read-aloud toggle, so what must be stored without it is checked before it. The cloud half is in cloud-sync.test.mjs (TUN-166).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -109,10 +109,10 @@ test("every move of the slider by hand is the player's at once; the change that 
   keeps(t, x, 120, "the drag");
 });
 
-test("a number chosen on purpose is never ignored, though a tune had put the same one there", t => {
+test("a number chosen on purpose is the player's, though a tune had put the same one there, and is stored when the browser sends its change", t => {
   // GPT's reviews of the TUN-166 designs: every rule that tried to spot a cancelled drag by its number lost one of these.
   const chosen = (x, bpm, why) => { assert.equal(x.saved(), bpm, why + ": saved by its own change"); keeps(t, x, bpm, why); };
-  let x = game(t); jukebox(x.g, "taps"); x.p.drag(120); x.p.tempo(TAPS); chosen(x, TAPS, "dragged away and back to 40");
+  let x = game(t); jukebox(x.g, "taps"); x.p.tempo(120); x.p.tempo(TAPS); chosen(x, TAPS, "dragged away, then back to 40 in a second drag");
   x = game(t, { own: 180 }); jukebox(x.g, "taps"); x.p.tempo(180); x.p.tempo(TAPS); chosen(x, TAPS, "End, then Home");
   x = game(t); x.g.loadSong(songAt(x.g, 107)); x.p.drag(108); x.p.tempo(107); chosen(x, 107, "a song at 107, an arrow right and an arrow left");
   x = game(t); jukebox(x.g, "taps"); x.p.groove("Ballad"); x.p.tempo(TAPS); chosen(x, TAPS, "Ballad, then 40");
@@ -123,15 +123,15 @@ test("a cancelled drag of a slider at the player's own number leaves that number
   assert.equal(x.saved(), OWN); keeps(t, x, OWN, "put back");
 });
 
-// NOT what the game should do: what it does, and what the owner accepted by name for TUN-166 (D47, 2026-12-28). The browser's
-// events cannot tell a cancelled drag from a choice. TUN-182 has the game run the drag itself, and turns these round.
-const songAt96 = [3, "pentatonic", 16, 96, 0, "musicbox", [[60, 0]], []];
-/** A player at 96 whose drag to 120 is under way when a shared song at 96 lands: the slider ends on the drag's first number. */
-async function songLandsMidDrag(t) {
+// NOT what the game should do: what it does, and what the owner accepted by name for TUN-166 (D47 and D49, 2026-12-28). "input"
+// and "change" alone cannot tell a cancelled drag from a choice. TUN-182 has the game run the drag itself, and turns these round.
+// Which events a real browser sends is not proved here: each test gives the game the ones GPT's reviews traced in browser sources.
+/** A player at 96 whose drag to 120 is under way when a shared song at `bpm` lands. At 96 the slider ends on the drag's first number. */
+async function songLandsMidDrag(t, bpm = 96) {
   let land; const gate = new Promise(r => { land = r; });
   const x = game(t, { store: { settings: { tempo: 96 } }, own: null, hash: "#song=f", fetch: async () => { await gate;
-    return { ok: true, status: 200, json: async () => ({ id: "f", song: ref.unpackSong(songAt96) }) }; } });
-  x.p.drag(120); land(); await new Promise(r => setTimeout(r, 20)); plays(x, 96, "fixture: the song landed"); return x;
+    return { ok: true, status: 200, json: async () => ({ id: "f", song: ref.unpackSong([3, "pentatonic", 16, bpm, 0, "musicbox", [[60, 0]], []]) }) }; } });
+  x.p.drag(120); land(); await new Promise(r => setTimeout(r, 20)); plays(x, bpm, "fixture: the song landed"); return x;
 }
 test("known fault 1 (TUN-182): Firefox, a drag cancelled while a tune has the slider makes the tune's tempo the player's, undone or not", t => {
   let x = game(t); jukebox(x.g, "taps"); x.p.drag(120); x.p.drag(TAPS); assert.equal(x.saved(), OWN, "nothing is saved by the cancel itself");
@@ -143,9 +143,45 @@ test("known faults 2 and 4 (TUN-182): a song landing on the drag's first number:
   assert.equal(x.g.playerTempo(), 120); assert.equal(x.saved(), 96, "not stored yet: a page closed now comes back at 96");
   keeps(t, x, 120, "the next setting saves it");
 });
-test("known fault 3 (TUN-182): another setting changed mid-drag stores the unfinished number, until the next save", t => {
+test("known fault 3 (TUN-182): another setting changed mid-drag stores the unfinished number, until the next settings save", t => {
   const x = game(t); x.p.drag(150); x.p.readAloud(); assert.equal(x.saved(), 150); x.p.drag(OWN); assert.equal(x.saved(), 150);
+  x.g.openPkg("intro", 0); x.g.savePackageProgress(); assert.equal(x.saved(), 150, "a level's save leaves the settings as they are");
   keeps(t, x, OWN, "cancelled, then another setting");
+});
+test("known fault 4 (TUN-182), a song at another tempo: with no change the finished number waits for the next settings save", async t => {
+  const x = await songLandsMidDrag(t, 150); assert.equal(x.g.currentSong().time.tempo, 150, "the song keeps its own");
+  assert.equal(x.g.playerTempo(), 120); assert.equal(x.saved(), 96, "not stored yet");
+  plays(game(t, { store: x.profile(), own: null }), 96, "a reload now"); keeps(t, x, 120, "the next setting saves it"); plays(x, 150, "and the song plays on");
+});
+test("known fault 5 (TUN-182): a groove or Jam that lands mid-drag loses to that drag's cancel, and a later song does not repair it; a fresh move after it counts", t => {
+  for (const [how, choose] of [["Ballad", p => p.groove("Ballad")], ["Jam", p => p.jam()]]) for (const borrowed of [false, true]) {
+    const held = () => { const x = game(t); if (borrowed) jukebox(x.g, "taps"); x.first = +x.g.tempoEl.value; x.p.drag(120); choose(x.p);
+      x.bpm = x.g.GROOVES[x.g.grooveIdx].bpm; assert.equal(x.g.playerTempo(), x.bpm, how + ": the newer choice, until the cancel"); return x; };
+    const why = `${how}, from ${borrowed ? "Taps' 40" : 108}`;
+    let x = held(); assert.notEqual(x.bpm, x.first, "fixture"); x.p.drag(x.first); assert.equal(x.saved(), OWN, why + ": the cancel stores nothing");
+    if (how === "Ballad") x.g.loadSong(songAt(x.g, 150));
+    keeps(t, x, x.first, why + ", cancelled");
+    x = held(); x.p.tempo(130); assert.equal(x.saved(), 130); keeps(t, x, 130, why + ", then a fresh move");
+  }
+});
+test("known fault 6 (TUN-182): one drag away and back to its first number, with no change, is the player's at once but stored only by the next settings save", t => {
+  const x = game(t); jukebox(x.g, "taps"); x.p.drag(120); x.p.drag(TAPS);
+  assert.equal(x.g.playerTempo(), TAPS); assert.equal(x.saved(), OWN, "not stored yet");
+  plays(game(t, { store: x.profile(), own: null }), OWN, "a reload now");
+  x.g.openPkg("intro", 0); plays(x, TAPS, "a level plays at it"); keeps(t, x, TAPS, "the next setting saves it");
+});
+test("known fault 7 (TUN-182): a touch the phone cuts off stays the player's tempo, though undone, with or without a change; a quest's draft follows the undo", t => {
+  for (const change of [false, true]) {
+    const why = change ? "with a change" : "with no change", x = game(t); x.p.seed(); x.p.drag(120); if (change) x.p.release();
+    x.g.undoEdit(); plays(x, OWN, "undone"); assert.equal(x.g.playerTempo(), 120, why);
+    const stored = change ? 120 : OWN; assert.equal(x.saved(), stored, why + ": stored before any other save");
+    plays(game(t, { store: x.profile(), own: null }), stored, why + ", a reload now"); keeps(t, x, 120, why + ", the next setting");
+    const f = compare(t, "firefly-crossing"), q = { g: f.g }, draft = () => f.run().versions.B.song.time.tempo;
+    f.g.tempoEl.value = 96; f.g.tempoEl.oninput(); f.g.tempoEl.onchange(); assert.equal(draft(), 96, "fixture");
+    f.g.modelSetCell(0, [...Array(f.g.COLS).keys()].find(c => !f.g.grid[0][c]), true);
+    f.g.tempoEl.value = 120; f.g.tempoEl.oninput(); if (change) f.g.tempoEl.onchange();
+    f.g.undoEdit(); plays(q, 96, why + ", a quest undone"); assert.equal(draft(), 96, why + ": the draft follows the undo"); assert.equal(f.g.playerTempo(), 120, why + ": the player's own does not");
+  }
 });
 
 test("boot ignores a number the browser put back in the slider: the player's own is the page's default, and is not saved for them", t => {
@@ -285,6 +321,8 @@ test("a groove picked and Jam turned on are choices, saved when settings next ar
     if (act === "jam") { x.p.drag(133); x.p.jam(); assert.equal(x.g.jamMode, false); plays(x, 133, "Jam off"); keeps(t, x, 133, "Jam off"); }
     else keeps(t, x, bpm, act);
   }
+  const x = game(t); jukebox(x.g, "taps"); x.p.jam(); const bpm = x.g.GROOVES[x.g.grooveIdx].bpm; assert.notEqual(bpm, OWN, "fixture");
+  keeps(t, x, bpm, "Jam on, then a setting");
 });
 
 test("an arc reveal's band plays at the band's speed and is nobody's choice; with Jam already on it moves nothing", t => {
