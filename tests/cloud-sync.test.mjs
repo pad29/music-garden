@@ -406,7 +406,7 @@ test("TUN-159: the landing's sign-in to a cloud garden with a level of 0.5 keeps
   const field = value => ({ value, focus() {}, addEventListener() {}, setAttribute() {} });
   for (const good of [true, false]) {   // the same sign-in to an ordinary garden is the positive control
     const { g, net, runSaves, panel } = cloudGame({ elements: { landingUser: field("ann"), landingPass: field("password1"), landingMsg: { textContent: "" }, instr: voiceSelect("marimba") } });
-    g.instrEl.value = "marimba"; g.tempoEl.value = 123;   // a distinctive device voice and tempo
+    g.instrEl.value = "marimba"; g.tempoEl.value = 123; g.tempoEl.oninput();   // a distinctive device voice and tempo
     net.answer = routes({ get: () => reply(200, good ? withLevel(clone(CLOUD), 4) : UNRESTORABLE["a level of 0.5"][1]()), put: () => reply(200, { ok: true }) });
     g.cogSignIn = async () => signedInSession({ "cognito:username": "ann", sub: "sub-ann" });
     const stored = g.__window.localStorage.getItem("mg_progress"), playing = JSON.stringify(g.progress), level = g.levelIdx;
@@ -702,7 +702,7 @@ test("D18: a tempo the cloud can't take back holds the upload — sign-up and an
     assert.equal(lvl(g.progress), 1, "the device's garden plays on");
     g.progress.packages.intro.level = 2; g.commitProgress(); await runSaves();
     assert.equal(puts(net).length, 0, "a later package save is held too"); assert.equal(lvl(g.Store.get("progress")), 2, "and kept on this device");
-    g.tempoEl.value = 97; g.tempoEl.onchange(); await runSaves();   // the player sets a tempo
+    g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange(); await runSaves();   // the player sets a tempo
     assert.equal(puts(net).length, 1);
     const kept = serverKeeps(puts(net)[0].body); assert.equal(kept.settings.tempo, 97); assert.equal(lvl(kept), 2);
     assert.doesNotMatch(panel(), HELD, "the held line clears after a save goes up");
@@ -750,8 +750,8 @@ test("TUN-164: a famous tune borrowed the tempo before the sign-in; the loaded g
     const els = { mixer: { onclick: null }, mixoverlay: { style: {} }, mixVoice: slider(), mixBand: slider(), mixDrums: slider(),
       mixVoiceV: { textContent: "" }, mixBandV: { textContent: "" }, mixDrumsV: { textContent: "" }, speak: { onclick: null, classList: { toggle() {} } } };
     const { g, net, runSaves } = cloudGame({ elements: els });
-    g.tempoEl.value = 108; g.placeFamous(g.FAMOUS.taps, g.FAMOUS_TEMPO.taps);   // the guest's 108, lent to Taps
-    assert.equal(g.tempoOnLoan, 108); assert.equal(+g.tempoEl.value, g.FAMOUS_TEMPO.taps);
+    g.tempoEl.value = 108; g.tempoEl.oninput(); g.placeFamous(g.FAMOUS.taps, g.FAMOUS_TEMPO.taps);   // the guest chose 108; Taps moves the slider
+    assert.equal(g.playerTempo(), 108); assert.equal(+g.tempoEl.value, g.FAMOUS_TEMPO.taps);
     net.answer = answers(() => reply(200, settingsWith({ tempo: 96, mix: { voice: 0.004, band: 1, drums: 1 } })));
     await g.onSignedIn(false);
     assert.equal(g.cloudSync, "ready"); assert.equal(+g.tempoEl.value, 96, "the garden's tempo on the dial");
@@ -768,6 +768,84 @@ test("TUN-164: a famous tune borrowed the tempo before the sign-in; the loaded g
   }
 });
 
+// TUN-166: the player's own tempo is kept apart from the slider (js/playback.js, tests/own-tempo.test.mjs).
+const speakEl = () => ({ onclick: null, classList: { toggle() {} } });
+const plainStart = g => { g.start = () => {}; };   // the tune's tempo is under test here, not the Transport
+test("TUN-166: the loaded garden's 96 becomes the player's; Taps from the Jukebox after it plays at 40 and uploads 96", async () => {
+  const els = { speak: speakEl() }, { g, net, runSaves } = cloudGame({ elements: els }); plainStart(g);
+  g.tempoEl.value = 108; g.tempoEl.oninput(); g.placeFamous(g.FAMOUS.taps, g.FAMOUS_TEMPO.taps);
+  net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })));
+  await g.onSignedIn(false); await runSaves();
+  assert.strictEqual(g.playerTempo(), 96, "a number, whatever the garden kept"); assert.equal(+g.tempoEl.value, 96);
+  g.playSong(g.famousToSong("taps")); assert.equal(+g.tempoEl.value, 40);
+  els.speak.onclick(); await runSaves();
+  assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 96, "uploaded");
+  assert.equal(g.Store.get("progress").settings.tempo, 96, "stored");
+});
+
+test("TUN-166: the slider moved after the garden's 96 landed is a newer choice, and is what is stored and uploaded", async () => {
+  // This is a finished move, with its change. The same number put back by a cancel is known fault 5, below (TUN-182).
+  const els = { speak: speakEl() }, { g, net, runSaves } = cloudGame({ elements: els }); plainStart(g);
+  g.tempoEl.value = 108; g.tempoEl.oninput(); g.playSong(g.famousToSong("taps")); g.tempoEl.value = 120; g.tempoEl.oninput();
+  net.answer = answers(() => reply(200, settingsWith({ tempo: 96 }))); await g.onSignedIn(false); await runSaves();
+  assert.equal(g.playerTempo(), 96, "the garden's, over the unfinished 120"); assert.equal(+g.tempoEl.value, 96);
+  g.tempoEl.value = 40; g.tempoEl.oninput(); g.tempoEl.onchange(); await runSaves();
+  assert.equal(g.playerTempo(), 40); assert.equal(g.Store.get("progress").settings.tempo, 40, "stored");
+  assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 40, "uploaded");
+});
+
+// As the known faults in own-tempo.test.mjs: NOT what the game should do, but what it does and what the owner accepted (D47, D49).
+const garden = async (own, tempo, { taps = false, drag = null } = {}) => {
+  const els = { speak: speakEl(), jam: { onclick: null, style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false } } }, c = cloudGame({ elements: els }), { g, net, runSaves } = c; plainStart(g);
+  g.tempoEl.value = own; g.tempoEl.oninput(); g.tempoEl.onchange(); if (taps) g.playSong(g.famousToSong("taps"));
+  const move = v => { g.tempoEl.value = v; g.tempoEl.oninput(); }; if (drag !== null) move(drag);
+  net.answer = answers(() => reply(200, settingsWith({ tempo }))); await g.onSignedIn(false); await runSaves();
+  assert.equal(g.playerTempo(), tempo, "fixture: the garden's tempo landed");
+  const up = () => serverKeeps(puts(net).at(-1).body), stored = () => g.Store.get("progress").settings.tempo;
+  return { ...c, els, move, up, stored, setting: async () => { els.speak.onclick(); await runSaves(); } };
+};
+test("TUN-166, known fault 5 (TUN-182): a drag from before the garden landed, cancelled after it, replaces the garden's 96 here, in the cloud and on a fresh device; a fresh move is a choice", async () => {
+  for (const [taps, first] of [[false, 108], [true, 40]]) {
+    let x = await garden(108, 96, { taps, drag: 120 }); x.move(first);
+    assert.equal(x.g.playerTempo(), first); assert.equal(x.stored(), 96, "the cancel itself stores nothing");
+    await x.setting(); assert.equal(x.stored(), first, "stored"); assert.equal(x.up().settings.tempo, first, "uploaded");
+    assert.equal(+(await freshDeviceLoads(x.up())).tempoEl.value, first, "a fresh device");
+    x = await garden(108, 96, { taps, drag: 120 }); x.move(130); x.g.tempoEl.onchange(); await x.runSaves();
+    assert.equal(x.stored(), 130); assert.equal(x.up().settings.tempo, 130, "a fresh move, uploaded");
+  }
+});
+test("TUN-166 (TUN-182): a key that brings the slider back to the number it was focused at, after the garden moved it, is the player's but waits for the next settings save when the browser sends no change", async () => {
+  const x = await garden(108, 107), n = puts(x.net).length; x.move(108); await x.runSaves();
+  assert.equal(x.g.playerTempo(), 108); assert.equal(x.stored(), 107, "not stored yet: a reload now plays 107"); assert.equal(puts(x.net).length, n, "nor uploaded");
+  await x.setting(); assert.equal(x.stored(), 108); assert.equal(x.up().settings.tempo, 108, "the next setting carries it");
+});
+test("TUN-166, known fault 3 (TUN-182): an unfinished number stored with another setting is uploaded, stays through a level's save, and goes with the next setting", async () => {
+  const x = await garden(108, 96); x.move(150); await x.setting(); assert.equal(x.up().settings.tempo, 150, "mid-drag"); x.move(96);
+  const n = puts(x.net).length; x.g.savePackageProgress(); await x.runSaves(); assert.equal(puts(x.net).length, n + 1, "fixture: a level's save uploads");
+  assert.equal(x.up().settings.tempo, 150, "a level's save"); await x.setting(); assert.equal(x.up().settings.tempo, 96, "the next setting"); assert.equal(x.stored(), 96);
+});
+test("TUN-166: Jam turned on while Taps plays is a choice: the next setting stores and uploads the band's tempo", async () => {
+  const x = await garden(108, 96, {}); x.g.playSong(x.g.famousToSong("taps")); x.els.jam.onclick(); const bpm = x.g.GROOVES[x.g.grooveIdx].bpm;
+  assert.ok(![40, 96, 108].includes(bpm), "fixture: the band's own speed"); await x.setting();
+  assert.equal(x.stored(), bpm); assert.equal(x.up().settings.tempo, bpm); assert.equal(+(await freshDeviceLoads(x.up())).tempoEl.value, bpm, "a fresh device");
+});
+
+test("TUN-166: a cloud garden with no tempo, a null one, a refused one, and one whose sign-in is over by the time it lands each leave the slider and the player's tempo as they were", async () => {
+  const none = settingsWith({}); delete none.settings.tempo;
+  for (const [name, body, loads] of [["absent", none, true], ["null", settingsWith({ tempo: null }), true],
+    ["refused", settingsWith({ tempo: 96.5 }), false], ["stale", settingsWith({ tempo: 96 }), false]]) {
+    const els = { speak: speakEl() }, { g, net, runSaves, signIn } = cloudGame({ elements: els }); plainStart(g);
+    g.tempoEl.value = 120; g.tempoEl.oninput(); g.placeFamous(g.FAMOUS.taps, g.FAMOUS_TEMPO.taps);
+    const held = deferred(); signIn("ann"); net.answer = answers(() => held.promise);
+    const loading = g.onSignedIn(false); await tick();
+    if (name === "stale") g.doSignOut();
+    held.resolve(reply(200, body)); await loading; await runSaves();
+    assert.equal(g.cloudSync === "ready", loads, name + ": fixture");
+    assert.equal(+g.tempoEl.value, 40, name + ": the slider"); assert.equal(g.playerTempo(), 120, name + ": the player's own");
+    els.speak.onclick(); assert.equal(g.Store.get("progress").settings.tempo, 120, name + ": stored");
+  }
+});
+
 // GPT's review 10, finding 2 and missing test 2: a corrected tempo whose save fails says the cloud is resting.
 test("D18: a held legacy tempo, corrected, whose save then fails says the cloud is resting — not to move the slider again; a later good save clears both", async () => {
   const els = { speak: { onclick: null, classList: { toggle() {} } } };
@@ -779,7 +857,7 @@ test("D18: a held legacy tempo, corrected, whose save then fails says the cloud 
   await runSaves();   // the save the restore's own render queued: held
   assert.equal(puts(net).length, 0); assert.match(panel(), HELD);
   const was = cloudBytes; down = true;
-  g.tempoEl.value = 97; g.tempoEl.onchange(); await runSaves();
+  g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange(); await runSaves();
   assert.equal(puts(net).length, 1, "the corrected garden was sent"); assert.equal(JSON.parse(puts(net)[0].body).settings.tempo, 97);
   assert.doesNotMatch(panel(), HELD, "the held line no longer speaks for it");
   assert.match(panel(), /the cloud is resting just now\. What you play is kept on this device/, "TUN-87's outage line");
@@ -802,7 +880,7 @@ test("D18: a corrected tempo clears the held line before the save's answer comes
     await g.onSignedIn(false); await runSaves();
     assert.match(panel(), HELD, `${way}: held`);
     if (way === "offline") offline("ann");
-    g.tempoEl.value = 97; g.tempoEl.onchange();
+    g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange();
     const saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
     assert.doesNotMatch(panel(), HELD, `${way}: the held line is gone at once`);
     if (way === "offline") {
@@ -832,7 +910,7 @@ test("D18: a song list that failed while the tempo was held: the corrected garde
   assert.match(panel(), HELD); assert.equal(g.cloudResting, false);
   assert.equal(await g.cloudSongList(), null);
   assert.equal(g.cloudResting, true, "the song call found the cloud resting"); assert.match(panel(), HELD, "the tempo still speaks first");
-  g.tempoEl.value = 97; g.tempoEl.onchange();
+  g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange();
   const saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
   assert.equal(puts(net).length, 1, "the corrected save is out");
   assert.doesNotMatch(panel(), HELD, "the held line is gone"); assert.match(panel(), RESTING_SAVE, "the outage is still told"); assert.doesNotMatch(panel(), SYNCS);
@@ -849,7 +927,7 @@ test("D18: the redraw that clears the held line finds another account, or nobody
     net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })));
     await g.onSignedIn(false); await runSaves();
     assert.match(panel(), HELD); assert.equal(puts(net).length, 0);
-    g.tempoEl.value = 97; g.tempoEl.onchange();
+    g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange();
     const real = g.renderAuth; let redraws = 0;
     g.renderAuth = status => { if (!redraws++) {   // the push's own check has passed; another tab acts just before the real redraw's
         assert.deepEqual([g._tempoHeld, g.cloudSync, g.accountIs("ann", "sub-ann")], [false, "ready", true], "the clearing redraw, still ann's run");
@@ -874,7 +952,7 @@ test("D18: a push that can't refresh its token while the tempo is still unusable
     assert.equal(await g.cloudPush(), "held");
     assert.equal(puts(net).length, 0, "nothing sent"); assert.equal(g.cloudResting, resting, "cloudResting is unchanged");
     assert.equal(g.cloudSync, "ready", "writes stay on"); assert.match(panel(), HELD);
-    offline("ann", false); g.tempoEl.value = 97; g.tempoEl.onchange(); await runSaves();
+    offline("ann", false); g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange(); await runSaves();
     assert.equal(puts(net).length, 1, "and a corrected tempo goes up"); assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97);
   }
 });
@@ -887,7 +965,7 @@ test("TUN-167: a held tempo is corrected and the retry's sign-in lookup stalls: 
     net.answer = answers(() => reply(200, settingsWith({ tempo })), () => reply(200, { ok: true }));
     await g.onSignedIn(false); await runSaves();
     g.openHome(); assert.match(panel(), HELD, `${what}: held, and reopening Home still says so`); g.closeHome();
-    g.tempoEl.value = 97; g.tempoEl.onchange();
+    g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange();
     g.openHome(); assert.doesNotMatch(panel(), HELD, `${what}: gone during the save's short wait`); assert.match(panel(), SYNCS); g.closeHome();
     const release = holdTokens("ann"), saving = runSaves(); for (let i = 0; i < 4; i++) await tick();
     g.openHome();
@@ -908,14 +986,14 @@ test("TUN-167: the slider moved while Home is open redraws the panel at once; a 
   const row = authbox.kids[0]; g.commitProgress();
   assert.match(panel(), HELD, "a package save changes no tempo"); assert.ok(authbox.kids[0] === row, "and leaves the panel as drawn");
   await runSaves(); assert.equal(puts(net).length, 0, "held"); assert.equal(queuedSaves(), 0);
-  g.tempoEl.value = 97; g.tempoEl.onchange();
+  g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange();
   assert.doesNotMatch(panel(), HELD, "gone with the save, before its timer"); assert.match(panel(), SYNCS);
   assert.equal(queuedSaves(), 1, "the redraw keeps the one save queued"); await runSaves();
   assert.equal(puts(net).length, 1, "and it goes up"); assert.equal(serverKeeps(puts(net)[0].body).settings.tempo, 97);
   // A sign-in form in the panel stays, whatever is saved.
   g.progress.settings = { ...g.progress.settings, tempo: "96" }; g.renderAuth(); assert.match(panel(), HELD);
   g.showSignInForm(); const form = authbox.kids[0];
-  g.tempoEl.value = 98; g.tempoEl.onchange(); await runSaves();
+  g.tempoEl.value = 98; g.tempoEl.oninput(); g.tempoEl.onchange(); await runSaves();
   assert.equal(authbox.kids.length, 1); assert.ok(authbox.kids[0] === form, "the form is untouched");
 });
 
@@ -924,7 +1002,7 @@ test("TUN-167: that redraw is the first to find another account, or nobody: sync
     const homeoverlay = { style: { display: "none" } }; const { g, net, panel, runSaves, queuedSaves, signIn } = cloudGame({ elements: { homeoverlay } });
     net.answer = answers(() => reply(200, settingsWith({ tempo: "96" })));
     await g.onSignedIn(false); await runSaves(); g.openHome(); assert.match(panel(), HELD);
-    signIn(who); g.tempoEl.value = 97; g.tempoEl.onchange();
+    signIn(who); g.tempoEl.value = 97; g.tempoEl.oninput(); g.tempoEl.onchange();
     assert.equal(g.cloudSync, "off", `${who}: sync is off`); assert.match(panel(), /Playing as a guest/);
     assert.equal(queuedSaves(), 0, `${who}: the save just queued is dropped`);
     signIn("ann"); await runSaves(); g.commitProgress(); await runSaves();

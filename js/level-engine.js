@@ -373,5 +373,5 @@ nextBtn.onclick=()=>{ const L=currentLevel();
   if(!levelDone && L.steps && lessonStepIdx<L.steps.length-1){
     carriedDrums = L.steps[lessonStepIdx+1].carryDrums ? snapshotDrums() : null;
     lessonStepIdx++; playerEnters(); renderStage(); }
-  else if(levelIdx<activeStages().length-1){ levelIdx++; lessonStepIdx=0; playerEnters(); renderLevel(); } };
+  else if(levelIdx<activeStages().length-1){ levelIdx++; lessonStepIdx=0; playerEnters(); playAtOwnTempo(); renderLevel(); } };
 

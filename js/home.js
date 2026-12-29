@@ -66,11 +66,13 @@ function openPkg(id,lvl){ if(authBusy) return;   // a sign-in is out: its pull w
   setPlayScope({kind:"package", packageId:id}, {levelIdx:lvl||0});
   narrateReady=true;   // opening a package is a deliberate entry into a level — narration is welcome
   leaveHome();
+  playAtOwnTempo();   // a famous tune's or a song's speed stays behind (TUN-166)
   applyRegionInstrument(regionOf(id));   // region default voice + first-visit discovery card (before renderLevel so the card's narration wins)
   renderLevel(); }
 // Open the free-play Studio (widest unlocked palette, every tool on). finaleQuiet suppresses the package-complete congrats.
 // openStudio takes no arguments: ▶ Open Studio hands it a click event.
-function openStudio(){ enterStudio(true); }
+// With no song coming, it opens at the player's own tempo; openStudioWith's song brings its own, or leaves the slider be.
+function openStudio(){ if(enterStudio(true)) playAtOwnTempo(); }
 // A shared-song link (#s= / #song=) opens the Studio in its usual voice but WITHOUT the guitar's gift or its
 // discovery card (TUN-109): the visitor came to hear a song, not to meet an instrument the song may not use.
 // Returns whether the Studio opened: a pending sign-in refuses the entry (see enterStudio).

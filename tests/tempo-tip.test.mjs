@@ -573,7 +573,7 @@ test("picking a groove redraws the number", () => {
 
 test("a famous tune's loan, its return on undo, and redo each redraw the number", () => {
   const t = game();
-  t.tempo.value = 108; t.g.journalClear();
+  t.tempo.value = 108; t.tempo.oninput(); t.g.journalClear();
   keyboardOn(t);
   t.g.placeFamous(t.g.FAMOUS.taps, t.g.FAMOUS_TEMPO.taps);
   shows(t.tip, t.tempo, "the loan");
@@ -619,17 +619,17 @@ test("a hidden tip stays hidden when code moves the slider", () => {
 
 // ---- nothing changes in how the tempo sounds, is saved or is shared ----
 
-test("the wrapped slider keeps its clamping, the loan, the saved setting and the shared song", () => {
+test("the wrapped slider keeps its clamping, the player's own tempo, the saved setting and the shared song", () => {
   const t = game(); keyboardOn(t);
   t.tempo.value = 30;  assert.strictEqual(t.tempo.value, "40", "still clamps low");
   t.tempo.value = 200; assert.strictEqual(t.tempo.value, "180", "still clamps high");
-  t.tempo.value = 108; t.g.journalClear();
+  t.tempo.value = 108; t.tempo.oninput(); t.g.journalClear();
   t.g.placeFamous(t.g.FAMOUS.taps, t.g.FAMOUS_TEMPO.taps);
-  assert.strictEqual(t.g.playerTempo(), 108, "the loan still remembers the player's own tempo");
+  assert.strictEqual(t.g.playerTempo(), 108, "the player's own tempo is kept apart");
   assert.strictEqual(t.g.stepDur(), 750, "and Taps still plays at 40");
   assert.strictEqual(t.g.currentSong().time.tempo, 40, "a shared song carries the slider's tempo");
   t.tempo.value = 120; t.tempo.oninput();
-  assert.strictEqual(t.g.tempoOnLoan, null, "a hand-set tempo still ends the loan");
+  assert.strictEqual(t.g.playerTempo(), 120, "a hand-set tempo is the player's");
   t.tempo.onchange();
   assert.strictEqual(t.g.progress.settings.tempo, 120, "and is saved as before");
 });

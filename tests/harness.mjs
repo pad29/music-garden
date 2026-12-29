@@ -134,7 +134,7 @@ function makeTempoRange({ min, max, value, step }) {
   // Listeners are recorded, not run: tests/tempo-tip.test.mjs fires them through __listeners (TUN-148).
   const listeners = {};
   return {
-    min: String(min), max: String(max), step: String(step),
+    min: String(min), max: String(max), step: String(step), defaultValue: String(value),
     get value() { return String(current); },
     set value(next) { current = clamp(next); },
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },

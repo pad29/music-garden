@@ -485,6 +485,7 @@ test("packages and the Studio behave exactly as they did", () => {
   try {
     g.setPlayScope({ kind: "studio" });
     g.tempoEl.value = 120;
+    g.tempoEl.oninput();
     g.tempoEl.onchange();
     assert.strictEqual(calls, 0, "a Studio tempo change scheduled an autosave it never used to");
   } finally { g.scheduleAutosave = real; }

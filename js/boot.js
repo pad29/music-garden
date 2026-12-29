@@ -28,8 +28,12 @@ if(progress.settings && progress.settings.voice) setVoice(progress.settings.voic
 // The dial takes the stored tempo as it always has (it rounds to its step and keeps to its range); one whose conversion
 // throws leaves it where it is. The stored tempo then becomes the number the dial plays, so a later upload sends what
 // the player hears: 96.5 plays, and is saved, as 97. The game's own controls only ever save that number.
+// It starts from the page's own default, never from a number the browser put back in the form on a reload: that is what
+// played last, a tune's perhaps (TUN-166).
+tempoEl.value=tempoEl.defaultValue;
 if(progress.settings && progress.settings.tempo){ try{ tempoEl.value=progress.settings.tempo; }catch(e){} }
 if(ownSetting("tempo") && progress.settings.tempo!==+tempoEl.value) progress.settings.tempo=+tempoEl.value;
+keepOwnTempo();   // the player's own from here on, whatever moves the slider (js/playback.js)
 // Each gain the device saved that the mixer can use — a number from 0 to 2, kept exactly (0 is a mute) — is applied;
 // any other becomes the default 1, here and in the save, so neither the mixer nor the audio meets it. A stored mix that
 // isn't a record is dropped, and only the three gains are kept: the server takes nothing else.
@@ -83,7 +87,7 @@ if(/(?:[?&]|#)dev/i.test(location.search+location.hash)){
   // map's ▶ Open Studio does (TUN-69).
   document.getElementById("devpkg").onchange=e=>{ const id=e.target.value; if(id===scopeCatalogId()) return;
     if(id==="studio") openStudio(); else openPkg(id,0); };
-  document.getElementById("devjump").onchange=e=>{ levelIdx=+e.target.value; renderLevel(); };
+  document.getElementById("devjump").onchange=e=>{ levelIdx=+e.target.value; playAtOwnTempo(); renderLevel(); };
   // Quest testing needs a profile that has EARNED the prerequisites, which is otherwise several
   // packages of real play. Dev-only, behind the same ?dev flag as the jump above, and it writes the
   // ordinary progress record rather than a special case — so what it produces is a profile the game
@@ -106,7 +110,7 @@ if(/(?:[?&]|#)dev/i.test(location.search+location.hash)){
     if(saved===false){ toast("⚠️ Could not clear quest runs"); return; }   // nothing cleared: the player stays in the quest
     // Never strand the scope on a run about to vanish — and only once it is vanishing: leaving before the write
     // left a failed clear's quest picture over a package scope (TUN-151, GPT's PR review). renderLevel below clears it.
-    if(isQuestScope()) restoreLastPackage();
+    if(isQuestScope()){ restoreLastPackage(); playAtOwnTempo(); }   // back in a level, as from the map
     QUEST_RUNS=saved; QUEST_HISTORY=Object.create(null);
     renderLevel();
     if(homeoverlay.style.display!=="none") renderQuestHome();

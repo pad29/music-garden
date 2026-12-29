@@ -144,7 +144,8 @@ function reproject(){                          // doc → the legacy boolean gri
 // palette + COLS too, so undoing a resize (or any op near one) restores the whole editing surface.
 const JOURNAL_MAX=100; let journal=[], journalRedo=[];
 // tempo + groove are SONG state (v3 time.tempo/groove) — they snapshot and restore with the notes,
-// which is what makes undoing a famous reveal also return the player's tempo.
+// which is what makes undoing a famous reveal also return the tempo from before it. The player's own is
+// not in here: it is kept apart (ownTempo, js/playback.js), and undo never changes it.
 // meter rides along too (§17's own trap note: "meter must join it or undo silently fails to restore a
 // meter change"). Snapshots are in-memory only — nothing persisted reads this shape — so the extra field
 // costs no compatibility.
