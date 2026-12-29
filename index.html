@@ -20,6 +20,8 @@
     --cream:#F1ECDF;  /* light background — pages, soft surfaces (muted a step from the kit's #F9F6EF: full cream glared) */
     --purple:#8A6FE8; /* support — mystery, tension, night-garden */
     --teal:#7FC8B2;   /* support — calm, airy, supportive UI */
+    --stop:#A93545;   /* ▶ Play while it reads ■ Stop: darker than --leaf as well as another hue, so it shows without red-green sight */
+    --stop-deep:#7E2432;
     /* derived surfaces */
     --card:#FFFFFF; --panel:#F4EFE2; --line:#E5DCC8;
     --bed:#A9C68F;            /* the garden bed behind the seed plots — a full step deeper than the muted page & plots */
@@ -66,6 +68,8 @@
   button.secondary:active{ box-shadow:0 1px 0 #D6CBB2, inset 0 0 0 1px var(--line);}
   button.toggle.on{ background:var(--leaf); color:#fff; box-shadow:0 3px 0 var(--leaf-deep), 0 4px 8px rgba(62,58,57,.12);}
   button.toggle.on:active{ box-shadow:0 1px 0 var(--leaf-deep);}
+  #play.stop{ background:var(--stop); box-shadow:0 3px 0 var(--stop-deep), 0 4px 8px rgba(62,58,57,.12);}   /* the field is playing: a click stops it (TUN-174) */
+  #play.stop:active{ box-shadow:0 1px 0 var(--stop-deep);}
   select{ background:var(--card); color:var(--soil);
     box-shadow:0 3px 0 #D6CBB2, 0 4px 8px rgba(62,58,57,.10), inset 0 0 0 1px var(--line); padding-right:30px;}
   /* isolation: the row is its own layer-0 stacking context, so the Tempo number's z-index counts only inside it and the
