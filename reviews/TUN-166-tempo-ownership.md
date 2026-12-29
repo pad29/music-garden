@@ -193,14 +193,24 @@ the coordinator, verbatim: *"D40: Q1:B, Q2:B"*.
    the browser commits it** (`change`), from the number the hand last set, and the drag tracking is deleted. Rejected: **(b)**
    keep the drag tracking and fix GPT's six findings in it; **(c)** delete it and take every `input`, leaving the older
    cancelled-drag faults to a ticket. See *The proposal (D45)*.
-4. *D3 again, reopened by the design review of (a):* **open.** GPT finds (a) not sound, with four Highs it says cannot be settled
+4. *D3 again, reopened by the design review of (a):* **settled by D47, below.** GPT finds (a) not sound, with four Highs it says cannot be settled
    inside it, so (a) is not built. **(a)** build it anyway and accept the wider losses; **(b)** as before; **(c)** delete the drag
    tracking and take every movement of the hand at once; **(d)** a new rule that holds songs and cloud loads back while the
    slider is held. **My pick: (c)**, changed from (a) by the replays. See *My answers (design review of D45)*.
    **D46**, the owner on 2026-12-28, 5:38 PM Central, relayed by the coordinator: option 2, GPT reads (c) and (d) as one design review and
-   nothing is built; the owner then chooses. GPT backs neither. **Still open.** My pick became **(c) with one added rule** (C+).
+   nothing is built; the owner then chooses. GPT backs neither. My pick became **(c) with one added rule** (C+).
    **D48**, the owner on 2026-12-28, 5:57 PM Central, relayed by the coordinator: option 1, GPT reads C+ and nothing is built. GPT finds it
-   not sound. **Still open.** I withdraw C+; the options and my pick are in *My answers (design review of C+)*.
+   not sound. I withdraw C+; the options and my pick are in *My answers (design review of C+)*.
+   **D47, settled:** the owner on 2026-12-28, relayed by the coordinator about 7:20 PM Central, verbatim: *"D47: go with 1."* Option 1 was
+   **(c)**: every hand move of the slider counts at once, the drag tracking goes, and GPT's own design is filed as its own ticket
+   (**TUN-182**, Backlog). GPT does not back (c); its objection stands above, unsoftened. **The owner accepts four faults, by name,
+   and nothing beyond them:**
+   1. Firefox, a drag cancelled while a tune has the slider: the tune's tempo is saved. `main` does this too, but there an undo
+      repairs it and here it does not.
+   2. A drag cancelled after a song landed on the drag's starting number: the cancelled number is saved. `main` does not do this.
+   3. Another setting changed mid-drag stores the unfinished number, as on `main`.
+   4. A choice finished just as a song lands may not be stored if the page is closed before the next settings change. `main` loses
+      it outright.
 
 ## The build
 As amended, on `main` at `92ea450` (TUN-173 merged in). Three things the plan did not say:
@@ -1302,3 +1312,25 @@ only a Jukebox tune and one other setting. What the owner would be accepting:
 **GPT disagrees.** On C it said "I would not accept saving a cancelled famous tempo over a player's choice", and it lists that as a must-fix
 before merge for C+. It also called C "the smaller compromise" if E is too big. That disagreement is the owner's to settle. If C is
 chosen, round 3's prompt must carry these faults as accepted, or it will only find them again.
+
+## The build of (c) (D47)
+On `main` at `0411016` (TUN-174 merged in). `keepOwnTempo()` is one assignment, `tempoEl.oninput` takes every move, `tempoEl.onchange`
+saves. **Deleted:** `tempoDrag`, `tempoUnsaved`, the slider's added `pointerdown` and `keydown` listeners, the window's `pointerup`
+listener and its timer. That removes the code all six findings of PR review round 2 were in; where a finding's outcome survives, it is one of the four
+accepted faults or is named below. Unchanged: `ownTempo`, D40's loads and entries, the boot correction.
+
+**One relative of fault 1, not named in the owner's four.** In Firefox, if a groove is picked, Jam is turned on or a cloud garden's tempo lands *while*
+the slider is held, and that drag is then cancelled, the slider goes back to the number the drag began at and that number becomes the player's. The live game ends with the
+same number (replayed in the harness for the groove, on `main` and here: 108 and 40, both the same). Reported to the coordinator, not
+claimed as accepted. A touch the phone cuts off may also leave the slider at the number it had reached; it shows, plays and is kept, as on `main`.
+
+**Tests.** The two drag-tracking tests in `tests/own-tempo.test.mjs` are replaced by: every move counts and its change saves it once, checked in
+storage *before* any other save; a number chosen on purpose is never ignored, though a tune had put the same one there (GPT's
+sequences that sank C+); a cancelled drag at the player's own number; and three tests that record the four faults as they are, for
+TUN-182 to turn round. The cancelled-drag test in `tests/cloud-sync.test.mjs` kept the garden's 96, which (c) does not do. **It is weaker now, on purpose:** it
+checks that a finished move after the garden landed is what is stored and uploaded. GPT asked for the old assertion to stay.
+
+**Checked.** Full suite with `main` at `0411016`: 1,879 tests, 1,873 pass, 0 fail, 6 skipped. Seven deliberate breaks of the new lines, in a
+throwaway copy: six caught; the seventh (a move of the slider no longer retimes what is playing) was caught by nothing, on `main` either, so the
+first test now checks it. Browser, on these files: 110 set, *Taps* at 40, read-aloud off, reload: 110. A real drag off *Taps*' 40 to 155, reload: 155.
+Not checked: Firefox, Safari, a phone, a screen reader, sound, sign-in on a preview.

@@ -6,11 +6,7 @@ const instrEl=document.getElementById("instr"), tempoEl=document.getElementById(
 // moved by hand, a groove picked or Jam turned on (applyGrooveTempo), boot, and a loaded cloud garden's own tempo.
 let ownTempo=+tempoEl.value;
 const playerTempo=()=>ownTempo;
-// The drag under way: which pointer, the number the slider showed when it began, and the player's own tempo then.
-// tempoUnsaved: the slider moved to a new choice that no settings save has stored yet.
-let tempoDrag=null, tempoUnsaved=false;
-// The number now on the slider is the player's, chosen some other way than by moving it. A drag it lands in goes back to it.
-function keepOwnTempo(){ ownTempo=+tempoEl.value; tempoUnsaved=false; if(tempoDrag) tempoDrag.own=ownTempo; }
+function keepOwnTempo(){ ownTempo=+tempoEl.value; }   // the number now on the slider is the player's, though no hand moved it there
 // Entering a level, or the Studio with no song, gives the slider back to the player. Said by those entries themselves,
 // never by renderLevel: a cloud load, a lesson step and a quest repaint render too, and must leave the slider alone.
 function playAtOwnTempo(){ tempoEl.value=ownTempo; }
@@ -424,20 +420,10 @@ craftBtn.onclick=()=>{
   if(trayMode && traySel.length){ fusePick(); return; }           // Fuse crafts the Scoop pick
   fuseField();                                                    // no pick: a lone 2–3-seed stack fuses in ONE press; an ambiguous field arms Scoop with a hint
 };
-// The player set it by hand. Only here, never in onchange: a song can land between the drag and the release, and the
-// release must not take that song's tempo for the player's. A drag that comes back to where it began chose nothing: that
-// is also what a cancelled one does (Firefox puts the old number back on Escape or a cancelled touch, with an "input"),
-// and the old number may be a tune's.
-tempoEl.oninput=()=>{ const back=!!tempoDrag && +tempoEl.value===tempoDrag.dial;
-  ownTempo=back ? tempoDrag.own : +tempoEl.value; tempoUnsaved=!back;
-  Transport.retime(); drawTempoTip(); };
-tempoEl.addEventListener("pointerdown",e=>{ if(e.isPrimary===false || (e.pointerType!=="touch" && e.button!==0)) return;
-  tempoDrag={ id:e.pointerId, dial:+tempoEl.value, own:ownTempo }; });
-tempoEl.addEventListener("keydown",e=>{ if(e.key!=="Escape") tempoDrag=null; });   // the keys choose for themselves
-// The browser sends no "change" when the slider ends on the number the drag began at, and a song that landed mid-drag can
-// put it there: the choice is saved all the same, once the browser has had its turn. Not on a cancel: nothing was chosen.
-addEventListener("pointerup",e=>{ if(tempoDrag && e.pointerId===tempoDrag.id)
-  setTimeout(()=>{ if(tempoUnsaved){ tempoUnsaved=false; saveUserSettings(); } },0); });
+// The player set it by hand: every move counts at once. Only here, never in onchange: a song can land between the drag and
+// the release, and the release must not take that song's tempo for the player's. A cancelled drag counts too, because the
+// browser's events cannot tell it from a choice (the owner accepted its faults by name, TUN-166 D47; TUN-182 is the cure).
+tempoEl.oninput=()=>{ ownTempo=+tempoEl.value; Transport.retime(); drawTempoTip(); };
 // ---- the Tempo number: shown the way a cell shows its note name (TUN-148) ----
 // The tip keeps no copy of the tempo: it reads tempoEl.value each time it is drawn. Code sets the slider
 // in several places (a groove, a famous tune, song load, undo and redo, cloud and boot settings) and
@@ -510,7 +496,7 @@ addEventListener("visibilitychange",()=>{ if(document.hidden) dropTempoTip(); })
 function tempoTipAfterGate(active=document.activeElement){
   if(loadGateOpen && active===tempoEl && keyboardOnTempo()){ tempoTip.key=true; drawTempoTip(); } }
 document.addEventListener("DOMContentLoaded",()=>tempoTipAfterGate());
-tempoEl.onchange=()=>{ tempoDrag=null; tempoUnsaved=false; saveUserSettings(); questCommitSetting("tempo"); };   // "change", not "input": a deliberate set, not a drag
+tempoEl.onchange=()=>{ saveUserSettings(); questCommitSetting("tempo"); };   // "change", not "input": a deliberate set, not a drag
 instrEl.onchange=()=>{ if(SAMPLED[instrEl.value]) loadSamples(instrEl.value); saveUserSettings(); questCommitSetting("voice"); };
 document.getElementById("clear").onclick=()=>{ tx("clear",()=>{ wipe(); if(drumsOn) wipeDrums(); }); checkLevel(); };   // one press = one undo step
 // A patch is a BAR when the song has one, and 16 steps when it does not (today's behaviour, untouched).

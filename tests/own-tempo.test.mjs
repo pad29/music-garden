@@ -21,10 +21,6 @@ function hands(g, els) {
   const acts = {
     drag: v => { g.tempoEl.value = v; g.tempoEl.oninput(); },
     release: () => g.tempoEl.onchange(),
-    // A mouse or finger on the slider, as the browser sends it: the press, each number, and the lift (or not).
-    press: (pointerType = "mouse") => (g.tempoEl.__listeners.pointerdown || []).forEach(fn => fn({ pointerType, button: 0, pointerId: 1, isPrimary: true })),
-    lift: () => els.win.pointerup.forEach(fn => fn({ pointerId: 1 })),
-    key: key => (g.tempoEl.__listeners.keydown || []).forEach(fn => fn({ key })),
     tempo(v) { this.drag(v); this.release(); },
     readAloud: () => els.speak.onclick(),
     groove: name => { els.groove.value = String(g.GROOVES.findIndex(x => x.name.includes(name))); els.groove.onchange(); },
@@ -39,11 +35,8 @@ const controls = () => ({ speak: control(), groove: control(), jam: control(), n
  * `restored`: the number a browser put back in the slider before the scripts ran. `extra`: more elements.
  */
 function game(t, { store = null, hash = "", fetch = null, own = OWN, dev = false, restored = null, extra = {}, setup = null } = {}) {
-  const els = { ...controls(), ...extra }, heard = {}; let w;
-  Object.defineProperty(els, "win", { value: heard });   // the window's own listeners: a lift can land anywhere
+  const els = { ...controls(), ...extra }; let w;
   const g = loadGame({ fresh: true, elements: els, setup: win => { w = win;
-    win.addEventListener = (type, fn) => { (heard[type] ||= []).push(fn); };
-    win.removeEventListener = (type, fn) => { heard[type] = (heard[type] || []).filter(h => h !== fn); };
     if (restored !== null) win.document.getElementById("tempo").value = restored;
     if (dev) { win.location = { ...win.location, search: "?dev", pathname: "/index.html" }; win.history = { state: null, replaceState() {} }; }
     if (setup) setup(win);
@@ -107,38 +100,52 @@ test("an automatic groove fallback moves neither number", t => {
   assert.deepEqual([+x.g.tempoEl.value, x.g.playerTempo()], before);
 });
 
-const later = () => new Promise(r => setTimeout(r, 5));
-test("a cancelled drag of a borrowed slider, or one that ends where it began, chooses nothing", async t => {
-  // GPT's PR review 1, finding 1: Firefox puts the old number back on Escape or a cancelled touch, and sends "input" for it.
-  for (const [how, end] of [["Escape", p => { p.key("Escape"); p.drag(TAPS); p.lift(); }], ["a cancelled touch", p => p.drag(TAPS)],
-    ["dragged back by hand", p => { p.drag(TAPS); p.lift(); }]]) {
-    const x = game(t); jukebox(x.g, "taps"); x.p.press(how === "a cancelled touch" ? "touch" : "mouse"); x.p.drag(90); x.p.drag(120);
-    assert.equal(x.g.playerTempo(), 120, "fixture: mid-drag it is the player's"); end(x.p); await later();
-    plays(x, TAPS, how); assert.equal(x.saved(), OWN, how + ": nothing new saved"); keeps(t, x, OWN, how);
-  }
-  // After it, the same number reached on purpose is a choice again: by the keys, or by a new drag from elsewhere.
-  let x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.drag(120); x.p.drag(TAPS); x.p.lift(); await later();
-  x.p.key("ArrowRight"); x.p.drag(41); x.p.key("ArrowLeft"); x.p.drag(TAPS);   // no change between: the key alone ends the drag
-  assert.equal(x.g.playerTempo(), TAPS, "the keys, back to 40"); x.p.release(); keeps(t, x, TAPS, "the keys, back to 40");
-  x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.drag(60); x.p.lift(); x.p.release(); x.p.tempo(TAPS);   // set with no press or key, as assistive technology does
-  keeps(t, x, TAPS, "set to 40 after a finished drag");
-  x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.tempo(60); x.p.lift(); x.p.press(); x.p.tempo(TAPS); x.p.lift(); keeps(t, x, TAPS, "a drag to 40 from 60");
-  // A cloud garden or a groove that lands mid-drag is what a cancel goes back to, never the number from before it.
-  x = game(t); jukebox(x.g, "taps"); x.p.press(); x.p.drag(120); x.p.groove("Ballad"); x.p.drag(TAPS); keeps(t, x, 78, "a groove mid-drag, then a cancel");
+test("every move of the slider by hand is the player's at once; the change that ends it saves it, once", t => {
+  const x = game(t); jukebox(x.g, "taps"); let saves = 0; const save = x.g.saveUserSettings; x.g.saveUserSettings = () => { saves++; save(); };
+  let retimed = 0; const retime = x.g.Transport.retime; x.g.Transport.retime = (...a) => { retimed++; return retime.apply(x.g.Transport, a); };
+  x.p.drag(90); assert.equal(retimed, 1, "what is playing follows the hand"); assert.equal(x.g.playerTempo(), 90); x.p.drag(120); assert.equal(x.g.playerTempo(), 120); plays(x, 120, "mid-drag");
+  assert.equal(x.saved(), OWN, "not saved while it moves"); assert.equal(saves, 0);
+  x.p.release(); assert.equal(x.saved(), 120, "saved by the change itself, before any other save"); assert.equal(saves, 1);
+  keeps(t, x, 120, "the drag");
 });
 
-test("a drag released where a late song put the slider back is still saved, once, though the browser sends no change", async t => {
-  // GPT's PR review 1, finding 3: 96, dragged to 120, a #song= at 96 lands, released: the slider ends where it began.
-  const packed = [3, "pentatonic", 16, 96, 0, "musicbox", [[60, 0]], []]; let land; const gate = new Promise(r => { land = r; });
-  const x = game(t, { store: { settings: { tempo: 96 } }, own: null, hash: "#song=f", fetch: async () => { await gate; return { ok: true, status: 200, json: async () => ({ id: "f", song: ref.unpackSong(packed) }) }; } });
-  let saves = 0; const save = x.g.saveUserSettings; x.g.saveUserSettings = () => { saves++; save(); };
-  x.p.press(); x.p.drag(120); land(); await new Promise(r => setTimeout(r, 20)); plays(x, 96, "landed");
-  assert.equal(x.saved(), 96, "fixture: not saved while the drag is held"); x.p.lift(); await later();
-  assert.equal(saves, 1); assert.equal(x.saved(), 120, "saved by the lift"); keeps(t, x, 120, "the lift");
-  // An ordinary drag is saved by its own change, and not a second time.
-  saves = 0; x.p.press(); x.p.drag(100); x.p.lift(); x.p.release(); await later(); assert.equal(saves, 1, "an ordinary drag saves once"); assert.equal(x.saved(), 100);
-  // A cancel (no lift) saves nothing.
-  saves = 0; x.p.press(); x.p.drag(130); x.p.drag(100); await later(); assert.equal(saves, 0, "a cancel saves nothing"); assert.equal(x.g.playerTempo(), 100);
+test("a number chosen on purpose is never ignored, though a tune had put the same one there", t => {
+  // GPT's reviews of the TUN-166 designs: every rule that tried to spot a cancelled drag by its number lost one of these.
+  const chosen = (x, bpm, why) => { assert.equal(x.saved(), bpm, why + ": saved by its own change"); keeps(t, x, bpm, why); };
+  let x = game(t); jukebox(x.g, "taps"); x.p.drag(120); x.p.tempo(TAPS); chosen(x, TAPS, "dragged away and back to 40");
+  x = game(t, { own: 180 }); jukebox(x.g, "taps"); x.p.tempo(180); x.p.tempo(TAPS); chosen(x, TAPS, "End, then Home");
+  x = game(t); x.g.loadSong(songAt(x.g, 107)); x.p.drag(108); x.p.tempo(107); chosen(x, 107, "a song at 107, an arrow right and an arrow left");
+  x = game(t); jukebox(x.g, "taps"); x.p.groove("Ballad"); x.p.tempo(TAPS); chosen(x, TAPS, "Ballad, then 40");
+});
+
+test("a cancelled drag of a slider at the player's own number leaves that number theirs", t => {
+  const x = game(t); x.p.drag(150); x.p.drag(OWN);   // Firefox puts the old number back, with an "input" and no "change"
+  assert.equal(x.saved(), OWN); keeps(t, x, OWN, "put back");
+});
+
+// NOT what the game should do: what it does, and what the owner accepted by name for TUN-166 (D47, 2026-12-28). The browser's
+// events cannot tell a cancelled drag from a choice. TUN-182 has the game run the drag itself, and turns these round.
+const songAt96 = [3, "pentatonic", 16, 96, 0, "musicbox", [[60, 0]], []];
+/** A player at 96 whose drag to 120 is under way when a shared song at 96 lands: the slider ends on the drag's first number. */
+async function songLandsMidDrag(t) {
+  let land; const gate = new Promise(r => { land = r; });
+  const x = game(t, { store: { settings: { tempo: 96 } }, own: null, hash: "#song=f", fetch: async () => { await gate;
+    return { ok: true, status: 200, json: async () => ({ id: "f", song: ref.unpackSong(songAt96) }) }; } });
+  x.p.drag(120); land(); await new Promise(r => setTimeout(r, 20)); plays(x, 96, "fixture: the song landed"); return x;
+}
+test("known fault 1 (TUN-182): Firefox, a drag cancelled while a tune has the slider makes the tune's tempo the player's, undone or not", t => {
+  let x = game(t); jukebox(x.g, "taps"); x.p.drag(120); x.p.drag(TAPS); assert.equal(x.saved(), OWN, "nothing is saved by the cancel itself");
+  keeps(t, x, TAPS, "the next setting saves it");
+  x = game(t); reveal(x.g); x.p.drag(120); x.p.drag(TAPS); x.g.undoEdit(); plays(x, OWN, "undone"); keeps(t, x, TAPS, "though undone");
+});
+test("known faults 2 and 4 (TUN-182): a song landing on the drag's first number: a cancelled number is kept, and a finished one waits for the next settings save", async t => {
+  const x = await songLandsMidDrag(t);   // no event follows either way, so the game cannot tell which it was
+  assert.equal(x.g.playerTempo(), 120); assert.equal(x.saved(), 96, "not stored yet: a page closed now comes back at 96");
+  keeps(t, x, 120, "the next setting saves it");
+});
+test("known fault 3 (TUN-182): another setting changed mid-drag stores the unfinished number, until the next save", t => {
+  const x = game(t); x.p.drag(150); x.p.readAloud(); assert.equal(x.saved(), 150); x.p.drag(OWN); assert.equal(x.saved(), 150);
+  keeps(t, x, OWN, "cancelled, then another setting");
 });
 
 test("boot ignores a number the browser put back in the slider: the player's own is the page's default, and is not saved for them", t => {

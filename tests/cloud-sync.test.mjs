@@ -783,15 +783,15 @@ test("TUN-166: the loaded garden's 96 becomes the player's; Taps from the Jukebo
   assert.equal(g.Store.get("progress").settings.tempo, 96, "stored");
 });
 
-test("TUN-166: a drag of Taps' slider, cancelled after the garden's 96 landed, keeps and uploads 96, not the 108 from before", async () => {
+test("TUN-166: the slider moved after the garden's 96 landed is a newer choice, and is what is stored and uploaded", async () => {
+  // Firefox cancelling a drag begun at Taps' 40 sends the same "input", without the change: it is taken the same way (TUN-182).
   const els = { speak: speakEl() }, { g, net, runSaves } = cloudGame({ elements: els }); plainStart(g);
-  g.tempoEl.value = 108; g.tempoEl.oninput(); g.playSong(g.famousToSong("taps"));
-  g.tempoEl.__listeners.pointerdown.forEach(f => f({ pointerType: "mouse", button: 0, pointerId: 1, isPrimary: true }));
-  g.tempoEl.value = 120; g.tempoEl.oninput();
+  g.tempoEl.value = 108; g.tempoEl.oninput(); g.playSong(g.famousToSong("taps")); g.tempoEl.value = 120; g.tempoEl.oninput();
   net.answer = answers(() => reply(200, settingsWith({ tempo: 96 }))); await g.onSignedIn(false); await runSaves();
-  g.tempoEl.value = 40; g.tempoEl.oninput();   // Firefox puts back the number the drag began at
-  assert.equal(g.playerTempo(), 96); els.speak.onclick(); await runSaves();
-  assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 96, "uploaded"); assert.equal(g.Store.get("progress").settings.tempo, 96, "stored");
+  assert.equal(g.playerTempo(), 96, "the garden's, over the unfinished 120"); assert.equal(+g.tempoEl.value, 96);
+  g.tempoEl.value = 40; g.tempoEl.oninput(); g.tempoEl.onchange(); await runSaves();
+  assert.equal(g.playerTempo(), 40); assert.equal(g.Store.get("progress").settings.tempo, 40, "stored");
+  assert.equal(serverKeeps(puts(net).at(-1).body).settings.tempo, 40, "uploaded");
 });
 
 test("TUN-166: a cloud garden with no tempo, a null one, a refused one, and one whose sign-in is over by the time it lands each leave the slider and the player's tempo as they were", async () => {
